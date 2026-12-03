@@ -4,7 +4,7 @@ import { INCUS_STEPS } from './steps'
 import { reportApproval, stepsOf, type ApprovalScreen } from '../../../../terminal/approval'
 import { rangeText } from '../../../../host/incus/idmap'
 import { maskedUnits } from '../../../../host/incus/verify'
-import { datasetNamesOf } from '../../../../host/zfs/spec'
+import { datasetNamesOf, ZFS_SPEC } from '../../../../host/zfs/spec'
 import { actionsOf, instanceKey } from '../../../../host/incus/types'
 import { mountText } from './format'
 import type {
@@ -95,7 +95,7 @@ function hostFacts(observation: Observation): DiagnosticFact[] {
     ['Kernel', `${system.kernel} · ${system.machine} (required ${INCUS_SPEC.floors.kernel} or later)`],
     [
       'Runtime',
-      `ZFS ${runtime.zfs ?? 'not found'} · ZFS module ${runtime.zfsModule ?? 'not found'} (required ${INCUS_SPEC.floors.zfs} or later) · LXC is read from the running daemon after the open and is not probed offline`,
+      `ZFS ${runtime.zfs ?? 'not found'} · ZFS module ${runtime.zfsModule ?? 'not found'} (required ${ZFS_SPEC.floor} or later) · LXC is read from the running daemon after the open and is not probed offline`,
     ],
     ['IPv4 forwarding', system.ipForward ? 'enabled' : 'disabled'],
     ['Zabbly key file', fileState(repository.key)],

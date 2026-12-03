@@ -7,15 +7,16 @@ export type { Baseline }
 
 type Software = Pick<Baseline, 'architecture' | 'packages'>
 
+const PINNED_PATTERNS = INCUS_SPEC.software.pinned.map(glob => new RegExp(`^${glob.replaceAll('*', '.*')}$`))
+
 /**
  * Whether a replacement host can reuse the recorded software. `missing` means
  * that nothing differs but a recorded pinned package is absent, which a restore
- * from the retained package files answers. `differs` is never reconciled: no
- * upgrade, downgrade, or architecture swap is offered.
+ * from the retained package files answers. Any other version, newer or older,
+ * differs, because opening retained Incus state with another build can migrate
+ * it irreversibly. No upgrade, downgrade, or architecture swap is offered.
  */
 export type Comparison = { kind: 'match' } | { kind: 'missing' } | { kind: 'differs'; reasons: string[] }
-
-const PINNED_PATTERNS = INCUS_SPEC.software.pinned.map(glob => new RegExp(`^${glob.replace('*', '.*')}$`))
 
 export function isPinned(name: string): boolean {
   return PINNED_PATTERNS.some(pattern => pattern.test(name))
@@ -54,7 +55,7 @@ export function compareSoftware(recorded: Software, observation: Observation): C
     const found = observation.software.find(item => item.name === wanted.name)
     if (found === undefined) {
       missing = true
-    } else if (found.version !== wanted.version || found.architecture !== wanted.architecture) {
+    } else if (found.architecture !== wanted.architecture || found.version !== wanted.version) {
       reasons.push(`${wanted.name} ${found.version} is installed, but ${wanted.version} was recorded.`)
     }
   }
@@ -62,33 +63,4 @@ export function compareSoftware(recorded: Software, observation: Observation): C
     return { kind: 'differs', reasons }
   }
   return missing ? { kind: 'missing' } : { kind: 'match' }
-}
-
-/**
- * The leading dotted number of a Debian or kernel version, without an epoch.
- */
-function numbersOf(version: string): number[] | null {
-  const match = /^(?:\d+:)?(\d+(?:\.\d+)*)/.exec(version)
-  return match === null ? null : match[1].split('.').map(Number)
-}
-
-/**
- * Compares only the leading dotted number, so `1:6.0.4-0ubuntu1` and
- * `7.0.0-14-generic` are judged by `6.0.4` and `7.0.0`. An unreadable version
- * never meets a floor.
- */
-export function atLeast(version: string, minimum: string): boolean {
-  const actual = numbersOf(version)
-  const floor = numbersOf(minimum)
-  if (actual === null || floor === null) {
-    return false
-  }
-  for (let index = 0; index < Math.max(actual.length, floor.length); index++) {
-    const have = actual[index] ?? 0
-    const need = floor[index] ?? 0
-    if (have !== need) {
-      return have > need
-    }
-  }
-  return true
 }

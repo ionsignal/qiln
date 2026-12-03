@@ -11,21 +11,16 @@ export const hostDiagnostics = Object.freeze({
     'The package query did not establish whether the required package is installed and compatible.',
     'Inspect and repair the local dpkg package database manually.',
   ),
-  PACKAGE_VERSION_CHECK_FAILED: entry(
-    'Incus package version could not be compared',
-    'Qiln could not establish whether the installed package is within its supported version range.',
-    'Inspect the local dpkg installation and repair its package metadata manually.',
-  ),
   INCUS_PACKAGE_MISSING: entry(
-    'Supported Incus server package is missing',
-    'Qiln requires a preinstalled Incus server and does not bootstrap the host daemon.',
-    'Install a supported Incus server through the reviewed Ubuntu or Zabbly procedure.',
+    'Required Incus package is missing',
+    'Qiln requires preinstalled Incus server and client packages and does not bootstrap the host daemon.',
+    'Install a supported Incus release through the reviewed Ubuntu or Zabbly procedure.',
     'Enable the service manually and start a new login session if group membership changes.',
   ),
   UNSUPPORTED_INCUS_PACKAGE_VERSION: entry(
     'Incus package version is unsupported',
     'The installed package is outside the supported range, and package metadata alone does not establish publisher provenance.',
-    'Review the package source and manually install a supported Incus release.',
+    'Upgrade the Incus packages through the reviewed Zabbly procedure, then confirm that the daemon was restarted.',
   ),
   UNSUPPORTED_HOST_PLATFORM: entry(
     'Host platform is unsupported',

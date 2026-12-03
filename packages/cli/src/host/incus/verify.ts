@@ -1,9 +1,10 @@
 import { EXCLUDED_PACKAGES, INCUS_SPEC, REQUIRED_PACKAGES, type IncusAction } from './spec'
 import { ARTIFACTS_MOUNTPOINT, STATE_MOUNTPOINT } from '../mount'
-import { atLeast, compareSoftware } from './baseline'
+import { compareSoftware } from './baseline'
+import { atLeast } from './version'
 import { manifestOf } from './artifacts'
 import { readPreseed, type PreseedDocument } from './preseed'
-import { datasetNamesOf } from '../zfs/spec'
+import { datasetNamesOf, ZFS_SPEC } from '../zfs/spec'
 import {
   identityOf,
   instanceKey,
@@ -104,15 +105,19 @@ function lxcReasons(api: Api): string[] {
   return atLeast(lxc, minimum) ? [] : [`The Incus daemon reports LXC ${lxc}, which does not meet the required ${minimum}.`]
 }
 
-export function fromRepository(source: string): boolean {
-  return source.startsWith(`${INCUS_SPEC.repository.uri} `)
+/**
+ * The version APT itself would install for a package, when the approved
+ * repository serves it. The candidate rows are APT's own choice, so no version
+ * is ranked here.
+ */
+export function candidateOf(observation: Observation, name: string): string | undefined {
+  return observation.repository.candidates.find(
+    candidate => candidate.package === name && candidate.source.startsWith(INCUS_SPEC.repository.uri),
+  )?.version
 }
 
 export function listed(observation: Observation): boolean {
-  const { candidates } = observation.repository
-  return REQUIRED_PACKAGES.every(name =>
-    candidates.some(candidate => candidate.package === name && fromRepository(candidate.source)),
-  )
+  return REQUIRED_PACKAGES.every(name => candidateOf(observation, name) !== undefined)
 }
 
 export function excludedInstalled(observation: Observation): string[] {
@@ -219,11 +224,10 @@ export function kernelReasons(observation: Observation): string[] {
 }
 
 /**
- * ZFS must meet the upstream floors, and a version that could not be determined
- * never passes. The LXC version is judged from the running daemon instead.
+ * ZFS must meet its floor, and a version that could not be determined never
+ * passes. The LXC version is judged from the running daemon instead.
  */
 export function toolchainReasons(observation: Observation): string[] {
-  const { floors } = INCUS_SPEC
   const { zfs, zfsModule } = observation.runtime
   const reasons: string[] = []
   const check = (subject: string, version: string | null, minimum: string) => {
@@ -233,8 +237,8 @@ export function toolchainReasons(observation: Observation): string[] {
       reasons.push(`${subject} ${version} does not meet the required ${minimum}.`)
     }
   }
-  check('ZFS userspace', zfs, floors.zfs)
-  check('ZFS kernel module', zfsModule, floors.zfs)
+  check('ZFS userspace', zfs, ZFS_SPEC.floor)
+  check('ZFS kernel module', zfsModule, ZFS_SPEC.floor)
   return reasons
 }
 

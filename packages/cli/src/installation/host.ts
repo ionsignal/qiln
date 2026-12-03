@@ -1,5 +1,7 @@
-import { InstallerError } from '../diagnostic/error'
+import { INCUS_SPEC } from '../host/incus/spec'
 import { INSTALLER_SPEC } from './spec'
+import { InstallerError } from '../diagnostic/error'
+import { atLeast } from '../host/incus/version'
 import type { Layout } from './layout'
 
 const GiB = 1_073_741_824
@@ -37,54 +39,12 @@ export interface HostObservation extends HostRelease {
   checkout: CheckoutObservation | null
 }
 
-interface KernelRelease {
-  major: number
-  minor: number
-  patch: number
-  abi: number
-}
-
-function parseKernel(release: string): KernelRelease | null {
-  const match = /^(\d+)\.(\d+)\.(\d+)-(\d+)(?:-[A-Za-z0-9][A-Za-z0-9._+-]*)?$/.exec(release)
-  if (!match) {
-    return null
-  }
-  const major = Number(match[1])
-  const minor = Number(match[2])
-  const patch = Number(match[3])
-  const abi = Number(match[4])
-  if (![major, minor, patch, abi].every(Number.isSafeInteger)) {
-    return null
-  }
-  return { major, minor, patch, abi }
-}
-
-function meets(actual: KernelRelease, minimum: KernelRelease): boolean {
-  for (const [actualPart, minimumPart] of [
-    [actual.major, minimum.major],
-    [actual.minor, minimum.minor],
-    [actual.patch, minimum.patch],
-    [actual.abi, minimum.abi],
-  ]) {
-    if (actualPart > minimumPart) {
-      return true
-    }
-    if (actualPart < minimumPart) {
-      return false
-    }
-  }
-  return true
-}
-
 /**
  * The release and kernel expectations are shared by local and remote hosts.
- * Observation stays with the caller.
+ * The kernel floor is the one that Incus preparation enforces. Observation
+ * stays with the caller.
  */
 export function requireSupportedRelease(host: HostRelease, retry: string): void {
-  const minimumKernel = parseKernel(INSTALLER_SPEC.supportedHost.minimumKernelRelease)
-  if (!minimumKernel) {
-    throw new Error('Installer kernel policy is invalid.')
-  }
   const { distributionId, versionId } = INSTALLER_SPEC.supportedHost
   if (host.distributionId.toLowerCase() !== distributionId || host.distributionVersion !== versionId) {
     throw new InstallerError({
@@ -96,13 +56,13 @@ export function requireSupportedRelease(host: HostRelease, retry: string): void 
       retry,
     })
   }
-  const actual = parseKernel(host.kernelRelease)
-  if (!actual || !meets(actual, minimumKernel)) {
+  const minimum = INCUS_SPEC.floors.kernel
+  if (!atLeast(host.kernelRelease, minimum)) {
     throw new InstallerError({
       code: 'UNSUPPORTED_KERNEL_VERSION',
       facts: [
         ['Running kernel', host.kernelRelease],
-        ['Minimum kernel', INSTALLER_SPEC.supportedHost.minimumKernelRelease],
+        ['Minimum kernel', minimum],
       ],
       retry,
     })

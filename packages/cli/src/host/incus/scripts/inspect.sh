@@ -157,10 +157,18 @@ guard_info() {
   file_state dropIn "$DROPIN_FILE" || return 1
 }
 
-# Rows are `package | version | source`. A failure reads as no candidates, which
-# the planner answers with a refresh and never with an installation.
-madison_info() {
-  apt-cache madison $PACKAGES $EXTRA
+# Rows are `candidate <package> <version> <source>`: the version that APT itself
+# would install, once for each source that serves it. A package without a
+# candidate, or a failed lookup, reports nothing, which the planner answers with
+# a refresh and never with an installation.
+candidate_info() {
+  for name in $PACKAGES $EXTRA; do
+    apt-cache policy "$name" | awk -v name="$name" '
+      $1 == "Candidate:" { candidate = $2; next }
+      $1 ~ /^[0-9]+$/ { if (current) print "candidate " name " " candidate " " $2; next }
+      { current = ($1 == candidate || $2 == candidate) }
+    '
+  done
   return 0
 }
 
@@ -390,7 +398,7 @@ section runtime runtime_info
 section repository repository_info
 section sysctl sysctl_info
 section guard guard_info
-section candidates madison_info
+section candidates candidate_info
 section packages package_info
 section software software_info
 section simulation simulation_info

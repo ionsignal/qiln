@@ -45,7 +45,7 @@ export const incusDiagnostics = Object.freeze({
   UNSUPPORTED_INCUS_DAEMON_VERSION: entry(
     'Running Incus version is unsupported',
     'The running daemon must satisfy the installer’s version policy independently of installed package metadata.',
-    'Manually install and start a supported Incus release.',
+    'Upgrade the Incus packages through the reviewed procedure, then confirm that the daemon was restarted so it runs the installed version.',
   ),
   INCUS_CLIENT_UNTRUSTED: entry(
     'Developer is not trusted by Incus',

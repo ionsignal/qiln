@@ -250,12 +250,14 @@ const PINNED = ['incus*'] as const
  * - `packages` are simulated and installed, and `companions` must arrive with
  *   them. `excluded` packages are refused if present. The scope is containers
  *   only, so the VM-capable `incus` meta-package is excluded.
- * - `versions` bound the Incus builds that selection may choose, from the lower
- *   bound up to, not including, the upper one, compared by their leading dotted
- *   number. The selector takes the newest build that the approved repository
- *   lists for both required packages. The `stable` channel moves, so the
- *   preferences file pins the chosen build and a later Incus update needs a
- *   deliberate repin.
+ * - `versions` is the one support policy for Incus, from the lower bound up to,
+ *   not including, the upper one, compared by their leading dotted number. It
+ *   judges the packages of a local host, the running daemon, an installed
+ *   package set, and the build that selection may choose. The selector takes
+ *   APT's own candidate for both required packages, which must agree and fall
+ *   in this range, and no particular build has to stay available, because
+ *   Zabbly serves only its latest. The preferences file pins the chosen build
+ *   against a later upgrade.
  * - `stageDirectory` receives the packages that the install downloads, on the
  *   root volume. Qiln never empties or deletes it. A capture copies them from
  *   there to the artifacts dataset, and a restore installs from that dataset.
@@ -288,24 +290,25 @@ const PINNED = ['incus*'] as const
  *   `stopTimeoutSeconds`, `maximumRunning` of them fit the SSH command ceiling,
  *   and `maximumInstances` bounds the frozen inventory.
  * - `floors` are minimum versions compared by their leading dotted number only.
- *   The kernel is judged on the host and LXC on the version the running daemon
- *   reports. A missing version never meets its floor.
+ *   The kernel is judged on the host, by every target's release check and by
+ *   planning, and LXC on the version the running daemon reports. A missing
+ *   version never meets its floor. The ZFS floor lives in `ZFS_SPEC`.
  * - `software.patterns` are the `dpkg-query` globs of the recorded software
  *   baseline (Incus and ZFS). `software.pinned` is the Incus subset that a
- *   preserved open requires at exactly the recorded version, while ZFS is judged
- *   by the floors.
+ *   preserved open requires at exactly the recorded version, while ZFS is
+ *   judged by its floor.
  * - `retained.metadata` are the state-directory entries that a preserved open
  *   requires before the daemon may start, each not a symbolic link. Their
  *   contents are not validated.
  * - `maximumInstalls` bounds the resolved transaction, not an expected count.
  */
 export const INCUS_SPEC = Object.freeze({
-  recipeRevision: 5,
+  recipeRevision: 6,
   maximumInstalls: 64,
   packages: ['incus-base'],
   companions: ['incus-client'],
   versions: {
-    minimum: '7.6',
+    minimum: '7.7',
     maximumExclusive: '8.0',
   },
   stageDirectory: '/var/cache/qiln/incus-packages',
@@ -336,7 +339,6 @@ export const INCUS_SPEC = Object.freeze({
   floors: {
     kernel: '6.12',
     lxc: '6.0.0',
-    zfs: '2.1.0',
   },
   software: {
     pinned: PINNED,
@@ -379,13 +381,14 @@ export const INCUS_SPEC = Object.freeze({
   steps: STEPS,
 } as const)
 
+export type Architecture = (typeof ARCHITECTURES)[number]
+export type IncusAction = keyof typeof STEPS
+
 export const ARCHITECTURES = ['amd64', 'arm64'] as const
 export const INCUS_ACTIONS = Object.keys(STEPS) as IncusAction[]
 export const REQUIRED_PACKAGES: readonly string[] = [...INCUS_SPEC.packages, ...INCUS_SPEC.companions]
 export const EXCLUDED_PACKAGES: readonly string[] = INCUS_SPEC.excluded
 
-export type Architecture = (typeof ARCHITECTURES)[number]
-export type IncusAction = keyof typeof STEPS
 
 export function affectsStorage(action: IncusAction): boolean {
   return STEPS[action].storage

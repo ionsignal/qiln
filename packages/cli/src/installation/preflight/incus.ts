@@ -1,6 +1,7 @@
 import { lstat } from 'node:fs/promises'
-import { InstallerError } from '../../diagnostic/error'
 import { INSTALLER_SPEC } from '../spec'
+import { INCUS_SUPPORT_RANGE, isSupportedIncus } from '../../host/incus/version'
+import { InstallerError } from '../../diagnostic/error'
 import { requireIncusArchitecture, type Architecture } from '../architecture'
 import {
   IncusApiError,
@@ -15,15 +16,6 @@ import type { IncusServer } from '../../transport/incus/types'
 export interface IncusPreflight {
   client: IncusClient
   server: IncusServer
-}
-
-function parseIncusMajorVersion(value: string): number | null {
-  const match = /^(\d+)(?:\.\d+){1,3}(?:[-+~].*)?$/.exec(value)
-  if (!match) {
-    return null
-  }
-  const major = Number(match[1])
-  return Number.isSafeInteger(major) ? major : null
 }
 
 /**
@@ -94,11 +86,13 @@ export function validateIncusServer(server: IncusServer, architecture: Architect
       retry,
     })
   }
-  const serverMajorVersion = parseIncusMajorVersion(server.environment.serverVersion)
-  if (serverMajorVersion !== 7) {
+  if (!isSupportedIncus(server.environment.serverVersion)) {
     throw new InstallerError({
       code: 'UNSUPPORTED_INCUS_DAEMON_VERSION',
-      facts: [['Observed', `Incus reports server version '${server.environment.serverVersion}'.`]],
+      facts: [
+        ['Observed', `Incus reports server version '${server.environment.serverVersion}'.`],
+        ['Supported', INCUS_SUPPORT_RANGE],
+      ],
       retry,
     })
   }

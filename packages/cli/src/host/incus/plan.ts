@@ -1,6 +1,6 @@
 import { guardOf } from './activation'
 import { manifestOf } from './artifacts'
-import { compareSoftware } from './baseline'
+import { compareSoftware, isPinned } from './baseline'
 import { allocationReasons } from './idmap'
 import { sha256Of } from './recipe'
 import { selectPins, versionOf } from './select'
@@ -15,10 +15,10 @@ import {
 import {
   artifactsReasons,
   baselineDrift,
+  candidateOf,
   closed,
   daemonReasons,
   excludedInstalled,
-  fromRepository,
   installedPins,
   kernelReasons,
   listed,
@@ -54,6 +54,9 @@ import type {
 } from './types'
 
 type File = Observation['repository']['key']
+
+const OPENED_MISSING =
+  'Incus packages are missing after the daemon was opened. A package script restarts a running daemon, and Qiln never installs software under it.'
 
 /**
  * What a fresh installation approves together: the capture of its package files,
@@ -206,11 +209,13 @@ export function bundleOf(capture: CapturePlan, observation: Observation, target:
  * Pure decision over the software stage: the closing preconditions, every
  * refusal that offline evidence decides (so a host that cannot be prepared is
  * refused before the first mask), closing with the repository plan when a fresh
- * host needs it, then selection and packages. A recorded installation stops at
- * `software`: it is never installed from a repository, and the activation stage
- * restores its retained files. Installed Incus packages are never upgraded or
- * downgraded. Once `progress.opened`, closing and package installation are never
- * planned again, because a package script restarts a running daemon.
+ * host needs it, then selection and packages. A recorded installation is never
+ * installed from a repository: the activation stage restores its retained
+ * files. Installed Incus packages are never upgraded or downgraded. They are
+ * frozen in place with the same exact pin that an installation writes, so the
+ * software stage is only accepted once the pin is held. Once `progress.opened`,
+ * closing and package installation are never planned again, because a package
+ * script restarts a running daemon.
  */
 export function softwarePlanOf(observation: Observation, target: SoftwareTarget, progress: Progress): SoftwareStagePlan {
   const { system, repository, sysctl, transaction } = observation
@@ -256,7 +261,7 @@ export function softwarePlanOf(observation: Observation, target: SoftwareTarget,
   }
   const recorded = (progress.opened ? progress.baseline : target.retained?.baseline) ?? null
   const comparison = recorded === null ? null : compareSoftware(recorded, observation)
-  if (comparison !== null && comparison.kind === 'differs') {
+  if (comparison?.kind === 'differs') {
     return refused(comparison.reasons)
   }
   const add = repository.key.kind === 'absent' || repository.source.kind === 'absent'
@@ -276,50 +281,41 @@ export function softwarePlanOf(observation: Observation, target: SoftwareTarget,
   if (repositoryPlan !== null) {
     return repositoryPlan
   }
-  if (comparison !== null) {
-    return comparison.kind === 'missing' && progress.opened
-      ? refused(['Incus packages are missing after the daemon was opened. A package script restarts a running daemon, and Qiln never installs software under it.'])
-      : { kind: 'software' }
+  if (comparison?.kind === 'missing') {
+    return progress.opened ? refused([OPENED_MISSING]) : { kind: 'software' }
   }
-  const selection = selectPins(observation, architecture)
+  const installed = installedPins(observation)
+  const selection = comparison === null ? selectPins(observation, architecture) : { pins: installed }
   if ('reasons' in selection) {
     return refused(selection.reasons)
   }
   const { pins } = selection
-  const installed = installedPins(observation)
   const missing = REQUIRED_PACKAGES.filter(name => !installed.some(pin => pin.name === name))
-  if (missing.length === 0) {
-    return { kind: 'software' }
-  }
-  if (progress.opened) {
-    return refused(['Incus packages are missing after the daemon was opened. A package script restarts a running daemon, and Qiln never installs software under it.'])
+  if (missing.length > 0 && progress.opened) {
+    return refused([OPENED_MISSING])
   }
   const version = versionOf(pins)
   if (version === null) {
-    return refused(['The Incus packages to install do not share one version.'])
+    return refused(['The Incus packages do not share one version.'])
   }
-  const preferencesDigest = sha256Of(repositoryPreferences(version))
+  const preferences = { version, sha256: sha256Of(repositoryPreferences(version)) }
   expect(
-    fits(repository.preferences, preferencesDigest),
+    fits(repository.preferences, preferences.sha256),
     'The Qiln Incus preferences file exists but does not hold the selected exact package pins, and Qiln never overwrites it.',
   )
   if (refusals.length > 0) {
     return refused()
   }
+  if (missing.length === 0) {
+    return repository.preferences.kind === 'file' ? { kind: 'software' } : { kind: 'packages', install: [], preferences }
+  }
   if (progress.pins === null) {
     return { kind: 'select', pins }
   }
-  const unavailable = pins.filter(
-    pin =>
-      missing.includes(pin.name) &&
-      !repository.candidates.some(
-        candidate =>
-          candidate.package === pin.name && candidate.version === pin.version && fromRepository(candidate.source),
-      ),
-  )
+  const unavailable = pins.filter(pin => missing.includes(pin.name) && candidateOf(observation, pin.name) !== pin.version)
   expect(
     unavailable.length === 0,
-    `APT does not list the selected packages (${unavailable.map(pin => `${pin.name}=${pin.version}`).join(', ')}) from the approved repository for ${architecture}. No other build is substituted.`,
+    `The selected packages (${unavailable.map(pin => `${pin.name}=${pin.version}`).join(', ')}) are no longer APT's candidates from the approved repository for ${architecture}. No other build is substituted.`,
   )
   refusals.push(
     ...transactionViolations(transaction, {
@@ -332,7 +328,7 @@ export function softwarePlanOf(observation: Observation, target: SoftwareTarget,
   if (transaction !== null) {
     expect(
       transaction.installs
-        .filter(change => REQUIRED_PACKAGES.includes(change.name))
+        .filter(change => isPinned(change.name))
         .every(
           change =>
             pins.some(
@@ -340,20 +336,14 @@ export function softwarePlanOf(observation: Observation, target: SoftwareTarget,
                 pin.name === change.name &&
                 pin.version === change.version &&
                 pin.architecture === change.architecture,
-            ) &&
-            repository.candidates.some(
-              candidate =>
-                candidate.package === change.name &&
-                candidate.version === change.version &&
-                fromRepository(candidate.source),
-            ),
+            ) && candidateOf(observation, change.name) === change.version,
         ),
-      'APT planned an Incus package that does not match the selected pin listed by the approved repository.',
+      'APT planned an Incus package that is not a selected pin offered by the approved repository.',
     )
   }
   return refusals.length > 0 || transaction === null
     ? refused()
-    : { kind: 'packages', install: transaction.installs, preferences: { version, sha256: preferencesDigest } }
+    : { kind: 'packages', install: transaction.installs, preferences }
 }
 
 /**

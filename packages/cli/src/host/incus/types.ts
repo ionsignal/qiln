@@ -310,8 +310,9 @@ export interface ReadyPlan {
 
 /**
  * The host is closed and the software stage has nothing left to apply: the
- * approved packages are installed, or a recorded installation is waiting for
- * the activation stage to restore its retained package files. Never persisted.
+ * approved packages are installed and frozen, or a recorded installation is
+ * waiting for the activation stage to restore its retained package files. Never
+ * persisted.
  */
 export interface SoftwarePlan {
   kind: 'software'
@@ -378,7 +379,8 @@ const guardFilesSchema = z.strictObject({
 /**
  * Pins the selected version in the APT preferences, then installs the frozen
  * transaction. `preferences` names the version and the digest of the exact
- * approved bytes.
+ * approved bytes. An empty transaction only freezes an Incus installation that
+ * is already in place.
  */
 export const packagesPlanSchema = z.strictObject({
   kind: z.literal('packages'),
@@ -568,7 +570,7 @@ export function actionsOf(plan: ApprovedPlan): readonly IncusAction[] {
     case 'repository':
       return repositoryActions(plan)
     case 'packages':
-      return ['pin-versions', 'install-packages']
+      return plan.install.length === 0 ? ['pin-versions'] : ['pin-versions', 'install-packages']
     case 'capture':
       return ['capture']
     case 'restore':

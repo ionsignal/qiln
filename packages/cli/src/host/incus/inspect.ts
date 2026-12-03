@@ -116,7 +116,11 @@ function fileState(value: string) {
   return { kind, sha256: sha256 ?? null }
 }
 
-function repositoryOf(files: Section, madison: Section) {
+/**
+ * Candidate lines are `candidate <package> <version> <source>`: the version that
+ * APT itself would install, once for each source that serves it.
+ */
+function repositoryOf(files: Section, policy: Section) {
   const found: Record<string, ReturnType<typeof fileState>> = {}
   const conflicts: string[] = []
   for (const [tag, value] of tagged(files.lines)) {
@@ -128,12 +132,13 @@ function repositoryOf(files: Section, madison: Section) {
       throw inspectionFailure('The repository inspection reported an unrecognized line.')
     }
   }
-  const candidates = madison.lines
-    .filter(line => line.trim() !== '')
-    .map(line => {
-      const [name, version, source] = line.split('|').map(part => part.trim())
-      return { package: name, version, source }
-    })
+  const candidates = tagged(policy.lines).map(([tag, value]) => {
+    const [name, version, source] = value.split(' ')
+    if (tag !== 'candidate' || source === undefined) {
+      throw inspectionFailure('The candidate inspection reported an unrecognized line.')
+    }
+    return { package: name, version, source }
+  })
   return { key: found.key, source: found.source, preferences: found.preferences, conflicts, candidates }
 }
 

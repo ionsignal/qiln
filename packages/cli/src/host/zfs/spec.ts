@@ -181,6 +181,8 @@ const STEPS = {
 /**
  * Reviewed defaults and fixed limits of the ZFS preparation recipe. Policy
  * selects how a pool is configured, never which resource is touched.
+ * `floor` is the minimum ZFS userspace and kernel module version, compared by
+ * its leading dotted number only.
  * `cachefile=none` keeps pool import explicit: no unattended import mechanism
  * is introduced here, and boot persistence belongs to the later host slice.
  * `layout` names the three datasets of the pool: `state` is mounted at the
@@ -197,6 +199,7 @@ export const ZFS_SPEC = Object.freeze({
   recipeRevision: 2,
   maximumInstalls: 16,
   packages: ['zfsutils-linux'],
+  floor: '2.1.0',
   scrubTemplate: 'zfs-scrub-monthly@.timer',
   defaults: {
     poolName: 'qiln-pool',

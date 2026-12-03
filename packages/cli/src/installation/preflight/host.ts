@@ -1,10 +1,12 @@
 import nodeOs from 'node:os'
 import { readFile } from 'node:fs/promises'
+import { INSTALLER_SPEC } from '../spec'
+import { REQUIRED_PACKAGES } from '../../host/incus/spec'
+import { INCUS_SUPPORT_RANGE, isSupportedIncus } from '../../host/incus/version'
+import { requireSupportedRelease } from '../host'
 import { InstallerError } from '../../diagnostic/error'
 import { findExecutable, runProcess } from '../../transport/process'
-import { INSTALLER_SPEC } from '../spec'
 import { architectureOf, type Architecture } from '../architecture'
-import { requireSupportedRelease } from '../host'
 
 type Tool = (typeof INSTALLER_SPEC.tools)[number]
 
@@ -165,67 +167,35 @@ const deb = {
     }
   },
 
-  async compare(
-    dpkg: string,
-    version: string,
-    operator: 'ge' | 'lt',
-    expectedVersion: string,
-    retry: string,
-  ): Promise<boolean> {
-    const result = await runProcess(dpkg, ['--compare-versions', version, operator, expectedVersion])
-    if (result.exitCode === 0) {
-      return true
-    }
-    if (result.exitCode === 1) {
-      return false
-    }
-    throw new InstallerError({
-      code: 'PACKAGE_VERSION_CHECK_FAILED',
-      facts: [
-        ['Observed', `dpkg returned exit code ${result.exitCode ?? 'unknown'} while comparing the installed package.`],
-      ],
-      retry,
-    })
-  },
-
-  bound(version: string): { minimum: string; maximumExclusive: string } {
-    const epoch = /^(\d+):/.exec(version)?.[1]
-    const prefix = epoch === undefined ? '' : `${epoch}:`
-    return {
-      minimum: `${prefix}${INSTALLER_SPEC.supportedHost.minimumIncusVersion}`,
-      maximumExclusive: `${prefix}${INSTALLER_SPEC.supportedHost.maximumIncusVersionExclusive}`,
-    }
-  },
-
-  async incus(dpkg: string, dpkgQuery: string, retry: string): Promise<InstalledPackage> {
-    const candidates = (
-      await Promise.all([deb.installed(dpkgQuery, 'incus', retry), deb.installed(dpkgQuery, 'incus-base', retry)])
-    ).filter((candidate): candidate is InstalledPackage => candidate !== null)
-    if (candidates.length === 0) {
-      throw new InstallerError({
-        code: 'INCUS_PACKAGE_MISSING',
-        facts: [['Observed', "Neither the 'incus' nor 'incus-base' package is installed according to dpkg."]],
-        retry,
-      })
-    }
-    for (const candidate of candidates) {
-      const bounds = deb.bound(candidate.version)
-      const meetsMinimum = await deb.compare(dpkg, candidate.version, 'ge', bounds.minimum, retry)
-      const belowMaximum = await deb.compare(dpkg, candidate.version, 'lt', bounds.maximumExclusive, retry)
-      if (meetsMinimum && belowMaximum) {
-        return candidate
+  /**
+   * Every required Incus package must be installed within the supported range.
+   * Other Incus packages, such as the meta-package or the web UI, are ignored.
+   * Returns the daemon package, which the requirements list first.
+   */
+  async incus(dpkgQuery: string, retry: string): Promise<InstalledPackage> {
+    const installed: InstalledPackage[] = []
+    for (const name of REQUIRED_PACKAGES) {
+      const found = await deb.installed(dpkgQuery, name, retry)
+      if (found === null) {
+        throw new InstallerError({
+          code: 'INCUS_PACKAGE_MISSING',
+          facts: [['Observed', `The '${name}' package is not installed according to dpkg.`]],
+          retry,
+        })
       }
+      if (!isSupportedIncus(found.version)) {
+        throw new InstallerError({
+          code: 'UNSUPPORTED_INCUS_PACKAGE_VERSION',
+          facts: [
+            ['Observed', `${found.name}=${found.version}`],
+            ['Supported', INCUS_SUPPORT_RANGE],
+          ],
+          retry,
+        })
+      }
+      installed.push(found)
     }
-    throw new InstallerError({
-      code: 'UNSUPPORTED_INCUS_PACKAGE_VERSION',
-      facts: [
-        [
-          'Observed',
-          `Installed package versions: ${candidates.map(candidate => `${candidate.name}=${candidate.version}`).join(', ')}.`,
-        ],
-      ],
-      retry,
-    })
+    return installed[0]
   },
 }
 
@@ -263,7 +233,7 @@ export async function validateHostPreflight(retry: string): Promise<HostPrefligh
     },
     retry,
   )
-  const incusPackage = await deb.incus(commandPaths.dpkg, commandPaths['dpkg-query'], retry)
+  const incusPackage = await deb.incus(commandPaths['dpkg-query'], retry)
   return {
     distributionId,
     distributionVersion,

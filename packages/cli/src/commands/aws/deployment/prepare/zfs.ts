@@ -82,6 +82,7 @@ function hostFacts({ observation, target }: PlanPreview): DiagnosticFact[] {
         : `${zfsModule.version} · ${zfsModule.package ?? 'no owning package'} · ${zfsModule.loaded ? 'loaded' : 'not loaded'}`,
     ],
     ['ZFS userspace', userspace],
+    ['ZFS floor', `${ZFS_SPEC.floor} or later for the userspace tools and the kernel module`],
     ['ARC limit', arc.runningMax === null ? 'module not loaded' : `${arc.runningMax} bytes (0 means the module default)`],
     ['Imported pools', pools.imported.map(pool => `${pool.name} (GUID ${pool.guid})`).join(', ') || 'none'],
     [
