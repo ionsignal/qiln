@@ -66,43 +66,13 @@ export class CapsuleSnapshotStore<
     )
   }
 
-  public async get(ownerId: string, capsuleId: string, snapshotId: string): Promise<CapsuleSnapshotRecord> {
-    return await this.persistence.db.transaction(
-      async tx => {
-        return await this.read(tx, ownerId, capsuleId, snapshotId)
-      },
-      {
-        isolationLevel: 'repeatable read',
-        accessMode: 'read only',
-      },
-    )
-  }
-
   /**
    * Reads immutable restoration evidence inside an existing transaction.
    *
-   * Mutation callers retain responsibility for their capsule and branch locks.
-   * This method neither locks mutable runtime state nor authorizes mutation.
-   */
-  public async read(
-    tx: SnapshotReadTransaction<TDatabase>,
-    ownerId: string,
-    capsuleId: string,
-    snapshotId: string,
-  ): Promise<CapsuleSnapshotRecord> {
-    const snapshot = await this.evidence(tx, ownerId, capsuleId, snapshotId)
-    if (snapshot.retiredAt !== null || snapshot.retiredByOperationId !== null) {
-      throw new IncusError('Retired snapshots are unavailable as restoration sources.', 'CONFLICT', {
-        capsuleId,
-        snapshotId,
-      })
-    }
-    return snapshot
-  }
-
-  /**
-   * Historical evidence remains readable for attribution and receipt replay.
-   * This method does not authorize a new fork or restore availability.
+   * Historical evidence remains readable for attribution and receipt replay,
+   * including after retirement. Mutation callers retain responsibility for
+   * their capsule and branch locks. This method neither locks mutable runtime
+   * state nor authorizes mutation, restoration, or snapshot availability.
    */
   public async evidence(
     tx: SnapshotReadTransaction<TDatabase>,

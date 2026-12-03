@@ -17,6 +17,7 @@ import {
   CapsuleBranchResourceTypeValues,
   type CapsuleBlueprintIdentifier,
 } from '../../../schemas'
+import { foreign } from '../foreign'
 
 export const capsuleBranchResourceTypeEnum = pgEnum('capsule_branch_resource_type', CapsuleBranchResourceTypeValues)
 export const capsuleBranchResourceStatusEnum = pgEnum(
@@ -27,32 +28,6 @@ export const capsuleBranchResourceCleanupPolicyEnum = pgEnum(
   'capsule_branch_resource_cleanup_policy',
   CapsuleBranchResourceCleanupPolicyValues,
 )
-
-function createOwnerIdColumn(ownerIdColumn?: PgColumn) {
-  return ownerIdColumn
-    ? uuid('owner_id')
-        .notNull()
-        .references(() => ownerIdColumn, { onDelete: 'cascade' })
-    : uuid('owner_id').notNull()
-}
-
-function createNullableBranchIdColumn(branchIdColumn?: PgColumn) {
-  return branchIdColumn
-    ? uuid('branch_id').references(() => branchIdColumn, {
-        onDelete: 'set null',
-      })
-    : uuid('branch_id')
-}
-
-function createNullableOperationIdColumn(columnName: string, operationIdColumn?: PgColumn) {
-  const column = uuid(columnName)
-
-  return operationIdColumn
-    ? column.references(() => operationIdColumn, {
-        onDelete: 'set null',
-      })
-    : column
-}
 
 /**
  * Durable branch resource inventory.
@@ -67,26 +42,21 @@ function createNullableOperationIdColumn(columnName: string, operationIdColumn?:
  * provider discovery. Bind mounts remain unversioned external configuration.
  */
 export function createCapsuleBranchResourcesTable(
-  ownerIdColumn?: PgColumn,
-  branchIdColumn?: PgColumn,
-  operationIdColumn?: PgColumn,
+  ownerIdColumn: PgColumn,
+  branchIdColumn: PgColumn,
+  operationIdColumn: PgColumn,
 ) {
-  const ownerId = createOwnerIdColumn(ownerIdColumn)
-  const branchId = createNullableBranchIdColumn(branchIdColumn)
-  const lastOperationId = createNullableOperationIdColumn('last_operation_id', operationIdColumn)
-  const createdByOperationId = createNullableOperationIdColumn('created_by_operation_id', operationIdColumn)
-
   return pgTable(
     'capsule_branch_resources',
     {
       id: uuid('id')
         .primaryKey()
         .default(sql`uuidv7()`),
-      ownerId,
-      branchId,
+      ownerId: foreign.required('owner_id', ownerIdColumn, 'cascade'),
+      branchId: foreign.optional('branch_id', branchIdColumn, 'set null'),
       branchName: text('branch_name').notNull(),
-      createdByOperationId,
-      lastOperationId,
+      createdByOperationId: foreign.optional('created_by_operation_id', operationIdColumn, 'set null'),
+      lastOperationId: foreign.optional('last_operation_id', operationIdColumn, 'set null'),
       resourceType: capsuleBranchResourceTypeEnum('resource_type').notNull(),
       provider: text('provider').notNull().default('incus'),
       resourceKey: text('resource_key').notNull(),

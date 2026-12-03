@@ -2,7 +2,7 @@ export * from './record'
 export * from './branch'
 export * from './operation'
 export * from './snapshot'
-export * from './routing'
+export * from './preview'
 
 export { createCapsuleSchema } from './schema'
 export { defineCapsuleRelations } from './relations'

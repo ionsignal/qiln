@@ -28,9 +28,9 @@ export interface CaddyErrorOptions {
 /**
  * Represents a narrowly classified Caddy admin API failure.
  *
- * Later promotion and rollback executors use `outcome` alongside their durable
- * provider-intent evidence to decide whether a route operation can fail
- * normally or must become `cleanup_required`.
+ * Preview reconciliation and destroy recovery use `outcome` alongside their
+ * durable intent evidence to decide whether a mutation was rejected or must be
+ * classified as uncertain.
  */
 export class CaddyError extends Error {
   public readonly code: CaddyErrorCode

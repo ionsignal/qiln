@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { check, index, integer, jsonb, pgTable, text, timestamp, uuid, type PgColumn } from 'drizzle-orm/pg-core'
+import { foreign } from '../foreign'
 import type {
   CapsuleBlueprintDigest,
   CapsuleBlueprintPin,
@@ -7,22 +8,6 @@ import type {
   CapsuleBranchResourceInventoryDigest,
   CapsuleRootfsImagePin,
 } from '../../../schemas'
-
-function createCapsuleIdColumn(capsuleIdColumn?: PgColumn) {
-  return capsuleIdColumn
-    ? uuid('capsule_id')
-        .notNull()
-        .references(() => capsuleIdColumn, { onDelete: 'restrict' })
-    : uuid('capsule_id').notNull()
-}
-
-function createSourceBranchIdColumn(sourceBranchIdColumn?: PgColumn) {
-  return sourceBranchIdColumn
-    ? uuid('source_branch_id')
-        .notNull()
-        .references(() => sourceBranchIdColumn, { onDelete: 'restrict' })
-    : uuid('source_branch_id').notNull()
-}
 
 /**
  * Immutable committed restoration evidence for one capsule branch state.
@@ -43,24 +28,18 @@ function createSourceBranchIdColumn(sourceBranchIdColumn?: PgColumn) {
  * does not itself prove provider deletion.
  */
 export function createCapsuleSnapshotsTable(
-  capsuleIdColumn?: PgColumn,
-  sourceBranchIdColumn?: PgColumn,
-  operationIdColumn?: PgColumn,
+  capsuleIdColumn: PgColumn,
+  sourceBranchIdColumn: PgColumn,
+  operationIdColumn: PgColumn,
 ) {
-  const capsuleId = createCapsuleIdColumn(capsuleIdColumn)
-  const sourceBranchId = createSourceBranchIdColumn(sourceBranchIdColumn)
-  const retiredByOperationId = operationIdColumn
-    ? uuid('retired_by_operation_id').references(() => operationIdColumn, { onDelete: 'restrict' })
-    : uuid('retired_by_operation_id')
-
   return pgTable(
     'capsule_snapshots',
     {
       id: uuid('id')
         .primaryKey()
         .default(sql`uuidv7()`),
-      capsuleId,
-      sourceBranchId,
+      capsuleId: foreign.required('capsule_id', capsuleIdColumn, 'restrict'),
+      sourceBranchId: foreign.required('source_branch_id', sourceBranchIdColumn, 'restrict'),
       sourceBranchName: text('source_branch_name').$type<CapsuleBranchName>().notNull(),
       sourceBranchResourceInventoryDigest: text('source_branch_resource_inventory_digest')
         .$type<CapsuleBranchResourceInventoryDigest>()
@@ -70,7 +49,7 @@ export function createCapsuleSnapshotsTable(
       blueprintDigest: text('blueprint_digest').$type<CapsuleBlueprintDigest>().notNull(),
       blueprintPin: jsonb('blueprint_pin').$type<CapsuleBlueprintPin>().notNull(),
       rootfsImagePin: jsonb('rootfs_image_pin').$type<CapsuleRootfsImagePin>().notNull(),
-      retiredByOperationId,
+      retiredByOperationId: foreign.optional('retired_by_operation_id', operationIdColumn, 'restrict'),
       retiredAt: timestamp('retired_at', {
         withTimezone: true,
         mode: 'date',

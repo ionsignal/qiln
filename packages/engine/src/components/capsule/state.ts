@@ -65,15 +65,12 @@ export const operationStates = {
 
 export const operationLabels = {
   create: 'Create capsule',
-  fork: 'Fork branch',
   archive: 'Archive capsule',
   unarchive: 'Unarchive capsule',
   destroy: 'Destroy capsule',
   snapshot_create: 'Create snapshot',
   branch_start: 'Start branch',
   branch_stop: 'Stop branch',
-  promote: 'Promote route alias',
-  rollback: 'Roll back route alias',
 } satisfies Record<CapsuleOperationSummary['type'], string>
 
 /**

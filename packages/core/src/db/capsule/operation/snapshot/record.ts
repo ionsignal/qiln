@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
-import { check, index, integer, jsonb, pgTable, text, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
+import { check, index, integer, jsonb, pgTable, text, uniqueIndex, type PgColumn } from 'drizzle-orm/pg-core'
+import { foreign } from '../../foreign'
 import type {
   CapsuleBlueprintDigest,
   CapsuleBlueprintPin,
@@ -7,30 +8,6 @@ import type {
   CapsuleBranchResourceInventoryDigest,
   CapsuleRootfsImagePin,
 } from '../../../../schemas'
-
-function createOperationIdColumn(operationIdColumn?: PgColumn) {
-  return operationIdColumn
-    ? uuid('operation_id')
-        .primaryKey()
-        .references(() => operationIdColumn, { onDelete: 'restrict' })
-    : uuid('operation_id').primaryKey()
-}
-
-function createSourceBranchIdColumn(sourceBranchIdColumn?: PgColumn) {
-  return sourceBranchIdColumn
-    ? uuid('source_branch_id')
-        .notNull()
-        .references(() => sourceBranchIdColumn, { onDelete: 'restrict' })
-    : uuid('source_branch_id').notNull()
-}
-
-function createNullableSnapshotIdColumn(snapshotIdColumn?: PgColumn) {
-  return snapshotIdColumn
-    ? uuid('snapshot_id').references(() => snapshotIdColumn, {
-        onDelete: 'restrict',
-      })
-    : uuid('snapshot_id')
-}
 
 /**
  * Immutable acceptance-time input for one Create Snapshot operation.
@@ -45,18 +22,15 @@ function createNullableSnapshotIdColumn(snapshotIdColumn?: PgColumn) {
  * authorizes execution, replay, finalization, or abandonment classification.
  */
 export function createCapsuleSnapshotCreateOperationsTable(
-  operationIdColumn?: PgColumn,
-  sourceBranchIdColumn?: PgColumn,
-  snapshotIdColumn?: PgColumn,
+  operationIdColumn: PgColumn,
+  sourceBranchIdColumn: PgColumn,
+  snapshotIdColumn: PgColumn,
 ) {
-  const operationId = createOperationIdColumn(operationIdColumn)
-  const sourceBranchId = createSourceBranchIdColumn(sourceBranchIdColumn)
-  const snapshotId = createNullableSnapshotIdColumn(snapshotIdColumn)
   return pgTable(
     'capsule_snapshot_create_operations',
     {
-      operationId,
-      sourceBranchId,
+      operationId: foreign.primary('operation_id', operationIdColumn, 'restrict'),
+      sourceBranchId: foreign.required('source_branch_id', sourceBranchIdColumn, 'restrict'),
       sourceBranchName: text('source_branch_name').$type<CapsuleBranchName>().notNull(),
       sourceBranchResourceInventoryDigest: text('source_branch_resource_inventory_digest')
         .$type<CapsuleBranchResourceInventoryDigest>()
@@ -66,7 +40,7 @@ export function createCapsuleSnapshotCreateOperationsTable(
       blueprintDigest: text('blueprint_digest').$type<CapsuleBlueprintDigest>().notNull(),
       blueprintPin: jsonb('blueprint_pin').$type<CapsuleBlueprintPin>().notNull(),
       rootfsImagePin: jsonb('rootfs_image_pin').$type<CapsuleRootfsImagePin>().notNull(),
-      snapshotId,
+      snapshotId: foreign.optional('snapshot_id', snapshotIdColumn, 'restrict'),
     },
     table => [
       index('capsule_snapshot_create_operations_source_branch_idx').on(table.sourceBranchId),

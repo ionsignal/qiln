@@ -1,16 +1,5 @@
 import { sql } from 'drizzle-orm'
-import {
-  check,
-  index,
-  jsonb,
-  pgEnum,
-  pgTable,
-  text,
-  timestamp,
-  uniqueIndex,
-  uuid,
-  type PgColumn,
-} from 'drizzle-orm/pg-core'
+import { check, index, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
 import {
   CapsuleBranchPreviewStatusValues,
   type CapsuleBlueprintIdentifier,
@@ -19,33 +8,13 @@ import {
   type CapsuleRouteConfigurationDigest,
   type CapsuleRouteConfigurationKey,
   type CapsuleRouteVerificationEvidence,
-} from '../../../schemas'
+} from '../../schemas'
+import { foreign } from './foreign'
 
 export const capsuleBranchPreviewStatusEnum = pgEnum('capsule_branch_preview_status', CapsuleBranchPreviewStatusValues)
 
-function createOwnerIdColumn(ownerIdColumn?: PgColumn) {
-  return ownerIdColumn
-    ? uuid('owner_id')
-        .notNull()
-        .references(() => ownerIdColumn, { onDelete: 'cascade' })
-    : uuid('owner_id').notNull()
-}
-
-function createCapsuleIdColumn(capsuleIdColumn?: PgColumn) {
-  return capsuleIdColumn
-    ? uuid('capsule_id')
-        .notNull()
-        .references(() => capsuleIdColumn, { onDelete: 'cascade' })
-    : uuid('capsule_id').notNull()
-}
-
-function createBranchIdColumn(branchIdColumn?: PgColumn) {
-  return branchIdColumn
-    ? uuid('branch_id')
-        .notNull()
-        .references(() => branchIdColumn, { onDelete: 'restrict' })
-    : uuid('branch_id').notNull()
-}
+const timestampMs = <TName extends string>(name: TName) =>
+  timestamp(name, { withTimezone: true, mode: 'date', precision: 3 })
 
 /**
  * Creates mutable branch-preview route state.
@@ -55,37 +24,29 @@ function createBranchIdColumn(branchIdColumn?: PgColumn) {
  * proves it became current. Keeping both prevents a failed or interrupted
  * replacement from erasing authority over an already-active preview route.
  *
- * Preview routes are derived ingress for editable branches. They are separate
- * from committed route aliases and revisions because they never authorize
- * promotion, rollback, or immutable route history.
+ * Preview routes are derived ingress for editable branches. They never
+ * authorize promotion or rollback.
  */
 export function createCapsuleBranchPreviewsTable(
-  ownerIdColumn?: PgColumn,
-  capsuleIdColumn?: PgColumn,
-  branchIdColumn?: PgColumn,
+  ownerIdColumn: PgColumn,
+  capsuleIdColumn: PgColumn,
+  branchIdColumn: PgColumn,
 ) {
-  const ownerId = createOwnerIdColumn(ownerIdColumn)
-  const capsuleId = createCapsuleIdColumn(capsuleIdColumn)
-  const branchId = createBranchIdColumn(branchIdColumn)
   return pgTable(
     'capsule_branch_previews',
     {
       id: uuid('id')
         .primaryKey()
         .default(sql`uuidv7()`),
-      ownerId,
-      capsuleId,
-      branchId,
+      ownerId: foreign.required('owner_id', ownerIdColumn, 'cascade'),
+      capsuleId: foreign.required('capsule_id', capsuleIdColumn, 'cascade'),
+      branchId: foreign.required('branch_id', branchIdColumn, 'restrict'),
       applicationName: text('application_name').$type<CapsuleBlueprintIdentifier>().notNull(),
       applicationPin: jsonb('application_pin').$type<CapsuleRouteApplicationPin>().notNull(),
       host: text('host').notNull(),
       providerRouteId: text('provider_route_id').$type<CapsuleBranchPreviewRouteId>().notNull(),
       status: capsuleBranchPreviewStatusEnum('status').notNull().default('inactive'),
-      withdrawalRequestedAt: timestamp('withdrawal_requested_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      }),
+      withdrawalRequestedAt: timestampMs('withdrawal_requested_at'),
       currentRuntimeIp: text('current_runtime_ip'),
       currentConfigurationKey: text('current_configuration_key').$type<CapsuleRouteConfigurationKey>(),
       currentConfigurationDigest: text('current_configuration_digest').$type<CapsuleRouteConfigurationDigest>(),
@@ -94,54 +55,18 @@ export function createCapsuleBranchPreviewsTable(
       pendingConfigurationKey: text('pending_configuration_key').$type<CapsuleRouteConfigurationKey>(),
       pendingConfigurationDigest: text('pending_configuration_digest').$type<CapsuleRouteConfigurationDigest>(),
       pendingConfiguration: jsonb('pending_configuration').$type<Record<string, unknown>>(),
-      applyIntentAt: timestamp('apply_intent_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      }),
-      appliedAt: timestamp('applied_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      }),
-      verificationIntentAt: timestamp('verification_intent_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      }),
+      applyIntentAt: timestampMs('apply_intent_at'),
+      appliedAt: timestampMs('applied_at'),
+      verificationIntentAt: timestampMs('verification_intent_at'),
       verificationEvidence: jsonb('verification_evidence').$type<CapsuleRouteVerificationEvidence>(),
-      verifiedAt: timestamp('verified_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      }),
-      removeIntentAt: timestamp('remove_intent_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      }),
+      verifiedAt: timestampMs('verified_at'),
+      removeIntentAt: timestampMs('remove_intent_at'),
       failureCode: text('failure_code'),
       failureMessage: text('failure_message'),
       failureDetails: jsonb('failure_details').$type<Record<string, unknown>>(),
-      failureAt: timestamp('failure_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      }),
-      createdAt: timestamp('created_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      })
-        .notNull()
-        .defaultNow(),
-      updatedAt: timestamp('updated_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      })
-        .notNull()
-        .defaultNow(),
+      failureAt: timestampMs('failure_at'),
+      createdAt: timestampMs('created_at').notNull().defaultNow(),
+      updatedAt: timestampMs('updated_at').notNull().defaultNow(),
     },
     table => [
       index('capsule_branch_previews_owner_idx').on(table.ownerId),

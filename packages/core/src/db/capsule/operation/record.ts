@@ -13,26 +13,11 @@ import {
   type PgColumn,
 } from 'drizzle-orm/pg-core'
 import { CapsuleActorTypeValues, CapsuleOperationStatusValues, CapsuleOperationTypeValues } from '../../../schemas'
+import { foreign } from '../foreign'
 
 export const capsuleActorTypeEnum = pgEnum('capsule_actor_type', CapsuleActorTypeValues)
 export const capsuleOperationTypeEnum = pgEnum('capsule_operation_type', CapsuleOperationTypeValues)
 export const capsuleOperationStatusEnum = pgEnum('capsule_operation_status', CapsuleOperationStatusValues)
-
-function createOwnerIdColumn(ownerIdColumn?: PgColumn) {
-  return ownerIdColumn
-    ? uuid('owner_id')
-        .notNull()
-        .references(() => ownerIdColumn, { onDelete: 'cascade' })
-    : uuid('owner_id').notNull()
-}
-
-function createCapsuleIdColumn(capsuleIdColumn?: PgColumn) {
-  return capsuleIdColumn
-    ? uuid('capsule_id')
-        .notNull()
-        .references(() => capsuleIdColumn, { onDelete: 'cascade' })
-    : uuid('capsule_id').notNull()
-}
 
 /**
  * Durable control-plane operation ledger.
@@ -51,19 +36,17 @@ function createCapsuleIdColumn(capsuleIdColumn?: PgColumn) {
  * polymorphic references rather than foreign keys so audit history survives
  * principal retirement.
  */
-export function createCapsuleOperationsTable(ownerIdColumn?: PgColumn, capsuleIdColumn?: PgColumn) {
-  const ownerId = createOwnerIdColumn(ownerIdColumn)
-  const capsuleId = createCapsuleIdColumn(capsuleIdColumn)
+export function createCapsuleOperationsTable(ownerIdColumn: PgColumn, capsuleIdColumn: PgColumn) {
   return pgTable(
     'capsule_operations',
     {
       id: uuid('id')
         .primaryKey()
         .default(sql`uuidv7()`),
-      ownerId,
+      ownerId: foreign.required('owner_id', ownerIdColumn, 'cascade'),
       actorType: capsuleActorTypeEnum('actor_type').notNull(),
       actorId: uuid('actor_id').notNull(),
-      capsuleId,
+      capsuleId: foreign.required('capsule_id', capsuleIdColumn, 'cascade'),
       type: capsuleOperationTypeEnum('type').notNull(),
       status: capsuleOperationStatusEnum('status').notNull().default('accepted'),
       idempotencyKey: uuid('idempotency_key').notNull(),

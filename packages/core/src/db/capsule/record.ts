@@ -1,16 +1,9 @@
 import { sql } from 'drizzle-orm'
 import { check, index, pgEnum, pgTable, timestamp, uuid, type PgColumn } from 'drizzle-orm/pg-core'
 import { CapsuleLifecycleStatusValues } from '../../schemas'
+import { foreign } from './foreign'
 
 export const capsuleLifecycleStatusEnum = pgEnum('capsule_lifecycle_status', CapsuleLifecycleStatusValues)
-
-function createOwnerIdColumn(ownerIdColumn?: PgColumn) {
-  return ownerIdColumn
-    ? uuid('owner_id')
-        .notNull()
-        .references(() => ownerIdColumn, { onDelete: 'cascade' })
-    : uuid('owner_id').notNull()
-}
 
 /**
  * Creates the durable capsule aggregate table.
@@ -26,17 +19,16 @@ function createOwnerIdColumn(ownerIdColumn?: PgColumn) {
  *
  * TODO(capsule-naming): Add a durable user-facing capsule name/handle to this
  * aggregate. Branch names must remain scoped to a capsule and cannot serve as
- * the capsule identity once snapshot-based forks exist.
+ * the capsule identity once snapshot restoration exists.
  */
-export function createCapsulesTable(ownerIdColumn?: PgColumn) {
-  const ownerId = createOwnerIdColumn(ownerIdColumn)
+export function createCapsulesTable(ownerIdColumn: PgColumn) {
   return pgTable(
     'capsules',
     {
       id: uuid('id')
         .primaryKey()
         .default(sql`uuidv7()`),
-      ownerId,
+      ownerId: foreign.required('owner_id', ownerIdColumn, 'cascade'),
       lifecycleStatus: capsuleLifecycleStatusEnum('lifecycle_status').notNull().default('provisioning'),
       archivedAt: timestamp('archived_at', {
         withTimezone: true,

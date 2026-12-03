@@ -32,7 +32,6 @@ export class DestroyCapsuleProvider {
   }
 
   public async storage(execution: DestroyExecution): Promise<void> {
-    // The persisted target set was ordered using immutable fork dependencies.
     for (const resource of execution.targets) {
       if (resource.target.kind === 'snapshot' || resource.target.kind === 'volume') {
         await this.remove(execution, resource)

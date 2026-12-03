@@ -17,6 +17,7 @@ import {
   DEFAULT_CAPSULE_BLUEPRINT_NAME,
   type CapsuleBranchResourceInventoryDigest,
 } from '../../../schemas'
+import { foreign } from '../foreign'
 
 /**
  * Canonical database enum for capsule branch runtime and mutation-fence state.
@@ -28,22 +29,6 @@ import {
  */
 export const capsuleBranchStatusEnum = pgEnum('capsule_branch_status', CapsuleBranchStatusValues)
 
-function createOwnerIdColumn(ownerIdColumn?: PgColumn) {
-  return ownerIdColumn
-    ? uuid('owner_id')
-        .notNull()
-        .references(() => ownerIdColumn, { onDelete: 'cascade' })
-    : uuid('owner_id').notNull()
-}
-
-function createCapsuleIdColumn(capsuleIdColumn?: PgColumn) {
-  return capsuleIdColumn
-    ? uuid('capsule_id')
-        .notNull()
-        .references(() => capsuleIdColumn, { onDelete: 'cascade' })
-    : uuid('capsule_id').notNull()
-}
-
 /**
  * Creates the physical `capsule_branches` table.
  *
@@ -51,17 +36,15 @@ function createCapsuleIdColumn(capsuleIdColumn?: PgColumn) {
  * volume identities must be derived separately and must not reuse branch names
  * as owner-wide infrastructure identities.
  */
-export function createCapsuleBranchesTable(ownerIdColumn?: PgColumn, capsuleIdColumn?: PgColumn) {
-  const ownerId = createOwnerIdColumn(ownerIdColumn)
-  const capsuleId = createCapsuleIdColumn(capsuleIdColumn)
+export function createCapsuleBranchesTable(ownerIdColumn: PgColumn, capsuleIdColumn: PgColumn) {
   return pgTable(
     'capsule_branches',
     {
       id: uuid('id')
         .primaryKey()
         .default(sql`uuidv7()`),
-      ownerId,
-      capsuleId,
+      ownerId: foreign.required('owner_id', ownerIdColumn, 'cascade'),
+      capsuleId: foreign.required('capsule_id', capsuleIdColumn, 'cascade'),
       runtimeIp: text('runtime_ip'),
       runtimeErrorCode: text('runtime_error_code'),
       runtimeErrorMessage: text('runtime_error_message'),

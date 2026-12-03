@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { CapsuleBlueprintDigestSchema } from '../blueprint/catalog'
 import { CapsuleBlueprintIdentifierSchema } from '../blueprint/provision'
-import { CapsuleRouteApplicationDigestSchema } from './routing/target'
+import { CapsuleRouteApplicationDigestSchema } from './preview'
 
 export const CAPSULE_DESTROY_PLAN_VERSION = 1 as const
 
@@ -31,7 +31,7 @@ const CaddyRouteIdSchema = z
   .string()
   .min(1)
   .max(128)
-  .regex(/^qiln-(?:route-(?!fallback-)|preview-)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/)
+  .regex(/^qiln-preview-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/)
 
 export const CapsuleDestroyDigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/)
 
@@ -96,7 +96,6 @@ export const CapsuleDestroyProofSchema = z.discriminatedUnion('source', [
       source: z.literal('branch'),
       branchId: z.uuid(),
       originOperationId: z.uuid(),
-      originType: z.enum(['create', 'fork']),
       blueprintDigest: CapsuleBlueprintDigestSchema,
       inventoryDigest: CapsuleDestroyDigestSchema.nullable(),
       blueprintVolumeName: CapsuleBlueprintIdentifierSchema.nullable(),
@@ -121,12 +120,6 @@ export const CapsuleDestroyProofSchema = z.discriminatedUnion('source', [
       applicationDigest: CapsuleRouteApplicationDigestSchema,
     })
     .strict(),
-  z
-    .object({
-      source: z.literal('alias'),
-      aliasId: z.uuid(),
-    })
-    .strict(),
 ])
 
 export const CapsuleDestroyResourcePlanSchema = z
@@ -141,9 +134,7 @@ export const CapsuleDestroyResourcePlanSchema = z
       (target.kind === 'instance' && proof.source === 'branch' && proof.blueprintVolumeName === null) ||
       (target.kind === 'volume' && proof.source === 'branch' && proof.blueprintVolumeName !== null) ||
       (target.kind === 'snapshot' && proof.source === 'snapshot') ||
-      (target.kind === 'route' &&
-        ((proof.source === 'preview' && target.routeId.startsWith('qiln-preview-')) ||
-          (proof.source === 'alias' && target.routeId.startsWith('qiln-route-'))))
+      (target.kind === 'route' && proof.source === 'preview')
 
     if (!valid) {
       context.addIssue({

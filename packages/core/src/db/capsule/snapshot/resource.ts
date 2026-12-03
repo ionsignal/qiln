@@ -1,3 +1,4 @@
+// packages/core/src/db/capsule/snapshot/resource.ts
 import { sql } from 'drizzle-orm'
 import { check, index, pgEnum, pgTable, text, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
 import {
@@ -5,6 +6,7 @@ import {
   CapsuleSnapshotResourceProviderValues,
   type CapsuleBlueprintIdentifier,
 } from '../../../schemas'
+import { foreign } from '../foreign'
 
 export const capsuleSnapshotResourceProviderEnum = pgEnum(
   'capsule_snapshot_resource_provider',
@@ -16,30 +18,6 @@ export const capsuleSnapshotResourceKindEnum = pgEnum(
   CapsuleSnapshotResourceKindValues,
 )
 
-function createSnapshotIdColumn(snapshotIdColumn?: PgColumn) {
-  return snapshotIdColumn
-    ? uuid('snapshot_id')
-        .notNull()
-        .references(() => snapshotIdColumn, { onDelete: 'cascade' })
-    : uuid('snapshot_id').notNull()
-}
-
-function createSourceResourceIdColumn(sourceResourceIdColumn?: PgColumn) {
-  return sourceResourceIdColumn
-    ? uuid('source_branch_resource_id')
-        .notNull()
-        .references(() => sourceResourceIdColumn, { onDelete: 'restrict' })
-    : uuid('source_branch_resource_id').notNull()
-}
-
-function createResourceIdColumn(snapshotCreateResourceIdColumn?: PgColumn) {
-  return snapshotCreateResourceIdColumn
-    ? uuid('create_resource_id')
-        .notNull()
-        .references(() => snapshotCreateResourceIdColumn, { onDelete: 'restrict' })
-    : uuid('create_resource_id').notNull()
-}
-
 /**
  * Immutable committed managed-volume restoration authority.
  *
@@ -49,26 +27,23 @@ function createResourceIdColumn(snapshotCreateResourceIdColumn?: PgColumn) {
  * operation.
  *
  * Every managed clone or empty Blueprint volume requires exactly one reference.
- * Bind mounts never receive references. Forks must not infer or rediscover
- * alternative provider snapshots.
+ * Bind mounts never receive references. Restoration must not infer or
+ * rediscover alternative provider snapshots.
  */
 export function createCapsuleSnapshotResourceReferencesTable(
-  snapshotIdColumn?: PgColumn,
-  sourceResourceIdColumn?: PgColumn,
-  snapshotCreateResourceIdColumn?: PgColumn,
+  snapshotIdColumn: PgColumn,
+  sourceResourceIdColumn: PgColumn,
+  snapshotCreateResourceIdColumn: PgColumn,
 ) {
-  const snapshotId = createSnapshotIdColumn(snapshotIdColumn)
-  const sourceBranchResourceId = createSourceResourceIdColumn(sourceResourceIdColumn)
-  const createResourceId = createResourceIdColumn(snapshotCreateResourceIdColumn)
   return pgTable(
     'capsule_snapshot_resource_references',
     {
       id: uuid('id')
         .primaryKey()
         .default(sql`uuidv7()`),
-      snapshotId,
-      sourceBranchResourceId,
-      createResourceId,
+      snapshotId: foreign.required('snapshot_id', snapshotIdColumn, 'cascade'),
+      sourceBranchResourceId: foreign.required('source_branch_resource_id', sourceResourceIdColumn, 'restrict'),
+      createResourceId: foreign.required('create_resource_id', snapshotCreateResourceIdColumn, 'restrict'),
       provider: capsuleSnapshotResourceProviderEnum('provider').notNull(),
       kind: capsuleSnapshotResourceKindEnum('kind').notNull(),
       blueprintVolumeName: text('blueprint_volume_name').$type<CapsuleBlueprintIdentifier>().notNull(),

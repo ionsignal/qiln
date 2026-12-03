@@ -25,7 +25,7 @@ export class IncusImagesClient {
    * Resolves one configured Blueprint image alias at create acceptance.
    *
    * The resulting fingerprint, not the alias, becomes durable rootfs authority
-   * for create execution, Snapshot Capture, committed snapshots, and forks.
+   * for create execution, Snapshot Capture, and committed snapshots.
    */
   public async resolve(alias: string, project: string = DEFAULT_INCUS_IMAGE_PROJECT): Promise<CapsuleRootfsImagePin> {
     const sourceAlias = this.parseAlias(alias)

@@ -10,6 +10,7 @@ export type {
   CapsuleClient,
   CapsuleContext,
   CapsuleCreateClientInput,
+  CapsuleDestroyInput,
   CapsuleEventStreamSubscription,
   CapsuleMutationInput,
   CapsuleRefreshOptions,

@@ -21,10 +21,6 @@ export type DestroySnapshot = CapsuleTables['capsuleSnapshots']['$inferSelect']
 export type DestroySnapshotOperation = CapsuleTables['capsuleSnapshotCreateOperations']['$inferSelect']
 export type DestroySnapshotResource = CapsuleTables['capsuleSnapshotCreateResources']['$inferSelect']
 export type DestroySnapshotReference = CapsuleTables['capsuleSnapshotResourceReferences']['$inferSelect']
-export type DestroyAlias = CapsuleTables['capsuleRouteAliases']['$inferSelect']
-export type DestroyRevision = CapsuleTables['capsuleRouteRevisions']['$inferSelect']
-export type DestroyRouteOperation = CapsuleTables['capsuleRouteOperations']['$inferSelect']
-export type DestroyRouteProvider = CapsuleTables['capsuleRouteProviderApplications']['$inferSelect']
 export type DestroyPreview = CapsuleTables['capsuleBranchPreviews']['$inferSelect']
 
 interface DestroyIdentity {
@@ -69,12 +65,11 @@ export interface DestroyBranchProof {
   branch: DestroyBranch
   origin: DestroyOperation
   blueprint: CapsuleBlueprintPin
-  sourceSnapshotId: string | null
 }
 
 /**
- * Ordering is derived from immutable fork dependencies during this invocation.
- * The durable plan independently binds the complete, unordered target set.
+ * Ordering is derived during this invocation. The durable plan independently
+ * binds the complete, unordered target set.
  */
 export interface DestroyPlan {
   document: CapsuleDestroyPlan

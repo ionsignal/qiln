@@ -4,9 +4,8 @@ import { CapsuleBlueprintAbsolutePathSchema, CapsuleBlueprintIdentifierSchema } 
 import { CapsuleBranchNameSchema, CapsuleBranchStatusSchema } from './branch'
 import { CapsuleLifecycleStateSchema } from './lifecycle'
 import { CapsuleOperationStatus, CapsuleOperationSummarySchema } from './operations'
+import { CapsulePreviewTimestampSchema, CapsuleBranchPreviewStatusSchema } from './preview'
 import { CapsuleRootfsImageFingerprintSchema } from './rootfs'
-import { CapsuleBranchPreviewStatusSchema } from './routing/preview'
-import { CapsuleRouteEvidenceTimestampSchema } from './routing/evidence'
 
 /**
  * Client-safe branch identity within a capsule.
@@ -208,7 +207,7 @@ export const CapsulePreviewSchema = z
     id: z.uuid(),
     applicationName: CapsuleBlueprintIdentifierSchema,
     status: CapsuleBranchPreviewStatusSchema,
-    verifiedAt: CapsuleRouteEvidenceTimestampSchema.nullable(),
+    verifiedAt: CapsulePreviewTimestampSchema.nullable(),
     previewUrl: CapsulePreviewUrlSchema.nullable(),
   })
   .strict()

@@ -12,10 +12,10 @@ import { branchTargets, verifyResources } from './proof/resource'
 import { snapshotTargets } from './proof/snapshot'
 import { routeTargets } from './proof/route'
 import type { DestroyTransaction } from './persistence/locks'
-import type { DestroyBranch, DestroyBranchProof, DestroyOperation, DestroyPlan } from './types'
+import type { DestroyBranch, DestroyOperation, DestroyPlan } from './types'
 
 /**
- * Builds deletion authority without invoking current create/fork planners.
+ * Builds deletion authority without invoking the current create planner.
  *
  * The caller holds the capsule lock and its new destroy-operation fence.
  * Missing accounting does not erase targets retained by immutable provenance.
@@ -63,24 +63,8 @@ export class DestroyPlanner<
         ),
       )
       .for('update')
-    const forks = await tx
-      .select()
-      .from(t.capsuleForkOperations)
-      .where(
-        or(
-          inArray(t.capsuleForkOperations.operationId, operationIds),
-          inArray(t.capsuleForkOperations.targetBranchId, branchIds),
-        ),
-      )
-      .for('update')
-    const proofs = new Map<string, DestroyBranchProof>()
-    for (const branch of branches) {
-      proofs.set(branch.id, proveBranch(branch, byOperation, creates, forks))
-    }
-    if (
-      creates.some(create => !proofs.has(create.rootBranchId)) ||
-      forks.some(fork => !proofs.has(fork.targetBranchId))
-    ) {
+    const proofs = new Map(branches.map(branch => [branch.id, proveBranch(branch, byOperation, creates)] as const))
+    if (creates.some(create => !proofs.has(create.rootBranchId))) {
       throw new IncusError('Destroy origin operations reference branches outside the capsule.', 'CONFLICT')
     }
     const resources = await tx
@@ -156,45 +140,6 @@ export class DestroyPlanner<
       references,
       branchResources: resources,
     })
-    const aliases = await tx
-      .select()
-      .from(t.capsuleRouteAliases)
-      .where(eq(t.capsuleRouteAliases.capsuleId, operation.capsuleId))
-      .for('update')
-    const aliasIds = aliases.map(alias => alias.id)
-    const revisions = await tx
-      .select()
-      .from(t.capsuleRouteRevisions)
-      .where(
-        or(
-          aliasIds.length === 0 ? undefined : inArray(t.capsuleRouteRevisions.aliasId, aliasIds),
-          inArray(t.capsuleRouteRevisions.operationId, operationIds),
-        ),
-      )
-      .for('update')
-    const routeOperations = await tx
-      .select()
-      .from(t.capsuleRouteOperations)
-      .where(
-        or(
-          aliasIds.length === 0 ? undefined : inArray(t.capsuleRouteOperations.aliasId, aliasIds),
-          inArray(t.capsuleRouteOperations.operationId, operationIds),
-        ),
-      )
-      .for('update')
-    const providers = await tx
-      .select()
-      .from(t.capsuleRouteProviderApplications)
-      .where(inArray(t.capsuleRouteProviderApplications.operationId, operationIds))
-      .for('update')
-    const heads =
-      aliasIds.length === 0
-        ? []
-        : await tx
-            .select()
-            .from(t.capsuleRouteHeads)
-            .where(inArray(t.capsuleRouteHeads.aliasId, aliasIds))
-            .for('update')
     const previews = await tx
       .select()
       .from(t.capsuleBranchPreviews)
@@ -210,59 +155,12 @@ export class DestroyPlanner<
       capsuleId: operation.capsuleId,
       server: this.server,
       branches: proofs,
-      operations: byOperation,
       previews,
-      aliases,
-      revisions,
-      extensions: routeOperations,
-      providers,
-      heads,
     })
-    const orderedBranches: string[] = []
-    const visiting = new Set<string>()
-    const visited = new Set<string>()
-    const visit = (branchId: string): void => {
-      if (visited.has(branchId)) {
-        return
-      }
-      if (visiting.has(branchId)) {
-        throw new IncusError('Fork deletion dependencies contain a cycle.', 'CONFLICT')
-      }
-      visiting.add(branchId)
-      const proof = proofs.get(branchId)!
-      if (proof.sourceSnapshotId !== null) {
-        const source = snapshots.find(snapshot => snapshot.id === proof.sourceSnapshotId)
-        if (
-          !source ||
-          !proofs.has(source.sourceBranchId) ||
-          source.blueprintName !== proof.blueprint.name ||
-          source.blueprintDigest !== proof.blueprint.digest
-        ) {
-          throw new IncusError('Fork deletion lacks an owned immutable source dependency.', 'CONFLICT', {
-            branchId,
-            sourceSnapshotId: proof.sourceSnapshotId,
-          })
-        }
-        visit(source.sourceBranchId)
-      }
-      visiting.delete(branchId)
-      visited.add(branchId)
-      orderedBranches.push(branchId)
-    }
-    for (const branchId of [...branchIds].sort()) {
-      visit(branchId)
-    }
-    const branchPlans = new Map([...proofs].map(([id, proof]) => [id, branchTargets(proof)]))
-    const instances = [...branchPlans.values()].flat().filter(resource => resource.target.kind === 'instance')
-    const storage = orderedBranches
-      .reverse()
-      .flatMap(branchId => [
-        ...snapshotPlans.filter(
-          resource => resource.proof.source === 'snapshot' && resource.proof.branchId === branchId,
-        ),
-        ...branchPlans.get(branchId)!.filter(resource => resource.target.kind === 'volume'),
-      ])
-    const ordered = [...routes, ...instances, ...storage]
+    const branchPlans = [...proofs.values()].flatMap(branchTargets)
+    const instances = branchPlans.filter(resource => resource.target.kind === 'instance')
+    const volumes = branchPlans.filter(resource => resource.target.kind === 'volume')
+    const ordered = [...routes, ...instances, ...snapshotPlans, ...volumes]
     const identities = new Set<string>()
     for (const resource of ordered) {
       const digest = digestCanonicalJsonValue(resource.target)

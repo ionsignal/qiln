@@ -2,11 +2,8 @@ import { registerSshAuthorizedKeysSyncHandler } from './handlers/ssh'
 import { registerCapsuleBlueprintHandlers } from './handlers/blueprint'
 import { registerCapsuleBranchHandlers } from './handlers/capsule/branch'
 import { registerCapsuleCreateHandler } from './handlers/capsule/create'
-import { registerCapsuleForkHandler } from './handlers/capsule/fork'
 import { registerCapsuleReadHandlers } from './handlers/capsule/read'
-import { registerCapsuleRouteHandlers } from './handlers/capsule/routing'
 import { registerCapsuleSnapshotHandlers } from './handlers/capsule/snapshot'
-import { registerCapsulePreviewHandlers } from './handlers/capsule/preview'
 import { registerCapsuleLifecycleArchiveHandler } from './handlers/capsule/lifecycle/archive'
 import { registerCapsuleLifecycleDestroyHandler } from './handlers/capsule/lifecycle/destroy'
 import { registerCapsuleLifecycleUnarchiveHandler } from './handlers/capsule/lifecycle/unarchive'
@@ -22,12 +19,9 @@ export function registerCapsuleChannelHandlers(worker: QilnWorkerRuntime): void 
   registerSshAuthorizedKeysSyncHandler(worker)
   registerCapsuleBlueprintHandlers(worker)
   registerCapsuleCreateHandler(worker)
-  registerCapsuleForkHandler(worker)
   registerCapsuleBranchHandlers(worker)
   registerCapsuleReadHandlers(worker)
   registerCapsuleSnapshotHandlers(worker)
-  registerCapsulePreviewHandlers(worker)
-  registerCapsuleRouteHandlers(worker)
   registerCapsuleLifecycleDestroyHandler(worker)
   registerCapsuleLifecycleArchiveHandler(worker)
   registerCapsuleLifecycleUnarchiveHandler(worker)

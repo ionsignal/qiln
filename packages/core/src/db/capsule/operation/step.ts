@@ -1,40 +1,9 @@
 import { sql } from 'drizzle-orm'
 import { index, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
 import { CapsuleOperationStepStatusValues } from '../../../schemas'
+import { foreign } from '../foreign'
 
 export const capsuleOperationStepStatusEnum = pgEnum('capsule_operation_step_status', CapsuleOperationStepStatusValues)
-
-function createOwnerIdColumn(ownerIdColumn?: PgColumn) {
-  return ownerIdColumn
-    ? uuid('owner_id')
-        .notNull()
-        .references(() => ownerIdColumn, { onDelete: 'cascade' })
-    : uuid('owner_id').notNull()
-}
-
-function createCapsuleIdColumn(capsuleIdColumn?: PgColumn) {
-  return capsuleIdColumn
-    ? uuid('capsule_id')
-        .notNull()
-        .references(() => capsuleIdColumn, { onDelete: 'cascade' })
-    : uuid('capsule_id').notNull()
-}
-
-function createOperationIdColumn(operationIdColumn?: PgColumn) {
-  return operationIdColumn
-    ? uuid('operation_id')
-        .notNull()
-        .references(() => operationIdColumn, { onDelete: 'cascade' })
-    : uuid('operation_id').notNull()
-}
-
-function createNullableBranchIdColumn(branchIdColumn?: PgColumn) {
-  return branchIdColumn
-    ? uuid('branch_id').references(() => branchIdColumn, {
-        onDelete: 'set null',
-      })
-    : uuid('branch_id')
-}
 
 /**
  * Durable accounting state for inline capsule operation steps.
@@ -43,25 +12,21 @@ function createNullableBranchIdColumn(branchIdColumn?: PgColumn) {
  * resumable checkpoints, leases, retries, or scheduler stages.
  */
 export function createCapsuleOperationStepsTable(
-  ownerIdColumn?: PgColumn,
-  capsuleIdColumn?: PgColumn,
-  operationIdColumn?: PgColumn,
-  branchIdColumn?: PgColumn,
+  ownerIdColumn: PgColumn,
+  capsuleIdColumn: PgColumn,
+  operationIdColumn: PgColumn,
+  branchIdColumn: PgColumn,
 ) {
-  const ownerId = createOwnerIdColumn(ownerIdColumn)
-  const capsuleId = createCapsuleIdColumn(capsuleIdColumn)
-  const operationId = createOperationIdColumn(operationIdColumn)
-  const branchId = createNullableBranchIdColumn(branchIdColumn)
   return pgTable(
     'capsule_operation_steps',
     {
       id: uuid('id')
         .primaryKey()
         .default(sql`uuidv7()`),
-      operationId,
-      capsuleId,
-      ownerId,
-      branchId,
+      operationId: foreign.required('operation_id', operationIdColumn, 'cascade'),
+      capsuleId: foreign.required('capsule_id', capsuleIdColumn, 'cascade'),
+      ownerId: foreign.required('owner_id', ownerIdColumn, 'cascade'),
+      branchId: foreign.optional('branch_id', branchIdColumn, 'set null'),
       branchName: text('branch_name'),
       stepKey: text('step_key').notNull(),
       status: capsuleOperationStepStatusEnum('status').notNull().default('pending'),

@@ -47,8 +47,8 @@ export const CapsuleRootfsImageProjectSchema = z
 /**
  * The Blueprint selector used when Qiln resolved the immutable fingerprint.
  *
- * This remains audit evidence only. Fork and route-runtime reconstruction must
- * use `fingerprint`, never resolve this alias again.
+ * This remains audit evidence only. Reconstruction must use `fingerprint`,
+ * never resolve this alias again.
  */
 export const CapsuleRootfsImageAliasSchema = z
   .string()
@@ -63,9 +63,9 @@ export const CapsuleRootfsImageAliasSchema = z
  * Immutable rootfs reconstruction authority.
  *
  * The pin is accepted before provider mutation and copied through create,
- * Create Snapshot, committed snapshot, and fork provenance. A mutable image
- * alias can identify this pin at create acceptance but must never be consulted
- * when rebuilding a branch from committed history.
+ * Create Snapshot, and committed snapshot provenance. A mutable image alias can
+ * identify this pin at create acceptance but must never be consulted when
+ * rebuilding a branch from committed history.
  */
 export const CapsuleRootfsImagePinSchema = z
   .object({

@@ -1,26 +1,11 @@
-import { jsonb, pgTable, text, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
+import { jsonb, pgTable, text, uniqueIndex, type PgColumn } from 'drizzle-orm/pg-core'
+import { foreign } from '../foreign'
 import type {
   CapsuleBlueprintDigest,
   CapsuleBlueprintPin,
   CapsuleBranchName,
   CapsuleRootfsImagePin,
 } from '../../../schemas'
-
-function createOperationIdColumn(operationIdColumn?: PgColumn) {
-  return operationIdColumn
-    ? uuid('operation_id')
-        .primaryKey()
-        .references(() => operationIdColumn, { onDelete: 'cascade' })
-    : uuid('operation_id').primaryKey()
-}
-
-function createRootBranchIdColumn(rootBranchIdColumn?: PgColumn) {
-  return rootBranchIdColumn
-    ? uuid('root_branch_id')
-        .notNull()
-        .references(() => rootBranchIdColumn)
-    : uuid('root_branch_id').notNull()
-}
 
 /**
  * Immutable operation-specific input and committed-result references for one
@@ -32,8 +17,8 @@ function createRootBranchIdColumn(rootBranchIdColumn?: PgColumn) {
  * produced by that mutation.
  *
  * `rootfsImagePin` records the exact image selected from the mutable Blueprint
- * alias before provider mutation. Create Snapshot and fork paths use this pin
- * rather than resolving the alias again.
+ * alias before provider mutation. Create Snapshot and restoration paths use
+ * this pin rather than resolving the alias again.
  *
  * The referenced root branch remains the domain object. This row describes the
  * create mutation and must not become an alternate source of mutable branch
@@ -44,14 +29,12 @@ function createRootBranchIdColumn(rootBranchIdColumn?: PgColumn) {
  * the operation discriminator whenever this extension authorizes execution,
  * replay, terminalization, or abandonment classification.
  */
-export function createCapsuleCreateOperationsTable(operationIdColumn?: PgColumn, rootBranchIdColumn?: PgColumn) {
-  const operationId = createOperationIdColumn(operationIdColumn)
-  const rootBranchId = createRootBranchIdColumn(rootBranchIdColumn)
+export function createCapsuleCreateOperationsTable(operationIdColumn: PgColumn, rootBranchIdColumn: PgColumn) {
   return pgTable(
     'capsule_create_operations',
     {
-      operationId,
-      rootBranchId,
+      operationId: foreign.primary('operation_id', operationIdColumn, 'cascade'),
+      rootBranchId: foreign.required('root_branch_id', rootBranchIdColumn),
       rootBranchName: text('root_branch_name').$type<CapsuleBranchName>().notNull(),
       blueprintName: text('blueprint_name').notNull(),
       blueprintDigest: text('blueprint_digest').$type<CapsuleBlueprintDigest>().notNull(),

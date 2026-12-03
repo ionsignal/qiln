@@ -20,7 +20,6 @@ export const SshBranchAccessStateSchema = z.enum(SshBranchAccessStateValues)
  */
 export const SshBranchAccessBlockReason = {
   BRANCH_CREATED: 'branch_created',
-  BRANCH_FORKED: 'branch_forked',
   BRANCH_STOP: 'branch_stop',
   SNAPSHOT_CREATE: 'snapshot_create',
   CAPSULE_ARCHIVE: 'capsule_archive',
@@ -33,7 +32,6 @@ export type SshBranchAccessBlockReason = (typeof SshBranchAccessBlockReason)[key
 
 export const SshBranchAccessBlockReasonValues = [
   SshBranchAccessBlockReason.BRANCH_CREATED,
-  SshBranchAccessBlockReason.BRANCH_FORKED,
   SshBranchAccessBlockReason.BRANCH_STOP,
   SshBranchAccessBlockReason.SNAPSHOT_CREATE,
   SshBranchAccessBlockReason.CAPSULE_ARCHIVE,
@@ -44,10 +42,7 @@ export const SshBranchAccessBlockReasonValues = [
 
 export const SshBranchAccessBlockReasonSchema = z.enum(SshBranchAccessBlockReasonValues)
 
-export const SshBranchAccessInitializationReasonSchema = z.enum([
-  SshBranchAccessBlockReason.BRANCH_CREATED,
-  SshBranchAccessBlockReason.BRANCH_FORKED,
-])
+export const SshBranchAccessInitializationReasonSchema = z.literal(SshBranchAccessBlockReason.BRANCH_CREATED)
 
 export const SshBranchAccessRevocationReasonSchema = z.enum([
   SshBranchAccessBlockReason.BRANCH_STOP,

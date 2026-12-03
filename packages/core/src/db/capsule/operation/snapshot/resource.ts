@@ -12,6 +12,7 @@ import {
   type PgColumn,
 } from 'drizzle-orm/pg-core'
 import { CapsuleSnapshotCreateResourceStatusValues, type CapsuleBlueprintIdentifier } from '../../../../schemas'
+import { foreign } from '../../foreign'
 import { capsuleSnapshotResourceKindEnum, capsuleSnapshotResourceProviderEnum } from '../../snapshot/resource'
 
 export const capsuleSnapshotCreateResourceStatusEnum = pgEnum(
@@ -19,53 +20,25 @@ export const capsuleSnapshotCreateResourceStatusEnum = pgEnum(
   CapsuleSnapshotCreateResourceStatusValues,
 )
 
-function createOperationIdColumn(operationIdColumn?: PgColumn) {
-  return operationIdColumn
-    ? uuid('operation_id')
-        .notNull()
-        .references(() => operationIdColumn, { onDelete: 'restrict' })
-    : uuid('operation_id').notNull()
-}
-
-function createSourceResourceIdColumn(sourceResourceIdColumn?: PgColumn) {
-  return sourceResourceIdColumn
-    ? uuid('source_branch_resource_id')
-        .notNull()
-        .references(() => sourceResourceIdColumn, { onDelete: 'restrict' })
-    : uuid('source_branch_resource_id').notNull()
-}
-
 /**
- * Operation-scoped accounting for one planned managed-volume provider snapshot.
+ * Per-volume provider-mutation accounting for one Create Snapshot operation.
  *
- * Provider identities are accepted before execution and remain immutable.
- * Status, failure diagnostics, and accounting timestamps track execution and
- * compensation without becoming committed restoration authority.
- *
- * The base operation owns provider-intent fencing. Worker transactions must
- * persist that fence and resource execution state before provider mutation.
- * Uncertain outcomes require conservative cleanup handling rather than treating
- * a planned identity or interrupted status as proof of success.
- *
- * Atomic snapshot commit must prove complete managed-volume coverage and
- * agreement with the source inventory, historical Blueprint, and successful
- * provider outcomes before copying references into committed snapshot history.
- * Bind mounts never receive operation-scoped provider snapshot rows.
+ * Rows record execution outcomes only. A successful row becomes restoration
+ * authority solely when the atomic commit transaction copies it into a
+ * committed snapshot reference.
  */
 export function createCapsuleSnapshotCreateResourcesTable(
-  operationIdColumn?: PgColumn,
-  sourceResourceIdColumn?: PgColumn,
+  operationIdColumn: PgColumn,
+  sourceResourceIdColumn: PgColumn,
 ) {
-  const operationId = createOperationIdColumn(operationIdColumn)
-  const sourceBranchResourceId = createSourceResourceIdColumn(sourceResourceIdColumn)
   return pgTable(
     'capsule_snapshot_create_resources',
     {
       id: uuid('id')
         .primaryKey()
         .default(sql`uuidv7()`),
-      operationId,
-      sourceBranchResourceId,
+      operationId: foreign.required('operation_id', operationIdColumn, 'restrict'),
+      sourceBranchResourceId: foreign.required('source_branch_resource_id', sourceResourceIdColumn, 'restrict'),
       provider: capsuleSnapshotResourceProviderEnum('provider').notNull(),
       kind: capsuleSnapshotResourceKindEnum('kind').notNull(),
       blueprintVolumeName: text('blueprint_volume_name').$type<CapsuleBlueprintIdentifier>().notNull(),

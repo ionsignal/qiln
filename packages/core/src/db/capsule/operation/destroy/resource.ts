@@ -18,6 +18,7 @@ import {
   type CapsuleDestroyProof,
   type CapsuleDestroyTarget,
 } from '../../../../schemas'
+import { foreign } from '../../foreign'
 
 export const capsuleDestroyResourceStatusEnum = pgEnum(
   'capsule_destroy_resource_status',
@@ -33,20 +34,14 @@ export const capsuleDestroyResourceStatusEnum = pgEnum(
  *
  * Unresolved may also represent abandonment without a new provider observation.
  */
-export function createCapsuleDestroyResourcesTable(operationIdColumn?: PgColumn) {
-  const operationId = operationIdColumn
-    ? uuid('operation_id')
-        .notNull()
-        .references(() => operationIdColumn, { onDelete: 'restrict' })
-    : uuid('operation_id').notNull()
-
+export function createCapsuleDestroyResourcesTable(operationIdColumn: PgColumn) {
   return pgTable(
     'capsule_destroy_resources',
     {
       id: uuid('id')
         .primaryKey()
         .default(sql`uuidv7()`),
-      operationId,
+      operationId: foreign.required('operation_id', operationIdColumn, 'restrict'),
       targetDigest: text('target_digest').$type<CapsuleDestroyDigest>().notNull(),
       target: jsonb('target').$type<CapsuleDestroyTarget>().notNull(),
       proof: jsonb('proof').$type<CapsuleDestroyProof>().notNull(),

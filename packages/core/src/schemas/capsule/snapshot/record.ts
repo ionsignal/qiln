@@ -11,7 +11,7 @@ export const CapsuleSnapshotTimestampSchema = z.string().datetime({
  * Withdrawal of restoration availability, not proof of physical deletion.
  *
  * The retiring operation retains independent provider-deletion accounting.
- * Consumers must not treat a retired snapshot as an eligible fork source.
+ * Consumers must not treat a retired snapshot as an eligible restore source.
  */
 export const CapsuleSnapshotRetirementSchema = z
   .object({
@@ -24,8 +24,8 @@ export const CapsuleSnapshotRetirementSchema = z
  * Client-safe committed snapshot summary.
  *
  * A returned row proves that Qiln committed the snapshot through Create
- * Snapshot and retained the restoration evidence needed to fork an editable
- * branch. Provider references, Blueprint pins, and diagnostics remain
+ * Snapshot and retained the restoration evidence needed to restore it into an
+ * editable branch. Provider references, Blueprint pins, and diagnostics remain
  * server-side.
  *
  * A snapshot does not claim to preserve mutable rootfs changes, external bind

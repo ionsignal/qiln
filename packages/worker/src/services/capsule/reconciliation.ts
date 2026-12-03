@@ -1,9 +1,9 @@
 import type { CapsuleBranchRuntimeService } from './branch'
-import type { PreviewReconciliationCoordinator } from './routing/preview'
+import type { PreviewService } from './routing/preview'
 
 export interface CapsuleRuntimeReconciliationDependencies {
   branch: CapsuleBranchRuntimeService
-  preview: PreviewReconciliationCoordinator
+  preview: PreviewService
   intervalMs: number
 }
 
@@ -12,73 +12,47 @@ export interface CapsuleRuntimeReconciliationDependencies {
  *
  * Each pass observes and persists branch runtime state before preview routing
  * reads branch eligibility. This coordinator is the sole timer owner for the
- * branch-to-preview reconciliation sequence.
+ * branch-to-preview reconciliation sequence. Preview serialization belongs to
+ * the preview service.
  */
 export class CapsuleRuntimeReconciliationCoordinator {
   private timer: ReturnType<typeof setInterval> | null = null
   private running: Promise<void> | null = null
-  private stopped = false
 
   constructor(private readonly dependencies: CapsuleRuntimeReconciliationDependencies) {}
 
   public async reconcile(): Promise<void> {
-    if (this.stopped) {
-      return
-    }
-    if (this.running) {
-      await this.running
-      return
-    }
-    const execution = this.run()
-    const completion = execution.then(
-      () => undefined,
-      () => undefined,
-    )
-    this.running = completion
-    try {
-      await execution
-    } finally {
-      if (this.running === completion) {
-        this.running = null
-      }
-    }
+    await this.dependencies.branch.reconcileRuntimeStates()
+    await this.dependencies.preview.reconcile()
   }
 
   public start(): void {
-    if (this.timer || this.stopped) {
+    if (this.timer) {
       return
     }
-    this.timer = setInterval(() => {
-      void this.tick()
-    }, this.dependencies.intervalMs)
+    this.timer = setInterval(() => this.tick(), this.dependencies.intervalMs)
     this.timer.unref()
   }
 
   public async stop(): Promise<void> {
-    this.stopped = true
     if (this.timer) {
       clearInterval(this.timer)
       this.timer = null
     }
     await this.dependencies.preview.stop()
-    if (this.running) {
-      await this.running
-    }
+    await this.running
   }
 
-  private async tick(): Promise<void> {
-    if (this.stopped || this.running) {
+  private tick(): void {
+    if (this.running) {
       return
     }
-    try {
-      await this.reconcile()
-    } catch (error: unknown) {
-      console.warn('[CapsuleRuntimeReconciliationCoordinator] Periodic runtime reconciliation failed.', error)
-    }
-  }
-
-  private async run(): Promise<void> {
-    await this.dependencies.branch.reconcileRuntimeStates()
-    await this.dependencies.preview.reconcile()
+    this.running = this.reconcile()
+      .catch((error: unknown) => {
+        console.warn('[CapsuleRuntimeReconciliationCoordinator] Periodic runtime reconciliation failed.', error)
+      })
+      .finally(() => {
+        this.running = null
+      })
   }
 }

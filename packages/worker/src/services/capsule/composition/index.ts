@@ -1,12 +1,10 @@
 import { CapsuleService } from '../facade'
 import { CapsuleRuntimeReconciliationCoordinator } from '../reconciliation'
 import { CapsuleBranchProvenance } from '../branch/provenance'
-import { DiffService } from '../diff/service'
 import { CapsuleBranchEventPublisher } from '../events/branch'
 import { CapsuleLifecycleEventPublisher } from '../events/lifecycle'
 import { CapsuleOperationEventPublisher } from '../events/operation'
 import { CapsulePreviewEventPublisher } from '../events/preview'
-import { CapsuleRouteEventPublisher } from '../events/route'
 import { CapsuleOperationAbandonmentCoordinator } from '../operations/abandonment/coordinator'
 import { CapsuleOperationAbandonmentHandlerRegistry } from '../operations/abandonment/handler'
 import { ProviderFreeArchivalOperationLedger } from '../operations/archival/shared/operationLedger'
@@ -20,7 +18,6 @@ import { composeArchiveCapability } from './archive'
 import { composeBranchCapability } from './branch'
 import { composeCapsuleCreateCapability } from './create'
 import { composeDestroyCapability } from './destroy'
-import { composeForkCapability } from './fork'
 import { composeRoutingCapability } from './routing'
 import { composeCreateSnapshotCapability, composeSnapshotCapability } from './snapshot'
 import { composeUnarchiveCapability } from './unarchive'
@@ -71,7 +68,6 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
   const lifecycleEvents = new CapsuleLifecycleEventPublisher(options.channel)
   const branchEvents = new CapsuleBranchEventPublisher(options.channel)
   const previewEvents = new CapsulePreviewEventPublisher(options.channel)
-  const routeEvents = new CapsuleRouteEventPublisher(options.channel)
   const read = new CapsuleReadService(
     new CapsuleReadStore(options.persistence),
     new CapsuleBranchProvenance(options.persistence),
@@ -82,9 +78,7 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     persistence: options.persistence,
     caddy: options.caddy,
     routing: options.routing,
-    operationEvents,
     previewEvents,
-    routeEvents,
   })
   const archive = composeArchiveCapability({
     persistence: options.persistence,
@@ -107,16 +101,6 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     channel: options.channel,
     project: options.project,
     blueprints: options.blueprints,
-    supervisor: options.supervisor,
-    operationReader,
-    operationSteps,
-    operationEvents,
-    lifecycleEvents,
-    branchEvents,
-  })
-  const fork = composeForkCapability({
-    persistence: options.persistence,
-    channel: options.channel,
     supervisor: options.supervisor,
     operationReader,
     operationSteps,
@@ -151,7 +135,6 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
   const snapshot = composeSnapshotCapability({
     persistence: options.persistence,
   })
-  const diff = new DiffService()
   const branch = composeBranchCapability({
     persistence: options.persistence,
     incus: options.incus,
@@ -167,18 +150,16 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
   })
   const reconciliation = new CapsuleRuntimeReconciliationCoordinator({
     branch: branch.service,
-    preview: route.reconciliation,
+    preview: route.preview,
     intervalMs: options.routing.reconcileIntervalMs ?? DEFAULT_RUNTIME_RECONCILE_INTERVAL_MS,
   })
   const abandonmentHandlers = new CapsuleOperationAbandonmentHandlerRegistry([
     create.abandonment,
-    fork.abandonment,
     archive.abandonment,
     unarchive.abandonment,
     destroy.abandonment,
     createSnapshot.abandonment,
     ...branch.abandonment,
-    ...route.abandonment,
   ])
   const abandonmentCoordinator = new CapsuleOperationAbandonmentCoordinator({
     reader: operationReader,
@@ -188,7 +169,6 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
 
   return new CapsuleService({
     create: create.submission,
-    fork: fork.submission,
     archive: archive.submission,
     unarchive: unarchive.submission,
     destroy: destroy.submission,
@@ -198,9 +178,7 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     branch: branch.service,
     read,
     snapshot,
-    diff,
     preview: route.preview,
-    route: route.service,
     reconciliation,
     abandonment: abandonmentCoordinator,
   })

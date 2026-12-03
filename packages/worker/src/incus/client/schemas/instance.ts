@@ -25,7 +25,7 @@ export const IncusInstanceImageAliasSourceSchema = z
 /**
  * Exact rootfs source used when reconstructing a branch from durable capsule
  * history. Fingerprint and source project are both required so Incus cannot
- * resolve a mutable alias during fork execution.
+ * resolve a mutable alias during reconstruction.
  */
 export const IncusInstanceImageFingerprintSourceSchema = z
   .object({

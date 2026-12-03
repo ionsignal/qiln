@@ -96,54 +96,40 @@ export class DestroyRoutes<
 
   /**
    * Retain prior mutable preview diagnostics before clearing derived preview
-   * state. Full earlier operation and revision records remain unchanged.
+   * state.
    */
   private async history(resource: DestroyTarget): Promise<{
     configurationDigests: string[]
-    preview?: {
+    preview: {
       host: string
       status: string
       failureCode: string | null
       failureAt: string | null
     }
   }> {
+    const proof = resource.proof
+    if (proof.source !== 'preview') {
+      throw new IncusError('Route withdrawal requires preview provenance.', 'CONFLICT')
+    }
     const t = this.persistence.tables
-    if (resource.proof.source === 'preview') {
-      const [preview] = await this.persistence.db
-        .select()
-        .from(t.capsuleBranchPreviews)
-        .where(eq(t.capsuleBranchPreviews.id, resource.proof.previewId))
-        .limit(1)
-      if (!preview) {
-        throw new IncusError('Historical preview evidence disappeared before withdrawal.', 'CONFLICT')
-      }
-      return {
-        configurationDigests: [preview.currentConfigurationDigest, preview.pendingConfigurationDigest].filter(
-          (digest): digest is string => digest !== null,
-        ),
-        preview: {
-          host: preview.host,
-          status: preview.status,
-          failureCode: preview.failureCode,
-          failureAt: preview.failureAt?.toISOString() ?? null,
-        },
-      }
+    const [preview] = await this.persistence.db
+      .select()
+      .from(t.capsuleBranchPreviews)
+      .where(eq(t.capsuleBranchPreviews.id, proof.previewId))
+      .limit(1)
+    if (!preview) {
+      throw new IncusError('Historical preview evidence disappeared before withdrawal.', 'CONFLICT')
     }
-    if (resource.proof.source !== 'alias') {
-      throw new IncusError('Route withdrawal requires preview or alias provenance.', 'CONFLICT')
-    }
-    const rows = await this.persistence.db
-      .select({
-        digest: t.capsuleRouteProviderApplications.configurationDigest,
-      })
-      .from(t.capsuleRouteRevisions)
-      .innerJoin(
-        t.capsuleRouteProviderApplications,
-        eq(t.capsuleRouteProviderApplications.revisionId, t.capsuleRouteRevisions.id),
-      )
-      .where(eq(t.capsuleRouteRevisions.aliasId, resource.proof.aliasId))
     return {
-      configurationDigests: rows.flatMap(row => (row.digest === null ? [] : [row.digest])),
+      configurationDigests: [preview.currentConfigurationDigest, preview.pendingConfigurationDigest].filter(
+        (digest): digest is string => digest !== null,
+      ),
+      preview: {
+        host: preview.host,
+        status: preview.status,
+        failureCode: preview.failureCode,
+        failureAt: preview.failureAt?.toISOString() ?? null,
+      },
     }
   }
 

@@ -6,6 +6,7 @@ import {
   type CapsuleBranchStartReceipt,
   type CapsuleBranchStopReceipt,
   type CapsuleCreateReceipt,
+  type CapsuleDestroyOptionsInput,
   type CapsuleDestroyReceipt,
   type CapsuleEvent,
   type CapsuleOperationIdempotencyKey,
@@ -43,7 +44,7 @@ export interface CapsuleCreateClientInput {
 }
 
 /**
- * Shared input for capsule-level archive, unarchive, and destroy mutations.
+ * Shared input for capsule-level archive and unarchive mutations.
  *
  * Callers own idempotency-key generation so a retry of the same user intent can
  * reuse the same key rather than accidentally submitting a second operation.
@@ -52,6 +53,12 @@ export interface CapsuleMutationInput {
   capsuleId: string
   idempotencyKey: CapsuleOperationIdempotencyKey
 }
+
+/**
+ * Destroy states its force intent explicitly. A force destroy also carries its
+ * reason and acknowledgement, so an incomplete force request cannot compile.
+ */
+export type CapsuleDestroyInput = CapsuleMutationInput & CapsuleDestroyOptionsInput
 
 interface CapsuleProviderOptions {
   client: CapsuleClient
@@ -105,7 +112,7 @@ export interface CapsuleContext {
   createCapsule: (input: CapsuleCreateClientInput) => Promise<CapsuleCreateReceipt>
   archive: (input: CapsuleMutationInput) => Promise<CapsuleArchiveReceipt>
   unarchive: (input: CapsuleMutationInput) => Promise<CapsuleUnarchiveReceipt>
-  destroy: (input: CapsuleMutationInput) => Promise<CapsuleDestroyReceipt>
+  destroy: (input: CapsuleDestroyInput) => Promise<CapsuleDestroyReceipt>
 
   startBranch: (input: CapsuleBranchMutationInput) => Promise<CapsuleBranchStartReceipt>
   stopBranch: (input: CapsuleBranchMutationInput) => Promise<CapsuleBranchStopReceipt>
@@ -270,10 +277,6 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
     scheduleEventRefresh()
   }
 
-  // ---------------------------------------------------------------------------
-  // Capsule lifecycle mutations
-  // ---------------------------------------------------------------------------
-
   /**
    * A durable mutation receipt must not be converted into a client-visible
    * mutation failure merely because the follow-up refresh failed.
@@ -296,13 +299,9 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
     return await submitAndRefresh(() => options.client.unarchive.mutate(input))
   }
 
-  async function destroy(input: CapsuleMutationInput): Promise<CapsuleDestroyReceipt> {
+  async function destroy(input: CapsuleDestroyInput): Promise<CapsuleDestroyReceipt> {
     return await submitAndRefresh(() => options.client.destroy.mutate(input))
   }
-
-  // ---------------------------------------------------------------------------
-  // Branch runtime mutations
-  // ---------------------------------------------------------------------------
 
   async function startBranch(input: CapsuleBranchMutationInput): Promise<CapsuleBranchStartReceipt> {
     return await submitAndRefresh(() => options.client.branches.start.mutate(input))
@@ -311,10 +310,6 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
   async function stopBranch(input: CapsuleBranchMutationInput): Promise<CapsuleBranchStopReceipt> {
     return await submitAndRefresh(() => options.client.branches.stop.mutate(input))
   }
-
-  // ---------------------------------------------------------------------------
-  // Durable operation history
-  // ---------------------------------------------------------------------------
 
   async function getOperation(operationId: string): Promise<CapsuleOperationSummary> {
     return await options.client.operations.get.query({
@@ -328,10 +323,6 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
     })
   }
 
-  // ---------------------------------------------------------------------------
-  // Committed snapshot history
-  // ---------------------------------------------------------------------------
-
   /**
    * Fetches client-safe committed snapshot summaries.
    *
@@ -343,10 +334,6 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
       capsuleId,
     })
   }
-
-  // ---------------------------------------------------------------------------
-  // Event subscription lifecycle
-  // ---------------------------------------------------------------------------
 
   onMounted(() => {
     eventStreamActive = true

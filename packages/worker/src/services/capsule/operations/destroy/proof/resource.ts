@@ -29,7 +29,6 @@ export function branchTargets(proof: DestroyBranchProof): CapsuleDestroyResource
     source: 'branch' as const,
     branchId: branch.id,
     originOperationId: origin.id,
-    originType: branch.isRootBranch ? ('create' as const) : ('fork' as const),
     blueprintDigest: blueprint.digest,
     inventoryDigest: branch.resourceInventoryDigest,
   }

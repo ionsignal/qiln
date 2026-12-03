@@ -1,7 +1,6 @@
 import { IncusError } from '../../../errors'
 
 const MAX_STORAGE_IDENTITY_LENGTH = 255
-const MAX_QUALIFIED_SNAPSHOT_VOLUME_LENGTH = MAX_STORAGE_IDENTITY_LENGTH * 2 + 1
 const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/
 
 export interface IncusCustomVolumeIdentity {
@@ -13,7 +12,6 @@ export interface IncusStorageSnapshotIdentity {
   pool: string
   sourceVolume: string
   snapshotName: string
-  qualifiedVolume: string
 }
 
 function assertIdentity(value: string, field: string): void {
@@ -36,8 +34,7 @@ function assertIdentity(value: string, field: string): void {
  * Validates one exact custom-volume provider identity.
  *
  * Pool and volume names are accepted only as concrete Incus endpoint
- * components. Snapshot-qualified volume names must be constructed through
- * `snapshotIdentity()` rather than supplied as arbitrary custom-volume names.
+ * components.
  */
 export function volumeIdentity(pool: string, volume: string): IncusCustomVolumeIdentity {
   assertIdentity(pool, 'pool')
@@ -50,12 +47,8 @@ export function volumeIdentity(pool: string, volume: string): IncusCustomVolumeI
 }
 
 /**
- * Validates and constructs one exact custom-volume snapshot identity.
- *
- * The qualified Files API and clone-source identity is derived internally so
- * snapshot creation, reads, cloning, compensation, and committed provider
- * references cannot disagree about how `<source-volume>/<snapshot-name>` is
- * formed.
+ * Validates one exact custom-volume snapshot identity so snapshot creation,
+ * inspection, and deletion apply identical component rules.
  */
 export function snapshotIdentity(
   pool: string,
@@ -66,21 +59,10 @@ export function snapshotIdentity(
 
   assertIdentity(snapshotName, 'snapshot name')
 
-  const qualifiedVolume = `${source.volume}/${snapshotName}`
-  if (qualifiedVolume.length > MAX_QUALIFIED_SNAPSHOT_VOLUME_LENGTH) {
-    throw new IncusError('Qualified Incus snapshot volume identity is too long.', 'VALIDATION_ERROR', {
-      pool: source.pool,
-      sourceVolume: source.volume,
-      snapshotName,
-      length: qualifiedVolume.length,
-      maxLength: MAX_QUALIFIED_SNAPSHOT_VOLUME_LENGTH,
-    })
-  }
   return {
     pool: source.pool,
     sourceVolume: source.volume,
     snapshotName,
-    qualifiedVolume,
   }
 }
 

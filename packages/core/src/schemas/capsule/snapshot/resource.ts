@@ -14,7 +14,7 @@ const IncusResourceIdentitySchema = z
  * Operation-scoped state for one planned managed-volume provider snapshot.
  *
  * These states describe Create Snapshot execution accounting. They are not
- * committed snapshot history and must never become branch-fork authority.
+ * committed snapshot history and must never become restoration authority.
  */
 export const CapsuleSnapshotCreateResourceStatus = {
   PLANNED: 'planned',
@@ -65,9 +65,9 @@ export const CapsuleSnapshotResourceKindSchema = z.enum(CapsuleSnapshotResourceK
  *
  * `sourceBranchResourceId` links this evidence to Qiln's durable branch
  * resource ledger. `createResourceId` identifies the exact successful Create
- * Snapshot provider mutation copied into committed snapshot history. Forks must
- * use this committed identity rather than rediscovering a source snapshot from
- * live provider inventory.
+ * Snapshot provider mutation copied into committed snapshot history.
+ * Restoration must use this committed identity rather than rediscovering a
+ * source snapshot from live provider inventory.
  */
 export const CapsuleSnapshotIncusVolumeReferenceSchema = z
   .object({

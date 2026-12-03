@@ -2,14 +2,14 @@ import { z } from 'zod'
 import { CaddyError, CaddyErrorCode, CaddyMutationOutcome, caddyErrorDetailsFromUnknown } from './error'
 import {
   CaddyFallbackRouteSchema,
-  CaddyManagedRouteIdSchema,
-  CaddyManagedRouteSchema,
+  CaddyPreviewRouteIdSchema,
+  CaddyPreviewRouteSchema,
   CaddyRouteArraySchema,
   CaddyRoutesStateSchema,
   CaddyEtagSchema,
 } from './schema'
 import { CaddyHttp } from './transport'
-import type { CaddyManagedRoute, CaddyManagedRouteEntry, CaddyRoutesState } from './types'
+import type { CaddyManagedRouteEntry, CaddyPreviewRoute, CaddyRoutesState } from './types'
 
 interface CaddyRoutesClientOptions {
   server: string
@@ -18,7 +18,7 @@ interface CaddyRoutesClientOptions {
 
 interface ExpectedRoute {
   id: string
-  route: CaddyManagedRoute
+  route: CaddyPreviewRoute
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -55,9 +55,10 @@ function areJsonValuesEqual(left: unknown, right: unknown): boolean {
 }
 
 /**
- * Controls only Qiln-managed route objects within one infrastructure-owned
- * Caddy route array. It never traverses arbitrary config paths or attempts to
- * repair a route table whose ownership boundary cannot be proven.
+ * Controls only Qiln-managed preview route objects within one
+ * infrastructure-owned Caddy route array. It never traverses arbitrary config
+ * paths or attempts to repair a route table whose ownership boundary cannot be
+ * proven.
  */
 export class CaddyRoutesClient {
   private readonly routeTablePath: string
@@ -74,7 +75,7 @@ export class CaddyRoutesClient {
     return this.parseManagedRouteTable(response.data, response.etag)
   }
 
-  public async create(route: CaddyManagedRoute, state: CaddyRoutesState): Promise<CaddyRoutesState> {
+  public async create(route: CaddyPreviewRoute, state: CaddyRoutesState): Promise<CaddyRoutesState> {
     const desiredRoute = this.parseRoute(route, 'Caddy route create route')
     const inspectedState = this.parseState(state, 'Caddy route create state')
     const routeId = desiredRoute['@id']
@@ -103,7 +104,7 @@ export class CaddyRoutesClient {
     return observedState
   }
 
-  public async replace(route: CaddyManagedRoute, state: CaddyRoutesState): Promise<CaddyRoutesState> {
+  public async replace(route: CaddyPreviewRoute, state: CaddyRoutesState): Promise<CaddyRoutesState> {
     const desiredRoute = this.parseRoute(route, 'Caddy route replace route')
     const inspectedState = this.parseState(state, 'Caddy route replace state')
     const routeId = desiredRoute['@id']
@@ -206,9 +207,9 @@ export class CaddyRoutesClient {
     const routes: CaddyManagedRouteEntry[] = []
     const ids = new Set<string>([parsedFallback.data['@id']])
     for (let index = 0; index < fallbackIndex; index++) {
-      const parsedRoute = CaddyManagedRouteSchema.safeParse(routeValues[index])
+      const parsedRoute = CaddyPreviewRouteSchema.safeParse(routeValues[index])
       if (!parsedRoute.success) {
-        throw new CaddyError('Caddy managed route table contains an unsupported non-Qiln route.', {
+        throw new CaddyError('Caddy managed route table contains an unsupported non-preview route.', {
           code: CaddyErrorCode.UNSUPPORTED_CONFIGURATION,
           outcome: CaddyMutationOutcome.NOT_ATTEMPTED,
           details: {
@@ -318,8 +319,8 @@ export class CaddyRoutesClient {
     })
   }
 
-  private parseRoute(value: unknown, context: string): CaddyManagedRoute {
-    const parsed = CaddyManagedRouteSchema.safeParse(value)
+  private parseRoute(value: unknown, context: string): CaddyPreviewRoute {
+    const parsed = CaddyPreviewRouteSchema.safeParse(value)
     if (!parsed.success) {
       throw new CaddyError(`Invalid ${context}.`, {
         code: CaddyErrorCode.VALIDATION_ERROR,
@@ -333,9 +334,9 @@ export class CaddyRoutesClient {
   }
 
   private parseRouteId(value: unknown): string {
-    const parsed = CaddyManagedRouteIdSchema.safeParse(value)
+    const parsed = CaddyPreviewRouteIdSchema.safeParse(value)
     if (!parsed.success) {
-      throw new CaddyError('Invalid Caddy managed route ID.', {
+      throw new CaddyError('Invalid Caddy preview route ID.', {
         code: CaddyErrorCode.VALIDATION_ERROR,
         outcome: CaddyMutationOutcome.NOT_ATTEMPTED,
         details: {

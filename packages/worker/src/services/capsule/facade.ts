@@ -1,7 +1,6 @@
 import type { CapsuleTables } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { CapsuleBranchRuntimeService } from './branch/service'
-import type { DiffService } from './diff/service'
 import type { CapsuleReadService } from './read/service'
 import type { CapsuleRuntimeReconciliationCoordinator } from './reconciliation'
 import type { CapsuleOperationAbandonmentCoordinator } from './operations/abandonment/coordinator'
@@ -10,9 +9,7 @@ import type { CapsuleUnarchiveSubmissionService } from './operations/archival/un
 import type { BranchSubmission } from './operations/branch/submission'
 import type { CapsuleCreateSubmissionService } from './operations/create/submission'
 import type { DestroyCapsuleSubmissionService } from './operations/destroy/submission'
-import type { ForkSubmission } from './operations/fork/submission'
 import type { SnapshotSubmission } from './operations/snapshot/submission'
-import type { CommittedRouteService } from './routing/service'
 import type { CapsuleSnapshotService } from './snapshot/service'
 import type { PreviewService } from './routing/preview/service'
 
@@ -28,7 +25,6 @@ export interface CapsuleServiceCapabilities<
   TTables extends CapsuleTables = CapsuleTables,
 > {
   create: CapsuleCreateSubmissionService<TDatabase, TTables>
-  fork: ForkSubmission
   archive: CapsuleArchiveSubmissionService
   unarchive: CapsuleUnarchiveSubmissionService
   destroy: DestroyCapsuleSubmissionService
@@ -38,8 +34,6 @@ export interface CapsuleServiceCapabilities<
   branch: CapsuleBranchRuntimeService
   read: CapsuleReadService<TDatabase, TTables>
   snapshot: CapsuleSnapshotService
-  diff: DiffService
-  route: CommittedRouteService
   preview: PreviewService
   reconciliation: CapsuleRuntimeReconciliationCoordinator
   abandonment: CapsuleOperationAbandonmentCoordinator
@@ -57,7 +51,6 @@ export class CapsuleService<
   TTables extends CapsuleTables = CapsuleTables,
 > {
   public readonly create: CapsuleCreateSubmissionService<TDatabase, TTables>
-  public readonly fork: ForkSubmission
   public readonly archive: CapsuleArchiveSubmissionService
   public readonly unarchive: CapsuleUnarchiveSubmissionService
   public readonly destroy: DestroyCapsuleSubmissionService
@@ -67,8 +60,6 @@ export class CapsuleService<
   public readonly branch: CapsuleBranchRuntimeService
   public readonly read: CapsuleReadService<TDatabase, TTables>
   public readonly snapshot: CapsuleSnapshotService
-  public readonly diff: DiffService
-  public readonly route: CommittedRouteService
   public readonly preview: PreviewService
   public readonly reconciliation: CapsuleRuntimeReconciliationCoordinator
 
@@ -76,7 +67,6 @@ export class CapsuleService<
 
   constructor(capabilities: CapsuleServiceCapabilities<TDatabase, TTables>) {
     this.create = capabilities.create
-    this.fork = capabilities.fork
     this.archive = capabilities.archive
     this.unarchive = capabilities.unarchive
     this.destroy = capabilities.destroy
@@ -86,8 +76,6 @@ export class CapsuleService<
     this.branch = capabilities.branch
     this.read = capabilities.read
     this.snapshot = capabilities.snapshot
-    this.diff = capabilities.diff
-    this.route = capabilities.route
     this.preview = capabilities.preview
     this.reconciliation = capabilities.reconciliation
     this.abandonment = capabilities.abandonment

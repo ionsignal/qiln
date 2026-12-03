@@ -30,7 +30,6 @@ export const CapsuleBlueprintDeviceSchema = z
   .catchall(z.string())
 
 export const CapsuleBlueprintDeviceMapSchema = z.record(z.string(), CapsuleBlueprintDeviceSchema)
-
 export const CapsuleBlueprintVolumeTypeSchema = z.enum(['clone', 'empty', 'bind'])
 
 export const CapsuleBlueprintBaseVolumeSchema = z.object({
@@ -68,11 +67,10 @@ export const CapsuleBlueprintVolumeDefinitionSchema = z.discriminatedUnion('type
 /**
  * Blueprint provisioning supports regular files and directories only.
  *
- * Initial creation may provision rootfs paths and versioned empty volumes. Fork
- * reconstructs rootfs files only; versioned volume contents are restored
- * through provider snapshots rather than rewritten from provisioning entries.
- * Aggregate Blueprint validation excludes clone, non-versioned, and bind
- * paths.
+ * Initial creation may provision rootfs paths and versioned empty volumes.
+ * Versioned volume contents are captured and restored through provider
+ * snapshots rather than rewritten from provisioning entries. Aggregate
+ * Blueprint validation excludes clone, non-versioned, and bind paths.
  */
 export const CapsuleBlueprintFileDefinitionSchema = z
   .object({

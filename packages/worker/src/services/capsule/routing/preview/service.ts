@@ -1,35 +1,63 @@
-import type { CapsuleBranchPreviewListOutput } from '@qiln/core/server'
-import type { PreviewReconciliationCoordinator } from './reconciliation'
-import type { PreviewRepository } from './persistence'
+import type { PreviewRouteController } from './controller'
+import type { PreviewStore } from './store'
 
 export interface PreviewServiceDependencies {
-  repository: PreviewRepository
-  reconciliation: PreviewReconciliationCoordinator
+  store: PreviewStore
+  controller: PreviewRouteController
 }
 
 /**
- * Narrow public capability for editable branch previews.
+ * Public capability for editable branch previews.
  *
- * Durable state transitions belong to preview persistence. Caddy orchestration
- * belongs to the route controller. Process-local serialization belongs to the
- * preview reconciliation coordinator.
+ * Durable transitions belong to the store and Caddy orchestration to the route
+ * controller. This service serializes reconciliation, withdrawal, and resume
+ * within one Worker process so overlapping requests cannot interleave their
+ * Caddy mutations.
+ *
+ * Timer ownership belongs to the capsule runtime reconciliation coordinator, so
+ * every periodic preview pass is preceded by branch runtime reconciliation.
  */
 export class PreviewService {
+  private queue: Promise<void> = Promise.resolve()
+  private stopped = false
+
   constructor(private readonly dependencies: PreviewServiceDependencies) {}
 
-  public async list(ownerId: string, capsuleId: string): Promise<CapsuleBranchPreviewListOutput> {
-    return await this.dependencies.repository.list(ownerId, capsuleId)
+  public reconcile(): Promise<void> {
+    return this.exclusive(async () => {
+      const { store, controller } = this.dependencies
+      const [branches, previews] = await Promise.all([store.branches(), store.previews()])
+      const previewsByBranch = Map.groupBy(previews, preview => preview.branchId)
+      for (const branch of branches) {
+        await controller.reconcile(branch, previewsByBranch.get(branch.id) ?? [])
+      }
+    })
   }
 
-  public async withdrawBranch(ownerId: string, capsuleId: string, branchId: string): Promise<void> {
-    await this.dependencies.reconciliation.withdraw(ownerId, capsuleId, branchId)
+  public withdrawBranch(ownerId: string, capsuleId: string, branchId: string): Promise<void> {
+    return this.exclusive(async () => {
+      const { store, controller } = this.dependencies
+      for (const preview of await store.withdraw(ownerId, capsuleId, branchId)) {
+        await controller.withdraw(preview)
+      }
+    })
   }
 
-  public async resumeBranch(ownerId: string, capsuleId: string, branchId: string): Promise<void> {
-    await this.dependencies.reconciliation.resume(ownerId, capsuleId, branchId)
+  public resumeBranch(ownerId: string, capsuleId: string, branchId: string): Promise<void> {
+    return this.exclusive(() => this.dependencies.store.resume(ownerId, capsuleId, branchId))
   }
 
-  public async reconcile(): Promise<void> {
-    await this.dependencies.reconciliation.reconcile()
+  /**
+   * Skips every request queued afterwards and waits for the one in flight.
+   */
+  public async stop(): Promise<void> {
+    this.stopped = true
+    await this.queue
+  }
+
+  private exclusive(action: () => Promise<void>): Promise<void> {
+    const execution = this.queue.then(() => (this.stopped ? undefined : action()))
+    this.queue = execution.catch(() => undefined)
+    return execution
   }
 }

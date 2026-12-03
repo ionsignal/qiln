@@ -213,15 +213,6 @@ export class DestroyCapsuleOperationRepository<
             isNull(t.capsuleBranchPreviews.withdrawalRequestedAt),
           ),
         )
-      // Committed heads remain until this attempt positively withdraws ingress.
-      await tx
-        .update(t.capsuleRouteAliases)
-        .set({
-          status: 'mutating',
-          mutationOperationId: operationId,
-          updatedAt: now,
-        })
-        .where(eq(t.capsuleRouteAliases.capsuleId, locked.capsule.id))
       return state
     })
     const byDigest = new Map(state.targets.map(target => [target.targetDigest, target]))
@@ -261,8 +252,8 @@ export class DestroyCapsuleOperationRepository<
   }
 
   /**
-   * Clears derived preview state and alias heads only after every planned route
-   * obligation has a confirmed terminal outcome.
+   * Clears derived preview state only after every planned route obligation has
+   * a confirmed terminal outcome.
    */
   public async withdrawn(operationId: string): Promise<void> {
     await this.persistence.db.transaction(async tx => {
@@ -305,28 +296,6 @@ export class DestroyCapsuleOperationRepository<
           updatedAt: now,
         })
         .where(eq(t.capsuleBranchPreviews.capsuleId, locked.capsule.id))
-      const aliases = await tx
-        .select({ id: t.capsuleRouteAliases.id })
-        .from(t.capsuleRouteAliases)
-        .where(eq(t.capsuleRouteAliases.capsuleId, locked.capsule.id))
-        .for('update')
-      if (aliases.length > 0) {
-        await tx.delete(t.capsuleRouteHeads).where(
-          inArray(
-            t.capsuleRouteHeads.aliasId,
-            aliases.map(alias => alias.id),
-          ),
-        )
-      }
-      await tx
-        .update(t.capsuleRouteAliases)
-        .set({
-          status: 'retired',
-          mutationOperationId: null,
-          lastOperationId: operationId,
-          updatedAt: now,
-        })
-        .where(eq(t.capsuleRouteAliases.capsuleId, locked.capsule.id))
     })
   }
 
@@ -351,34 +320,12 @@ export class DestroyCapsuleOperationRepository<
         .from(t.capsuleBranchPreviews)
         .where(eq(t.capsuleBranchPreviews.capsuleId, locked.capsule.id))
         .for('update')
-      const aliases = await tx
-        .select()
-        .from(t.capsuleRouteAliases)
-        .where(eq(t.capsuleRouteAliases.capsuleId, locked.capsule.id))
-        .for('update')
-      const heads =
-        aliases.length === 0
-          ? []
-          : await tx
-              .select()
-              .from(t.capsuleRouteHeads)
-              .where(
-                inArray(
-                  t.capsuleRouteHeads.aliasId,
-                  aliases.map(alias => alias.id),
-                ),
-              )
       const [usableSnapshot] = await tx
         .select({ id: t.capsuleSnapshots.id })
         .from(t.capsuleSnapshots)
         .where(and(eq(t.capsuleSnapshots.capsuleId, locked.capsule.id), isNull(t.capsuleSnapshots.retiredAt)))
         .limit(1)
-      if (
-        previews.some(preview => preview.status !== 'inactive') ||
-        aliases.some(alias => alias.status !== 'retired' || alias.mutationOperationId !== null) ||
-        heads.length > 0 ||
-        usableSnapshot
-      ) {
+      if (previews.some(preview => preview.status !== 'inactive') || usableSnapshot) {
         throw new IncusError('Destroy access, ingress, or snapshot retirement is incomplete.', 'CONFLICT')
       }
       const now = new Date()
@@ -499,20 +446,6 @@ export class DestroyCapsuleOperationRepository<
             ),
           )
       }
-      await tx
-        .update(t.capsuleRouteAliases)
-        .set({
-          status: 'cleanup_required',
-          mutationOperationId: null,
-          lastOperationId: operationId,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(t.capsuleRouteAliases.capsuleId, locked.capsule.id),
-            eq(t.capsuleRouteAliases.mutationOperationId, operationId),
-          ),
-        )
       if (!operation) {
         throw new IncusError('Destroy failure could not be persisted.', 'CONFLICT')
       }

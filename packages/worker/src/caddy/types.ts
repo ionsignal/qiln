@@ -1,9 +1,7 @@
 import type { input, output } from 'zod'
 import type {
   CaddyClientOptionsSchema,
-  CaddyExactRouteSchema,
   CaddyManagedRouteEntrySchema,
-  CaddyManagedRouteSchema,
   CaddyPreviewRouteSchema,
   CaddyRoutesStateSchema,
   CaddyRecoveryBindingSchema,
@@ -13,9 +11,7 @@ import type {
 export type CaddyClientOptions = input<typeof CaddyClientOptionsSchema>
 export type ResolvedCaddyClientOptions = output<typeof CaddyClientOptionsSchema>
 
-export type CaddyExactRoute = output<typeof CaddyExactRouteSchema>
 export type CaddyPreviewRoute = output<typeof CaddyPreviewRouteSchema>
-export type CaddyManagedRoute = output<typeof CaddyManagedRouteSchema>
 export type CaddyManagedRouteEntry = output<typeof CaddyManagedRouteEntrySchema>
 export type CaddyRoutesState = output<typeof CaddyRoutesStateSchema>
 export type CaddyRecoveryBinding = output<typeof CaddyRecoveryBindingSchema>

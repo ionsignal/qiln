@@ -1,24 +1,20 @@
 import { sql } from 'drizzle-orm'
 import { check, integer, jsonb, pgTable, text, timestamp, uuid, type PgColumn } from 'drizzle-orm/pg-core'
+import { foreign } from '../../foreign'
 import type { CapsuleDestroyDigest, SshCapsuleAccessRevocationOutput } from '../../../../schemas'
 
 /**
  * Immutable plan identity for one destroy attempt.
  *
  * Force policy remains on the base operation. This extension binds the complete
- * branch scope and target set without rewriting historical create or fork
- * accounting. SSH evidence belongs to this attempt, not a predecessor.
+ * branch scope and target set without rewriting historical create accounting.
+ * SSH evidence belongs to this attempt, not a predecessor.
  */
-export function createCapsuleDestroyOperationsTable(operationIdColumn?: PgColumn) {
-  const operationId = operationIdColumn
-    ? uuid('operation_id')
-        .primaryKey()
-        .references(() => operationIdColumn, { onDelete: 'restrict' })
-    : uuid('operation_id').primaryKey()
+export function createCapsuleDestroyOperationsTable(operationIdColumn: PgColumn) {
   return pgTable(
     'capsule_destroy_operations',
     {
-      operationId,
+      operationId: foreign.primary('operation_id', operationIdColumn, 'restrict'),
       schemaVersion: integer('schema_version').notNull(),
       planDigest: text('plan_digest').$type<CapsuleDestroyDigest>().notNull(),
       branchIds: uuid('branch_ids').array().notNull(),

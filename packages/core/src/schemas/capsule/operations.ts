@@ -6,44 +6,33 @@ import { CapsuleBranchNameSchema } from './branch'
  * Durable control-plane mutation types for a capsule aggregate.
  *
  * `create` initializes the capsule aggregate and its root editable branch.
- * `fork` creates a new editable branch from immutable committed snapshot
- * history. `snapshot_create` creates immutable committed capsule history from
- * one durably fenced source branch.
+ * `snapshot_create` creates immutable committed capsule history from one
+ * durably fenced source branch.
  *
  * `branch_start` and `branch_stop` coordinate runtime changes for one existing
  * editable branch. Their immutable target belongs to the branch-runtime
  * operation extension, and both use the capsule-wide nonterminal fence.
- *
- * `promote` and `rollback` participate in the same capsule-wide nonterminal
- * operation fence. Their operation-specific immutable input belongs to the
- * route-operation extension.
  */
 export const CapsuleOperationType = {
   CREATE: 'create',
-  FORK: 'fork',
   ARCHIVE: 'archive',
   UNARCHIVE: 'unarchive',
   DESTROY: 'destroy',
   SNAPSHOT_CREATE: 'snapshot_create',
   BRANCH_START: 'branch_start',
   BRANCH_STOP: 'branch_stop',
-  PROMOTE: 'promote',
-  ROLLBACK: 'rollback',
 } as const
 
 export type CapsuleOperationTypeValue = (typeof CapsuleOperationType)[keyof typeof CapsuleOperationType]
 
 export const CapsuleOperationTypeValues = [
   CapsuleOperationType.CREATE,
-  CapsuleOperationType.FORK,
   CapsuleOperationType.ARCHIVE,
   CapsuleOperationType.UNARCHIVE,
   CapsuleOperationType.DESTROY,
   CapsuleOperationType.SNAPSHOT_CREATE,
   CapsuleOperationType.BRANCH_START,
   CapsuleOperationType.BRANCH_STOP,
-  CapsuleOperationType.PROMOTE,
-  CapsuleOperationType.ROLLBACK,
 ] as const
 
 export const CapsuleOperationTypeSchema = z.enum(CapsuleOperationTypeValues)
@@ -115,11 +104,14 @@ export const CapsuleOperationTimestampSchema = z.string().datetime({
  * Normal destruction cannot carry force-only audit fields. Force requires an
  * explicit reason and acknowledgement; authenticated actor and administrator
  * checks remain responsibilities of the command and Host boundaries.
+ *
+ * `force` is a required discriminator, so every destroy request states its
+ * intent rather than relying on a silent default.
  */
 export const CapsuleDestroyOptionsSchema = z.discriminatedUnion('force', [
   z
     .object({
-      force: z.literal(false).default(false),
+      force: z.literal(false),
       reason: z.never().optional(),
       acknowledged: z.never().optional(),
     })
@@ -153,16 +145,6 @@ export const CapsuleCreateReceiptSchema = CapsuleOperationReceiptSchema.extend({
   operationType: z.literal(CapsuleOperationType.CREATE),
   rootBranchId: z.uuid(),
   rootBranchName: CapsuleBranchNameSchema,
-}).strict()
-
-/**
- * Receipt for durable branch-fork acceptance or replay.
- */
-export const CapsuleForkReceiptSchema = CapsuleOperationReceiptSchema.extend({
-  operationType: z.literal(CapsuleOperationType.FORK),
-  sourceSnapshotId: z.uuid(),
-  branchId: z.uuid(),
-  branchName: CapsuleBranchNameSchema,
 }).strict()
 
 export const CapsuleArchiveReceiptSchema = CapsuleOperationReceiptSchema.extend({
@@ -256,7 +238,6 @@ export type CapsuleDestroyOptionsInput = z.input<typeof CapsuleDestroyOptionsSch
 export type CapsuleDestroyOptions = z.output<typeof CapsuleDestroyOptionsSchema>
 export type CapsuleOperationReceipt = z.infer<typeof CapsuleOperationReceiptSchema>
 export type CapsuleCreateReceipt = z.infer<typeof CapsuleCreateReceiptSchema>
-export type CapsuleForkReceipt = z.infer<typeof CapsuleForkReceiptSchema>
 export type CapsuleBranchStartReceipt = z.infer<typeof CapsuleBranchStartReceiptSchema>
 export type CapsuleBranchStopReceipt = z.infer<typeof CapsuleBranchStopReceiptSchema>
 export type CapsuleArchiveReceipt = z.infer<typeof CapsuleArchiveReceiptSchema>

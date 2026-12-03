@@ -1,21 +1,6 @@
-import { index, pgTable, text, uuid, type PgColumn } from 'drizzle-orm/pg-core'
+import { index, pgTable, text, type PgColumn } from 'drizzle-orm/pg-core'
+import { foreign } from '../foreign'
 import type { CapsuleBranchName } from '../../../schemas/capsule/branch'
-
-function createOperationIdColumn(operationIdColumn?: PgColumn) {
-  return operationIdColumn
-    ? uuid('operation_id')
-        .primaryKey()
-        .references(() => operationIdColumn, { onDelete: 'cascade' })
-    : uuid('operation_id').primaryKey()
-}
-
-function createBranchIdColumn(branchIdColumn?: PgColumn) {
-  return branchIdColumn
-    ? uuid('branch_id')
-        .notNull()
-        .references(() => branchIdColumn, { onDelete: 'restrict' })
-    : uuid('branch_id').notNull()
-}
 
 /**
  * Immutable target identity for one branch start or stop operation.
@@ -31,14 +16,12 @@ function createBranchIdColumn(branchIdColumn?: PgColumn) {
  * Repositories must verify that the base operation is the expected branch_start
  * or branch_stop operation and that its owner and capsule match the branch.
  */
-export function createCapsuleBranchRuntimeOperationsTable(operationIdColumn?: PgColumn, branchIdColumn?: PgColumn) {
-  const operationId = createOperationIdColumn(operationIdColumn)
-  const branchId = createBranchIdColumn(branchIdColumn)
+export function createCapsuleBranchRuntimeOperationsTable(operationIdColumn: PgColumn, branchIdColumn: PgColumn) {
   return pgTable(
     'capsule_branch_runtime_operations',
     {
-      operationId,
-      branchId,
+      operationId: foreign.primary('operation_id', operationIdColumn, 'cascade'),
+      branchId: foreign.required('branch_id', branchIdColumn, 'restrict'),
       branchName: text('branch_name').$type<CapsuleBranchName>().notNull(),
     },
     table => [index('capsule_branch_runtime_operations_branch_idx').on(table.branchId)],

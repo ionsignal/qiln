@@ -6,24 +6,10 @@ import { parseCaddyAdminEndpoint } from '../endpoint'
 export const DEFAULT_CADDY_REQUEST_TIMEOUT_MS = 15_000
 
 const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/
-const CADDY_EXACT_ROUTE_ID_PATTERN = /^qiln-route-(?!fallback-)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
 const CADDY_PREVIEW_ROUTE_ID_PATTERN = /^qiln-preview-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
 const CADDY_FALLBACK_ROUTE_ID_PATTERN = /^qiln-route-fallback-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
-const CADDY_MANAGED_ROUTE_ID_PATTERN = /^qiln-(?:route|preview)-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
 const CADDY_SERVER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const HOST_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
-const HTTP_METHOD_TOKEN_PATTERN = /^[A-Z0-9!#$%&'*+.^_`|~-]+$/
-const EXACT_PATH_SEGMENT_PATTERN = /^[A-Za-z0-9._~!$&'()+,;=:@-]+$/
-
-function compareAscii(left: string, right: string): number {
-  if (left < right) {
-    return -1
-  }
-  if (left > right) {
-    return 1
-  }
-  return 0
-}
 
 function isCanonicalHostname(value: string): boolean {
   if (
@@ -37,19 +23,6 @@ function isCanonicalHostname(value: string): boolean {
   }
   const labels = value.split('.')
   return labels.every(label => label.length <= 63 && HOST_LABEL_PATTERN.test(label))
-}
-
-function isCanonicalExactPath(value: string): boolean {
-  if (value === '/') {
-    return true
-  }
-  if (!value.startsWith('/') || value.endsWith('/') || value.includes('//') || CONTROL_CHARACTER_PATTERN.test(value)) {
-    return false
-  }
-  return value
-    .slice(1)
-    .split('/')
-    .every(segment => segment !== '.' && segment !== '..' && EXACT_PATH_SEGMENT_PATTERN.test(segment))
 }
 
 function isCanonicalPort(value: string): boolean {
@@ -115,18 +88,6 @@ export const CaddyServerNameSchema = z
   .max(128)
   .regex(CADDY_SERVER_NAME_PATTERN, 'Caddy server name contains unsupported characters.')
 
-export const CaddyManagedRouteIdSchema = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(CADDY_MANAGED_ROUTE_ID_PATTERN, 'Caddy route ID must use a Qiln-managed route namespace.')
-
-export const CaddyExactRouteIdSchema = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(CADDY_EXACT_ROUTE_ID_PATTERN, 'Caddy exact route ID must use the Qiln-managed alias namespace.')
-
 export const CaddyPreviewRouteIdSchema = z
   .string()
   .min(1)
@@ -163,42 +124,6 @@ export const CaddyCanonicalHostnameSchema = z
     'Caddy route hostname must be lowercase, canonical, and free of wildcard or placeholder syntax.',
   )
 
-export const CaddyExactPathSchema = z
-  .string()
-  .min(1)
-  .max(2_048)
-  .refine(
-    isCanonicalExactPath,
-    'Caddy route path must be a canonical exact absolute path without wildcards, encodings, or traversal segments.',
-  )
-
-export const CaddyHttpMethodSchema = z
-  .string()
-  .min(1)
-  .max(32)
-  .regex(HTTP_METHOD_TOKEN_PATTERN, 'Caddy route method must be an uppercase HTTP token.')
-
-export const CaddyHttpMethodListSchema = z
-  .array(CaddyHttpMethodSchema)
-  .min(1)
-  .max(16)
-  .superRefine((methods, context) => {
-    const uniqueMethods = new Set(methods)
-    if (uniqueMethods.size !== methods.length) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Caddy route methods must be unique.',
-      })
-    }
-    const sortedMethods = [...methods].sort(compareAscii)
-    if (methods.some((method, index) => method !== sortedMethods[index])) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Caddy route methods must be sorted in ASCII order.',
-      })
-    }
-  })
-
 export const CaddyStaticPrivateUpstreamSchema = z
   .object({
     dial: z
@@ -209,14 +134,6 @@ export const CaddyStaticPrivateUpstreamSchema = z
         isCanonicalPrivateDial,
         'Caddy upstream dial target must be one canonical RFC1918 IPv4 or ULA IPv6 address with one TCP port.',
       ),
-  })
-  .strict()
-
-export const CaddyExactMatcherSchema = z
-  .object({
-    host: z.tuple([CaddyCanonicalHostnameSchema]),
-    path: z.tuple([CaddyExactPathSchema]),
-    method: CaddyHttpMethodListSchema,
   })
   .strict()
 
@@ -234,23 +151,11 @@ export const CaddyReverseProxyHandlerSchema = z
   .strict()
 
 /**
- * Exact immutable alias route shape used by future promotion and rollback.
- */
-export const CaddyExactRouteSchema = z
-  .object({
-    '@id': CaddyExactRouteIdSchema,
-    match: z.tuple([CaddyExactMatcherSchema]),
-    handle: z.tuple([CaddyReverseProxyHandlerSchema]),
-    terminal: z.literal(true),
-  })
-  .strict()
-
-/**
  * Mutable preview route shape for one editable branch application.
  *
  * Preview hostnames own all paths beneath the dedicated hostname. Preview
  * routes cannot introduce path rewrites, matcher expressions, or extra Caddy
- * handlers.
+ * handlers. This is the only route shape the ordinary routes client manages.
  */
 export const CaddyPreviewRouteSchema = z
   .object({
@@ -260,8 +165,6 @@ export const CaddyPreviewRouteSchema = z
     terminal: z.literal(true),
   })
   .strict()
-
-export const CaddyManagedRouteSchema = z.union([CaddyExactRouteSchema, CaddyPreviewRouteSchema])
 
 export const CaddyStaticNotFoundHandlerSchema = z
   .object({
@@ -320,9 +223,9 @@ export const CaddyRecoveryBindingSchema = z
 
 export const CaddyManagedRouteEntrySchema = z
   .object({
-    id: CaddyManagedRouteIdSchema,
+    id: CaddyPreviewRouteIdSchema,
     index: z.int().nonnegative(),
-    route: CaddyManagedRouteSchema,
+    route: CaddyPreviewRouteSchema,
   })
   .strict()
   .superRefine((entry, context) => {
