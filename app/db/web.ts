@@ -1,5 +1,5 @@
 import { users } from './users'
-import { sessions, agentCredentials } from './access'
+import { sessions } from './session'
 import { capsuleSchema } from './capsule'
 
 /**
@@ -9,6 +9,5 @@ import { capsuleSchema } from './capsule'
 export const webSchema = {
   users,
   sessions,
-  agentCredentials,
   ...capsuleSchema,
 } as const

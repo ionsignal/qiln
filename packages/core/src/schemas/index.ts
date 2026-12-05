@@ -1,4 +1,3 @@
-export * from './agent'
 export * from './ssh'
 export * from './blueprint'
 export * from './capsule/actor'

@@ -112,7 +112,6 @@ export function createCapsuleOperationsTable(ownerIdColumn: PgColumn, capsuleIdC
           OR
           (
             ${table.type} = 'destroy'
-            AND ${table.actorType} = 'user'
             AND ${table.destroyForce} = true
             AND ${table.destroyForceReason} IS NOT NULL
             AND length(btrim(${table.destroyForceReason})) BETWEEN 1 AND 2000

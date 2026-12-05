@@ -1,7 +1,7 @@
 import fp from 'fastify-plugin'
 import { randomBytes } from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { sessions } from '@/db/access'
+import { sessions } from '@/db/session'
 import { users } from '@/db/users'
 import type { Database } from '@server/db'
 import type { FastifyRequest, FastifyReply } from 'fastify'

@@ -1,17 +1,12 @@
 import bcrypt from 'bcrypt'
 import { randomBytes } from 'node:crypto'
-import { eq } from 'drizzle-orm'
-import { createAgentKey } from '@server/agent/key'
 import { loadEnvironmentConfig } from '@server/env'
 import { createDatabase } from '@server/db'
-import { agentCredentials } from '@/db/access'
 import { users } from '@/db/users'
 
 // Deterministic IDs for the default users
 const SYSTEM_USER_ID = '0193f123-4567-7000-ab12-34567890abcd'
 const OLIVER_USER_ID = '0193f123-4567-7000-ab12-34567890abcf'
-const SYSTEM_AGENT_ACTOR_ID = '0193f123-4567-7000-ab12-34567890abd1'
-const SYSTEM_AGENT_CREDENTIAL_ID = '0193f123-4567-7000-ab12-34567890abd2'
 
 const rootUserData = [
   {
@@ -41,7 +36,6 @@ async function seed() {
   })
   const isDev = process.env.NODE_ENV !== 'production'
   const credentialsLog: string[] = []
-  const agentCredentialLog: string[] = []
   try {
     // Seed Users
     console.log('[Seed] Seeding users...')
@@ -72,45 +66,12 @@ async function seed() {
         credentialsLog.push(`[Seed] ${user.username.padEnd(15)} | ${user.email.padEnd(25)} | ${randomPassword}`)
       }
     }
-    const [existingAgentCredential] = await db
-      .select({
-        id: agentCredentials.id,
-      })
-      .from(agentCredentials)
-      .where(eq(agentCredentials.id, SYSTEM_AGENT_CREDENTIAL_ID))
-      .limit(1)
-    if (!existingAgentCredential) {
-      const generatedKey = await createAgentKey(SYSTEM_AGENT_CREDENTIAL_ID)
-      const [createdAgentCredential] = await db
-        .insert(agentCredentials)
-        .values({
-          id: SYSTEM_AGENT_CREDENTIAL_ID,
-          keyHash: generatedKey.keyHash,
-          agentActorId: SYSTEM_AGENT_ACTOR_ID,
-          requestedByUserId: SYSTEM_USER_ID,
-          capsuleId: null,
-          isActive: true,
-        })
-        .onConflictDoNothing()
-        .returning({
-          id: agentCredentials.id,
-        })
-      if (createdAgentCredential && isDev) {
-        agentCredentialLog.push(
-          `[Seed] System agent credential | actor ${SYSTEM_AGENT_ACTOR_ID} | key ${generatedKey.key}`,
-        )
-      }
-    }
     console.log('[Seed] Database hydration complete.')
     if (isDev && credentialsLog.length > 0) {
       console.log('[Seed] Development credentials generated:')
       credentialsLog.forEach(log => console.log(log))
     } else {
       console.log('[Seed] Root users updated.')
-    }
-    if (agentCredentialLog.length > 0) {
-      console.log('[Seed] Agent API key generated once. Store it outside Qiln:')
-      agentCredentialLog.forEach(log => console.log(log))
     }
   } catch (err) {
     console.error('[Seed] Error during seeding:', err)

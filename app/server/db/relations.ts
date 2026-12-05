@@ -16,26 +16,11 @@ export const relations = defineRelations(webSchema, helpers =>
         capsuleOperations: helpers.many.capsuleOperations(),
         capsuleOperationSteps: helpers.many.capsuleOperationSteps(),
         capsuleBranchResources: helpers.many.capsuleBranchResources(),
-        agentCredentials: helpers.many.agentCredentials(),
       },
       sessions: {
         user: helpers.one.users({
           from: helpers.sessions.userId,
           to: helpers.users.id,
-        }),
-      },
-      capsules: {
-        agentCredentials: helpers.many.agentCredentials(),
-      },
-      agentCredentials: {
-        requester: helpers.one.users({
-          from: helpers.agentCredentials.requestedByUserId,
-          to: helpers.users.id,
-          optional: false,
-        }),
-        capsule: helpers.one.capsules({
-          from: helpers.agentCredentials.capsuleId,
-          to: helpers.capsules.id,
         }),
       },
     },

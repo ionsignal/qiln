@@ -1,4 +1,4 @@
-import { CapsuleActorReferenceSchema, CapsuleActorType } from '@qiln/core/server'
+import { CapsuleActorType } from '@qiln/core/server'
 import type { EngineContext } from '../types'
 import type { CapsuleMutationIdentity } from '../services/capsule/types'
 
@@ -6,22 +6,17 @@ type AuthenticatedEngineUser = NonNullable<EngineContext['user']>
 
 /**
  * Derives trusted capsule operation authority from the authenticated server
- * context.
+ * context. Browser input never supplies owner, actor, or administrator status.
  *
- * Browser input never supplies owner, actor attribution, or administrator
- * authorization. The current authentication model supports human users only, so
- * ownership and actor identity use the same authenticated user ID. A future
- * agent-authentication boundary may return an agent actor while preserving the
- * authorized capsule owner separately.
+ * Only human users authenticate today, so owner and actor share the user ID.
  */
 export function createUserMutationIdentity(user: AuthenticatedEngineUser): CapsuleMutationIdentity {
-  const actor = CapsuleActorReferenceSchema.parse({
-    type: CapsuleActorType.USER,
-    id: user.id,
-  })
   return {
     ownerId: user.id,
-    actor,
+    actor: {
+      type: CapsuleActorType.USER,
+      id: user.id,
+    },
     isAdmin: user.isAdmin,
   }
 }

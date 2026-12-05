@@ -2,7 +2,7 @@ import { webSchema } from './web'
 import { sshSchema } from './ssh'
 
 export { users } from './users'
-export { sessions, agentCredentials } from './access'
+export { sessions } from './session'
 
 export * from './capsule'
 export * from './ssh'
