@@ -19,7 +19,7 @@
     "@qiln/core": "*",
     "drizzle-orm": "1.0.0-rc.5",
     "postgres": "3.4.9",
-    "undici": "8.12.4",
+    "undici": "8.14.1",
     "ws": "8.23.0",
     "yaml": "2.9.1",
     "zod": "4.6.7"
@@ -28,7 +28,7 @@
     "@types/node": "22.20.4",
     "@types/ws": "8.18.2",
     "typescript": "6.0.3",
-    "vite": "8.3.8",
+    "vite": "8.4.1",
     "vite-plugin-dts": "5.1.2"
   }
 }
