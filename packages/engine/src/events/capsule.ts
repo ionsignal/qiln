@@ -108,9 +108,7 @@ export class CapsuleEventHub {
 
   private async run(signal: AbortSignal): Promise<void> {
     try {
-      for await (const envelope of this.channel.subscribe(
-        (_event, currentEnvelope) => currentEnvelope.target.type === TargetType.OWNER,
-      )) {
+      for await (const envelope of this.channel.subscribe()) {
         if (signal.aborted) {
           break
         }

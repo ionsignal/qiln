@@ -1,24 +1,19 @@
-import { and, eq } from 'drizzle-orm'
 import {
-  CapsuleSnapshotCreateOutputSchema,
   CapsuleSnapshotCommandName,
-  CapsuleSnapshotListOutputSchema,
-  GlobalError,
-  GlobalErrorCode,
   TargetType,
   type CapsuleChannel,
-  type CapsuleOperationIdempotencyKey,
+  type CapsuleSnapshotCreateInput,
   type CapsuleSnapshotCreateOutput,
   type CapsuleSnapshotListOutput,
 } from '@qiln/core/server'
 import type { EnginePersistence } from '../../persistence'
+import { assertOwnedCapsule } from './access'
 import type { CapsuleMutationIdentity } from './types'
 
-export interface CapsuleSnapshotCreateRequest {
-  capsuleId: string
-  sourceBranchId: string
-  idempotencyKey: CapsuleOperationIdempotencyKey
-}
+export type CapsuleSnapshotCreateRequest = Pick<
+  CapsuleSnapshotCreateInput,
+  'capsuleId' | 'sourceBranchId' | 'idempotencyKey'
+>
 
 /**
  * Public Engine boundary for committed capsule snapshot history and Create
@@ -41,15 +36,14 @@ export class CapsuleSnapshotsService {
   ) {}
 
   public async list(ownerId: string, capsuleId: string): Promise<CapsuleSnapshotListOutput> {
-    await this.assertOwnedCapsule(ownerId, capsuleId)
-    const snapshots = await this.channel.command(CapsuleSnapshotCommandName.SNAPSHOTS_LIST, {
+    await assertOwnedCapsule(this.persistence, ownerId, capsuleId)
+    return await this.channel.command(CapsuleSnapshotCommandName.SNAPSHOTS_LIST, {
       target: {
         type: TargetType.OWNER,
         id: ownerId,
       },
       capsuleId,
     })
-    return CapsuleSnapshotListOutputSchema.parse(snapshots)
   }
 
   /**
@@ -63,8 +57,8 @@ export class CapsuleSnapshotsService {
     identity: CapsuleMutationIdentity,
     input: CapsuleSnapshotCreateRequest,
   ): Promise<CapsuleSnapshotCreateOutput> {
-    await this.assertOwnedCapsule(identity.ownerId, input.capsuleId)
-    const receipt = await this.channel.command(CapsuleSnapshotCommandName.SNAPSHOT_CREATE, {
+    await assertOwnedCapsule(this.persistence, identity.ownerId, input.capsuleId)
+    return await this.channel.command(CapsuleSnapshotCommandName.SNAPSHOT_CREATE, {
       target: {
         type: TargetType.OWNER,
         id: identity.ownerId,
@@ -74,30 +68,5 @@ export class CapsuleSnapshotsService {
       sourceBranchId: input.sourceBranchId,
       idempotencyKey: input.idempotencyKey,
     })
-    return CapsuleSnapshotCreateOutputSchema.parse(receipt)
-  }
-
-  /**
-   * Provides defense in depth at the authenticated Engine boundary.
-   *
-   * Missing and foreign capsules are intentionally indistinguishable. The
-   * Worker remains authoritative and repeats this ownership proof before
-   * validating snapshot reads or accepting Create Snapshot.
-   */
-  private async assertOwnedCapsule(ownerId: string, capsuleId: string): Promise<void> {
-    const { db, tables } = this.persistence
-    const capsules = tables.capsules
-    const [capsule] = await db
-      .select({
-        id: capsules.id,
-      })
-      .from(capsules)
-      .where(and(eq(capsules.id, capsuleId), eq(capsules.ownerId, ownerId)))
-      .limit(1)
-    if (!capsule) {
-      throw new GlobalError('Capsule not found or access denied.', GlobalErrorCode.NOT_FOUND, {
-        capsuleId,
-      })
-    }
   }
 }

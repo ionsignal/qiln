@@ -24,12 +24,8 @@ export class QilnEngineController {
   private starting: Promise<void> | null = null
   private stopping: Promise<void> | null = null
 
-  constructor(persistence: EnginePersistence, config: EngineConfig = {}) {
-    const nats = config.nats
-    if (!nats) {
-      throw new Error(`${LOGGER_PREFIX} Missing required configuration: config.nats is required.`)
-    }
-    this.channel = new CapsuleNatsChannel(nats, {
+  constructor(persistence: EnginePersistence, config: EngineConfig) {
+    this.channel = new CapsuleNatsChannel(config.nats, {
       loggerPrefix: CHANNEL_LOGGER_PREFIX,
     })
     this.events = new CapsuleEventHub(this.channel)

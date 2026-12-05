@@ -4,7 +4,6 @@ import {
   TargetType,
   type CapsuleBlueprintManifest,
   type CapsuleChannel,
-  type TargetSystem,
 } from '@qiln/core/server'
 
 /**
@@ -17,16 +16,12 @@ import {
 export class CapsuleBlueprintService {
   constructor(private readonly channel: CapsuleChannel) {}
 
-  public async list(): Promise<CapsuleBlueprintManifest> {
-    return await this.channel.command(CapsuleBlueprintCommandName.BLUEPRINTS_LIST, {
-      target: this.systemTarget(),
+  public list(): Promise<CapsuleBlueprintManifest> {
+    return this.channel.command(CapsuleBlueprintCommandName.BLUEPRINTS_LIST, {
+      target: {
+        type: TargetType.SYSTEM,
+        id: SYSTEM_TARGET_ID,
+      },
     })
-  }
-
-  private systemTarget(): TargetSystem {
-    return {
-      type: TargetType.SYSTEM,
-      id: SYSTEM_TARGET_ID,
-    }
   }
 }

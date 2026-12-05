@@ -1,109 +1,57 @@
 import { TRPCError } from '@trpc/server'
 import { CapsuleChannelError, CapsuleChannelErrorCode, GlobalError, GlobalErrorCode } from '@qiln/core/server'
 
+type TRPCCode = TRPCError['code']
+
+const globalErrorCodes: Partial<Record<GlobalErrorCode, TRPCCode>> = {
+  [GlobalErrorCode.BAD_REQUEST]: 'BAD_REQUEST',
+  [GlobalErrorCode.UNAUTHORIZED]: 'UNAUTHORIZED',
+  [GlobalErrorCode.FORBIDDEN]: 'FORBIDDEN',
+  [GlobalErrorCode.NOT_FOUND]: 'NOT_FOUND',
+  [GlobalErrorCode.CONFLICT]: 'CONFLICT',
+  [GlobalErrorCode.TIMEOUT]: 'TIMEOUT',
+}
+
+const channelErrorCodes: Partial<Record<CapsuleChannelErrorCode, TRPCCode>> = {
+  [CapsuleChannelErrorCode.BAD_REQUEST]: 'BAD_REQUEST',
+  [CapsuleChannelErrorCode.UNAUTHORIZED]: 'UNAUTHORIZED',
+  [CapsuleChannelErrorCode.FORBIDDEN]: 'FORBIDDEN',
+  [CapsuleChannelErrorCode.NOT_FOUND]: 'NOT_FOUND',
+  [CapsuleChannelErrorCode.CONFLICT]: 'CONFLICT',
+  [CapsuleChannelErrorCode.TIMEOUT]: 'TIMEOUT',
+}
+
 function handleGlobalError(error: GlobalError): never {
-  switch (error.code) {
-    case GlobalErrorCode.BAD_REQUEST:
-      throw new TRPCError({
-        code: 'BAD_REQUEST',
-        message: error.message,
-        cause: error,
-      })
-    case GlobalErrorCode.UNAUTHORIZED:
-      throw new TRPCError({
-        code: 'UNAUTHORIZED',
-        message: error.message,
-        cause: error,
-      })
-    case GlobalErrorCode.FORBIDDEN:
-      throw new TRPCError({
-        code: 'FORBIDDEN',
-        message: error.message,
-        cause: error,
-      })
-    case GlobalErrorCode.NOT_FOUND:
-      throw new TRPCError({
-        code: 'NOT_FOUND',
-        message: error.message,
-        cause: error,
-      })
-    case GlobalErrorCode.CONFLICT:
-      throw new TRPCError({
-        code: 'CONFLICT',
-        message: error.message,
-        cause: error,
-      })
-    case GlobalErrorCode.TIMEOUT:
-      throw new TRPCError({
-        code: 'TIMEOUT',
-        message: error.message,
-        cause: error,
-      })
-    case GlobalErrorCode.INTERNAL_ERROR:
-    default:
-      console.error(`[QilnEngine] Global Error (${error.code}):`, error.message, error.details ?? '')
-      throw new TRPCError({
-        code: 'INTERNAL_SERVER_ERROR',
-        message: 'An internal infrastructure error occurred.',
-        cause: error,
-      })
+  const code = globalErrorCodes[error.code]
+  if (code) {
+    throw new TRPCError({ code, message: error.message, cause: error })
   }
+  console.error(`[QilnEngine] Global Error (${error.code}):`, error.message, error.details ?? '')
+  throw new TRPCError({
+    code: 'INTERNAL_SERVER_ERROR',
+    message: 'An internal infrastructure error occurred.',
+    cause: error,
+  })
 }
 
 function handleCapsuleChannelError(error: CapsuleChannelError): never {
-  switch (error.code) {
-    case CapsuleChannelErrorCode.BAD_REQUEST:
-      throw new TRPCError({
-        code: 'BAD_REQUEST',
-        message: error.message,
-        cause: error,
-      })
-    case CapsuleChannelErrorCode.UNAUTHORIZED:
-      throw new TRPCError({
-        code: 'UNAUTHORIZED',
-        message: error.message,
-        cause: error,
-      })
-    case CapsuleChannelErrorCode.FORBIDDEN:
-      throw new TRPCError({
-        code: 'FORBIDDEN',
-        message: error.message,
-        cause: error,
-      })
-    case CapsuleChannelErrorCode.NOT_FOUND:
-      throw new TRPCError({
-        code: 'NOT_FOUND',
-        message: error.message,
-        cause: error,
-      })
-    case CapsuleChannelErrorCode.CONFLICT:
-      throw new TRPCError({
-        code: 'CONFLICT',
-        message: error.message,
-        cause: error,
-      })
-    case CapsuleChannelErrorCode.TIMEOUT:
-      throw new TRPCError({
-        code: 'TIMEOUT',
-        message: error.message,
-        cause: error,
-      })
-    case CapsuleChannelErrorCode.TRANSPORT_ERROR:
-      console.error('[QilnEngine] Capsule Channel transport error:', error.message, error.details ?? '')
-      throw new TRPCError({
-        code: 'INTERNAL_SERVER_ERROR',
-        message: 'Failed to communicate with the capsule channel.',
-        cause: error,
-      })
-    case CapsuleChannelErrorCode.INTERNAL_ERROR:
-    default:
-      console.error('[QilnEngine] Capsule Channel internal error:', error.message, error.details ?? '')
-      throw new TRPCError({
-        code: 'INTERNAL_SERVER_ERROR',
-        message: 'An internal capsule channel error occurred.',
-        cause: error,
-      })
+  const code = channelErrorCodes[error.code]
+  if (code) {
+    throw new TRPCError({ code, message: error.message, cause: error })
   }
+  const transport = error.code === CapsuleChannelErrorCode.TRANSPORT_ERROR
+  console.error(
+    transport ? '[QilnEngine] Capsule Channel transport error:' : '[QilnEngine] Capsule Channel internal error:',
+    error.message,
+    error.details ?? '',
+  )
+  throw new TRPCError({
+    code: 'INTERNAL_SERVER_ERROR',
+    message: transport
+      ? 'Failed to communicate with the capsule channel.'
+      : 'An internal capsule channel error occurred.',
+    cause: error,
+  })
 }
 
 /**

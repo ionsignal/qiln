@@ -1,20 +1,16 @@
+import type { CapsuleNatsChannelConfig } from '@qiln/core/server'
 import type { inferRouterOutputs } from '@trpc/server'
 import type { QilnEngineController } from './controller'
 import type { EnginePersistence } from './persistence'
 import type { EngineRouter } from './trpc'
 
-export interface EngineNatsConfig {
-  servers: string | string[]
-  token?: string
-}
-
 export interface EngineConfig {
-  nats?: EngineNatsConfig
+  nats: CapsuleNatsChannelConfig
 }
 
 export interface EnginePluginOptions {
   persistence: EnginePersistence
-  config?: EngineConfig
+  config: EngineConfig
 }
 
 /**
