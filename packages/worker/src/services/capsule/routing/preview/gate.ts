@@ -10,7 +10,7 @@ type Transaction<TDatabase extends PostgresJsDatabase> = Parameters<Parameters<T
  * mutations that can retire, freeze, or replace the preview upstream.
  *
  * A preview must be durably inactive before its branch runtime stops or enters
- * Create Snapshot, and before its capsule can archive or destroy. Locking
+ * Create Snapshot, and before its capsule can be normally destroyed. Locking
  * preview rows inside the caller's aggregate transaction prevents a concurrent
  * Caddy apply from racing past that lifecycle boundary.
  */

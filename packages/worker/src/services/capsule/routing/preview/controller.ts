@@ -522,11 +522,6 @@ export class PreviewRouteController {
   }
 
   private eligible(branch: PreviewBranch): boolean {
-    return (
-      branch.lifecycleStatus === 'active' &&
-      branch.archivedAt === null &&
-      branch.status === 'online' &&
-      branch.runtimeIp !== null
-    )
+    return branch.lifecycleStatus === 'active' && branch.status === 'online' && branch.runtimeIp !== null
   }
 }

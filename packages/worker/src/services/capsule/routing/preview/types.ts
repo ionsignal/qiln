@@ -17,7 +17,6 @@ export interface PreviewBranch {
   status: CapsuleBranchStatus
   runtimeIp: string | null
   lifecycleStatus: CapsuleLifecycleStatusValue
-  archivedAt: Date | null
   operationBlocked: boolean
 }
 

@@ -8,14 +8,13 @@ export const capsuleLifecycleStatusEnum = pgEnum('capsule_lifecycle_status', Cap
 /**
  * Creates the durable capsule aggregate table.
  *
- * Logical archive state is represented by `archivedAt` and remains reversible.
  * Destroyed, creation-failed, and cleanup-required capsules remain durable for
  * audit rather than being physically removed.
  *
- * Destroy repositories enforce archive eligibility using persisted operation
- * policy. Force may destroy an unarchived capsule without fabricating an
- * archive timestamp; a capsule-local check cannot distinguish those
- * operations.
+ * Normal destroy requires an active capsule with every branch offline and every
+ * preview withdrawn. Force may bypass those policy checks, so the destroy
+ * repository enforces them from persisted operation policy rather than from a
+ * capsule-local constraint.
  *
  * TODO(capsule-naming): Add a durable user-facing capsule name/handle to this
  * aggregate. Branch names must remain scoped to a capsule and cannot serve as
@@ -30,10 +29,6 @@ export function createCapsulesTable(ownerIdColumn: PgColumn) {
         .default(sql`uuidv7()`),
       ownerId: foreign.required('owner_id', ownerIdColumn, 'cascade'),
       lifecycleStatus: capsuleLifecycleStatusEnum('lifecycle_status').notNull().default('provisioning'),
-      archivedAt: timestamp('archived_at', {
-        withTimezone: true,
-        mode: 'date',
-      }),
       destroyedAt: timestamp('destroyed_at', {
         withTimezone: true,
         mode: 'date',

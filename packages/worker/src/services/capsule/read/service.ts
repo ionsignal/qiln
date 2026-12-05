@@ -99,7 +99,6 @@ export class CapsuleReadService<
     return toCapsuleLifecycleState({
       capsuleId: scope.capsule.id,
       lifecycleStatus: scope.capsule.lifecycleStatus,
-      archivedAt: scope.capsule.archivedAt,
       destroyedAt: scope.capsule.destroyedAt,
     })
   }
@@ -268,7 +267,6 @@ export class CapsuleReadService<
   private canOpenPreview(scope: CapsuleReadScope, preview: PreviewRow): boolean {
     return (
       scope.capsule.lifecycleStatus === 'active' &&
-      scope.capsule.archivedAt === null &&
       scope.capsule.destroyedAt === null &&
       scope.branch.status === 'online' &&
       scope.branch.runtimeIp !== null &&

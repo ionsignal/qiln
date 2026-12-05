@@ -22,10 +22,9 @@ import { foreign } from '../foreign'
 /**
  * Canonical database enum for capsule branch runtime and mutation-fence state.
  *
- * Logical capsule archive state is not represented here. A branch remains
- * offline while its capsule is archived. `snapshotting` fences an offline
- * source branch during Create Snapshot. Destroying and destroyed represent
- * terminal capsule-level provider retirement flow.
+ * `snapshotting` fences an offline source branch during Create Snapshot.
+ * Destroying and destroyed represent terminal capsule-level provider
+ * retirement flow.
  */
 export const capsuleBranchStatusEnum = pgEnum('capsule_branch_status', CapsuleBranchStatusValues)
 

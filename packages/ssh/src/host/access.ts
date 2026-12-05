@@ -122,12 +122,11 @@ export class SshBranchAccessService {
           branchId,
         })
       }
-      if (branch.status !== 'online' || capsule.lifecycleStatus !== 'active' || capsule.archivedAt !== null) {
+      if (branch.status !== 'online' || capsule.lifecycleStatus !== 'active') {
         throw sshConflict('SSH access can be enabled only after the editable branch is confirmed online.', {
           branchId,
           branchStatus: branch.status,
           capsuleLifecycleStatus: capsule.lifecycleStatus,
-          capsuleArchived: capsule.archivedAt !== null,
         })
       }
       if (access.state === SshBranchAccessState.ENABLED) {
@@ -168,7 +167,6 @@ export class SshBranchAccessService {
     reason: SshBranchAccessRevocationReason,
   ): Promise<SshBranchAccessMutationOutput> {
     const transaction = await this.revokeAccess(ownerUserId, { capsuleId, branchId, reason })
-    this.authorizedKeysSync.scheduleBranch(ownerUserId, capsuleId, branchId)
     const closedRelayCount = await this.relays.confirmRelayClosures(transaction.relayIds)
     const record = transaction.accesses[0]
     if (!record) {
@@ -219,8 +217,8 @@ export class SshBranchAccessService {
     const { capsuleBranches, sshBranchAccess, sshBranchGrants, sshTickets } = this.tables
     return await this.db.transaction(async tx => {
       const capsule = await this.lockOwnedCapsule(tx, ownerUserId, capsuleId)
-      const force =
-        input.reason === 'capsule_destroy' ? await this.authorizeDestroy(tx, capsule, input.operationId) : false
+      const destroying = input.reason === 'capsule_destroy'
+      const force = destroying ? await this.authorizeDestroy(tx, capsule, input.operationId) : false
       // Discover the complete lineage under the capsule lock rather than
       // revoking a branch list collected before operation authorization.
       const branches = await tx
@@ -331,21 +329,26 @@ export class SshBranchAccessService {
           })
           .where(inArray(sshBranchAccess.branchId, differentlyBlockedIds))
       }
-      // A prior attempt may have committed blocking but failed to confirm
-      // closure. Repeated revocation must still select outstanding relays.
-      const revokedGrants = await tx
-        .update(sshBranchGrants)
-        .set({
-          status: SshBranchGrantStatus.REVOKED,
-          revokedByUserId: null,
-          revokedAt: now,
-        })
-        .where(
-          and(inArray(sshBranchGrants.branchId, branchIds), eq(sshBranchGrants.status, SshBranchGrantStatus.ACTIVE)),
-        )
-        .returning({
-          id: sshBranchGrants.id,
-        })
+      // Grants are administrator authorization and survive a stop or snapshot,
+      // which only block access. Capsule destruction is the sole retirement.
+      const revokedGrants = destroying
+        ? await tx
+            .update(sshBranchGrants)
+            .set({
+              status: SshBranchGrantStatus.REVOKED,
+              revokedByUserId: null,
+              revokedAt: now,
+            })
+            .where(
+              and(
+                inArray(sshBranchGrants.branchId, branchIds),
+                eq(sshBranchGrants.status, SshBranchGrantStatus.ACTIVE),
+              ),
+            )
+            .returning({
+              id: sshBranchGrants.id,
+            })
+        : []
       const revokedTickets = await tx
         .update(sshTickets)
         .set({
@@ -361,6 +364,8 @@ export class SshBranchAccessService {
         .returning({
           id: sshTickets.id,
         })
+      // A prior attempt may have committed blocking but failed to confirm
+      // closure. Repeated revocation must still select outstanding relays.
       const relayIds = await this.relays.markBranchRelaysClosing(tx, branchIds, reason)
       const committedAccess = await tx
         .select()

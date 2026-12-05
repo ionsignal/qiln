@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, notExists } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, notExists } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { CapsuleOperationStatus, type CapsulePersistence, type CapsuleTables } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
@@ -132,7 +132,6 @@ export class CapsuleBranchStore<
       .where(
         and(
           eq(capsules.lifecycleStatus, 'active'),
-          isNull(capsules.archivedAt),
           inArray(capsuleBranches.status, RUNTIME_RECONCILIATION_STATUSES),
           notExists(
             db
@@ -328,7 +327,6 @@ export class CapsuleBranchStore<
       .select({
         id: capsules.id,
         lifecycleStatus: capsules.lifecycleStatus,
-        archivedAt: capsules.archivedAt,
       })
       .from(capsules)
       .where(and(eq(capsules.id, capsuleId), eq(capsules.ownerId, ownerId)))
@@ -339,11 +337,10 @@ export class CapsuleBranchStore<
         capsuleId,
       })
     }
-    if (capsule.lifecycleStatus !== 'active' || capsule.archivedAt !== null) {
-      throw new IncusError('Archived or non-active capsules cannot reconcile branch runtime state.', 'CONFLICT', {
+    if (capsule.lifecycleStatus !== 'active') {
+      throw new IncusError('Non-active capsules cannot reconcile branch runtime state.', 'CONFLICT', {
         capsuleId,
         lifecycleStatus: capsule.lifecycleStatus,
-        archived: capsule.archivedAt !== null,
       })
     }
   }

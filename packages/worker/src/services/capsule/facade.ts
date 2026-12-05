@@ -4,8 +4,6 @@ import type { CapsuleBranchRuntimeService } from './branch/service'
 import type { CapsuleReadService } from './read/service'
 import type { CapsuleRuntimeReconciliationCoordinator } from './reconciliation'
 import type { CapsuleOperationAbandonmentCoordinator } from './operations/abandonment/coordinator'
-import type { CapsuleArchiveSubmissionService } from './operations/archival/archive/submission'
-import type { CapsuleUnarchiveSubmissionService } from './operations/archival/unarchive/submission'
 import type { BranchSubmission } from './operations/branch/submission'
 import type { CapsuleCreateSubmissionService } from './operations/create/submission'
 import type { DestroyCapsuleSubmissionService } from './operations/destroy/submission'
@@ -25,8 +23,6 @@ export interface CapsuleServiceCapabilities<
   TTables extends CapsuleTables = CapsuleTables,
 > {
   create: CapsuleCreateSubmissionService<TDatabase, TTables>
-  archive: CapsuleArchiveSubmissionService
-  unarchive: CapsuleUnarchiveSubmissionService
   destroy: DestroyCapsuleSubmissionService
   createSnapshot: SnapshotSubmission
   start: BranchSubmission<'branch_start'>
@@ -51,8 +47,6 @@ export class CapsuleService<
   TTables extends CapsuleTables = CapsuleTables,
 > {
   public readonly create: CapsuleCreateSubmissionService<TDatabase, TTables>
-  public readonly archive: CapsuleArchiveSubmissionService
-  public readonly unarchive: CapsuleUnarchiveSubmissionService
   public readonly destroy: DestroyCapsuleSubmissionService
   public readonly createSnapshot: SnapshotSubmission
   public readonly start: BranchSubmission<'branch_start'>
@@ -67,8 +61,6 @@ export class CapsuleService<
 
   constructor(capabilities: CapsuleServiceCapabilities<TDatabase, TTables>) {
     this.create = capabilities.create
-    this.archive = capabilities.archive
-    this.unarchive = capabilities.unarchive
     this.destroy = capabilities.destroy
     this.createSnapshot = capabilities.createSnapshot
     this.start = capabilities.start

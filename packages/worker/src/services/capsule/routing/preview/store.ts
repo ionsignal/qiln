@@ -38,7 +38,7 @@ type PreviewUpdate = Partial<
 >
 
 interface PreviewScope {
-  capsule: { id: string; lifecycleStatus: PreviewBranch['lifecycleStatus']; archivedAt: Date | null }
+  capsule: { id: string; lifecycleStatus: PreviewBranch['lifecycleStatus'] }
   branch: { status: PreviewBranch['status']; runtimeIp: string | null }
 }
 
@@ -146,7 +146,6 @@ export class PreviewStore<
           status: capsuleBranches.status,
           runtimeIp: capsuleBranches.runtimeIp,
           lifecycleStatus: capsules.lifecycleStatus,
-          archivedAt: capsules.archivedAt,
         })
         .from(capsuleBranches)
         .innerJoin(capsules, eq(capsules.id, capsuleBranches.capsuleId))
@@ -495,7 +494,7 @@ export class PreviewStore<
     if (operation) {
       return 'operation_blocked'
     }
-    if (scope.capsule.lifecycleStatus !== 'active' || scope.capsule.archivedAt !== null) {
+    if (scope.capsule.lifecycleStatus !== 'active') {
       return 'lifecycle_changed'
     }
     if (scope.branch.status !== 'online' || runtimeIp === null || scope.branch.runtimeIp !== runtimeIp) {
@@ -538,7 +537,7 @@ export class PreviewStore<
   ): Promise<PreviewScope> {
     const { capsules, capsuleBranches } = this.persistence.tables
     const [capsule] = await tx
-      .select({ id: capsules.id, lifecycleStatus: capsules.lifecycleStatus, archivedAt: capsules.archivedAt })
+      .select({ id: capsules.id, lifecycleStatus: capsules.lifecycleStatus })
       .from(capsules)
       .where(and(eq(capsules.id, capsuleId), eq(capsules.ownerId, ownerId)))
       .for('update')

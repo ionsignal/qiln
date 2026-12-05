@@ -30,7 +30,6 @@ export class CapsuleLifecycleEventPublisher {
         },
         capsuleId: state.capsuleId,
         lifecycleStatus: state.lifecycleStatus,
-        archivedAt: state.archivedAt,
         destroyedAt: state.destroyedAt,
       })
       .catch((error: unknown) => {

@@ -126,9 +126,6 @@ export class CapsuleCreateClassification<
     if (capsule.lifecycleStatus !== 'provisioning') {
       contradictions.push('capsule_not_provisioning')
     }
-    if (capsule.archivedAt !== null) {
-      contradictions.push('capsule_unexpectedly_archived')
-    }
     if (rootBranch && rootBranch.status !== 'provisioning') {
       contradictions.push('root_branch_not_provisioning')
     }

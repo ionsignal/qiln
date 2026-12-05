@@ -22,7 +22,6 @@ export const SshBranchAccessBlockReason = {
   BRANCH_CREATED: 'branch_created',
   BRANCH_STOP: 'branch_stop',
   SNAPSHOT_CREATE: 'snapshot_create',
-  CAPSULE_ARCHIVE: 'capsule_archive',
   CAPSULE_DESTROY: 'capsule_destroy',
   ADMIN_REVOKED: 'admin_revoked',
   POLICY_FAILURE: 'policy_failure',
@@ -34,7 +33,6 @@ export const SshBranchAccessBlockReasonValues = [
   SshBranchAccessBlockReason.BRANCH_CREATED,
   SshBranchAccessBlockReason.BRANCH_STOP,
   SshBranchAccessBlockReason.SNAPSHOT_CREATE,
-  SshBranchAccessBlockReason.CAPSULE_ARCHIVE,
   SshBranchAccessBlockReason.CAPSULE_DESTROY,
   SshBranchAccessBlockReason.ADMIN_REVOKED,
   SshBranchAccessBlockReason.POLICY_FAILURE,
@@ -49,10 +47,7 @@ export const SshBranchAccessRevocationReasonSchema = z.enum([
   SshBranchAccessBlockReason.SNAPSHOT_CREATE,
 ])
 
-export const SshCapsuleAccessRevocationReasonSchema = z.enum([
-  SshBranchAccessBlockReason.CAPSULE_ARCHIVE,
-  SshBranchAccessBlockReason.CAPSULE_DESTROY,
-])
+export const SshCapsuleAccessRevocationReasonSchema = z.literal(SshBranchAccessBlockReason.CAPSULE_DESTROY)
 
 /**
  * Client-safe state of the Host-owned per-branch SSH access fence.

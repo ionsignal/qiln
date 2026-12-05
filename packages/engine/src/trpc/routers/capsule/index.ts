@@ -1,13 +1,11 @@
 import { z } from 'zod'
 import {
-  CapsuleArchiveOperationOutputSchema,
   CapsuleBlueprintDigestSchema,
   CapsuleBranchNameSchema,
   CapsuleCreateOutputSchema,
   CapsuleDestroyOperationOutputSchema,
   CapsuleDestroyOptionsSchema,
   CapsuleOperationIdempotencyKeySchema,
-  CapsuleUnarchiveOperationOutputSchema,
   DEFAULT_CAPSULE_BLUEPRINT_NAME,
 } from '@qiln/core/server'
 import { protectedProcedure, router, t } from '../../init'
@@ -45,7 +43,7 @@ const CapsuleCreateMutationInputSchema = z
   })
   .strict()
 
-const capsuleOperationsAndBranchesRouter = router({
+const capsuleLifecycleRouter = router({
   create: protectedProcedure
     .input(CapsuleCreateMutationInputSchema)
     .output(CapsuleCreateOutputSchema)
@@ -53,30 +51,6 @@ const capsuleOperationsAndBranchesRouter = router({
       try {
         const identity = createUserMutationIdentity(ctx.user)
         return await ctx.engine.capsuleOperations.create(identity, input)
-      } catch (error: unknown) {
-        handleEngineError(error)
-      }
-    }),
-
-  archive: protectedProcedure
-    .input(CapsuleLifecycleRequestSchema)
-    .output(CapsuleArchiveOperationOutputSchema)
-    .mutation(async ({ ctx, input }) => {
-      try {
-        const identity = createUserMutationIdentity(ctx.user)
-        return await ctx.engine.capsuleOperations.archive(identity, input.capsuleId, input.idempotencyKey)
-      } catch (error: unknown) {
-        handleEngineError(error)
-      }
-    }),
-
-  unarchive: protectedProcedure
-    .input(CapsuleLifecycleRequestSchema)
-    .output(CapsuleUnarchiveOperationOutputSchema)
-    .mutation(async ({ ctx, input }) => {
-      try {
-        const identity = createUserMutationIdentity(ctx.user)
-        return await ctx.engine.capsuleOperations.unarchive(identity, input.capsuleId, input.idempotencyKey)
       } catch (error: unknown) {
         handleEngineError(error)
       }
@@ -98,4 +72,4 @@ const capsuleOperationsAndBranchesRouter = router({
   operations: capsuleOperationsRouter,
   snapshots: capsuleSnapshotsRouter,
 })
-export const capsuleRouter = t.mergeRouters(capsuleReadRouter, capsuleOperationsAndBranchesRouter)
+export const capsuleRouter = t.mergeRouters(capsuleReadRouter, capsuleLifecycleRouter)

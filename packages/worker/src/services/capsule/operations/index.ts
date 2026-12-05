@@ -1,7 +1,6 @@
 export * from './shared'
 export * from './create'
 export * from './branch'
-export * from './archival'
 export * from './destroy'
 export * from './snapshot'
 export * from './abandonment'

@@ -63,8 +63,8 @@ export class CapsuleOperationReader<
   /**
    * Maps only generic receipt fields.
    *
-   * Create, archive, unarchive, and destroy repositories remain responsible for
-   * validating and constructing their operation-specific receipt schemas.
+   * Operation-specific repositories remain responsible for validating and
+   * constructing their receipt schemas.
    */
   public toGenericReceipt(operation: PersistedCapsuleOperation, replayed: boolean): CapsuleOperationReceipt {
     return CapsuleOperationReceiptSchema.parse({

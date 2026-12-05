@@ -86,7 +86,6 @@ export class SshBranchGrantService {
           id: capsules.id,
           ownerId: capsules.ownerId,
           lifecycleStatus: capsules.lifecycleStatus,
-          archivedAt: capsules.archivedAt,
         })
         .from(capsules)
         .where(eq(capsules.id, branch.capsuleId))
@@ -102,7 +101,6 @@ export class SshBranchGrantService {
         !capsule ||
         capsule.ownerId !== branch.ownerId ||
         capsule.lifecycleStatus !== 'active' ||
-        capsule.archivedAt !== null ||
         branch.status !== 'online' ||
         access?.state !== SshBranchAccessState.ENABLED
       ) {
@@ -111,7 +109,6 @@ export class SshBranchGrantService {
           branchStatus: branch.status,
           accessState: access?.state ?? null,
           capsuleLifecycleStatus: capsule?.lifecycleStatus ?? null,
-          capsuleArchived: capsule ? capsule.archivedAt !== null : null,
         })
       }
       const [existingActiveGrant] = await tx
@@ -289,7 +286,6 @@ export class SshBranchGrantService {
         accessState: sshBranchAccess.state,
         branchStatus: capsuleBranches.status,
         capsuleLifecycleStatus: capsules.lifecycleStatus,
-        archivedAt: capsules.archivedAt,
       })
       .from(sshBranchGrants)
       .innerJoin(sshPublicKeys, eq(sshPublicKeys.id, sshBranchGrants.publicKeyId))
@@ -313,8 +309,7 @@ export class SshBranchGrantService {
       record.grantStatus !== SshBranchGrantStatus.ACTIVE ||
       record.accessState !== SshBranchAccessState.ENABLED ||
       record.branchStatus !== 'online' ||
-      record.capsuleLifecycleStatus !== 'active' ||
-      record.archivedAt !== null
+      record.capsuleLifecycleStatus !== 'active'
     ) {
       throw sshConflict('The SSH branch grant is not currently eligible for an OpenSSH configuration.')
     }

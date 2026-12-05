@@ -10,7 +10,7 @@ type OperationResultRow<TTables extends CapsuleTables> = Pick<
 
 type CapsuleResultRow<TTables extends CapsuleTables> = Pick<
   TTables['capsules']['$inferSelect'],
-  'id' | 'lifecycleStatus' | 'archivedAt' | 'destroyedAt'
+  'id' | 'lifecycleStatus' | 'destroyedAt'
 >
 
 type BranchResultRow<TTables extends CapsuleTables> = Pick<
@@ -55,7 +55,6 @@ export function toCreateTerminalResult<TTables extends CapsuleTables>(
     capsule: toCapsuleLifecycleState({
       capsuleId: capsule.id,
       lifecycleStatus: capsule.lifecycleStatus,
-      archivedAt: capsule.archivedAt,
       destroyedAt: capsule.destroyedAt,
     }),
     branch: branch === null ? null : toCreateBranchResult<TTables>(branch),

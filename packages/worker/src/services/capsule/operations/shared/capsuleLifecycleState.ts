@@ -8,7 +8,6 @@ import { toNullableIsoTimestamp } from './timestamps'
 export interface CapsuleLifecycleStateSource {
   capsuleId: string
   lifecycleStatus: CapsuleLifecycleStatusValue
-  archivedAt: Date | null
   destroyedAt: Date | null
 }
 
@@ -21,14 +20,12 @@ export interface CapsuleLifecycleStateSource {
  * and schema validation only; it contains no lifecycle transition policy.
  */
 export function toCapsuleLifecycleState(source: CapsuleLifecycleStateSource): CapsuleLifecycleState {
-  const timestampContext = {
-    entity: 'capsule',
-    entityId: source.capsuleId,
-  }
   return CapsuleLifecycleStateSchema.parse({
     capsuleId: source.capsuleId,
     lifecycleStatus: source.lifecycleStatus,
-    archivedAt: toNullableIsoTimestamp(source.archivedAt, 'archivedAt', timestampContext),
-    destroyedAt: toNullableIsoTimestamp(source.destroyedAt, 'destroyedAt', timestampContext),
+    destroyedAt: toNullableIsoTimestamp(source.destroyedAt, 'destroyedAt', {
+      entity: 'capsule',
+      entityId: source.capsuleId,
+    }),
   })
 }

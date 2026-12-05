@@ -199,7 +199,6 @@ export class CapsuleCreateResourceStore<
     if (
       !capsule ||
       capsule.lifecycleStatus !== 'provisioning' ||
-      capsule.archivedAt !== null ||
       !operation ||
       operation.type !== 'create' ||
       operation.status !== 'running' ||

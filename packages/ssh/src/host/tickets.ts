@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { isIP } from 'node:net'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import {
   SshBranchAccessState,
   SshBranchDestinationSchema,
@@ -91,7 +91,6 @@ export class SshTicketService {
           eq(capsules.id, sshBranchGrants.capsuleId),
           eq(capsules.ownerId, sshBranchGrants.capsuleOwnerUserId),
           eq(capsules.lifecycleStatus, 'active'),
-          isNull(capsules.archivedAt),
         ),
       )
       .where(
@@ -441,7 +440,6 @@ export class SshTicketService {
       capsule.ownerId !== binding.grant.capsuleOwnerUserId ||
       branch.status !== 'online' ||
       capsule.lifecycleStatus !== 'active' ||
-      capsule.archivedAt !== null ||
       access.state !== SshBranchAccessState.ENABLED
     ) {
       throw sshForbidden('SSH access is not currently eligible for this editable branch.', {

@@ -7,20 +7,17 @@ import { CapsuleOperationEventPublisher } from '../events/operation'
 import { CapsulePreviewEventPublisher } from '../events/preview'
 import { CapsuleOperationAbandonmentCoordinator } from '../operations/abandonment/coordinator'
 import { CapsuleOperationAbandonmentHandlerRegistry } from '../operations/abandonment/handler'
-import { ProviderFreeArchivalOperationLedger } from '../operations/archival/shared/operationLedger'
 import { CapsuleOperationReader } from '../operations/shared/operationReader'
 import { CapsuleOperationStepStore } from '../operations/shared/operationStepStore'
 import { CapsuleReadService } from '../read/service'
 import { CapsuleReadStore } from '../read/store'
 import { PreviewUrl } from '../read/url'
 import { PreviewGate } from '../routing/preview/gate'
-import { composeArchiveCapability } from './archive'
 import { composeBranchCapability } from './branch'
 import { composeCapsuleCreateCapability } from './create'
 import { composeDestroyCapability } from './destroy'
 import { composeRoutingCapability } from './routing'
 import { composeCreateSnapshotCapability, composeSnapshotCapability } from './snapshot'
-import { composeUnarchiveCapability } from './unarchive'
 import type { CaddyClient } from '../../../caddy'
 import type { WorkerRoutingConfig } from '../../../types'
 import type { ProjectService } from '../../project'
@@ -73,27 +70,11 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     new CapsuleBranchProvenance(options.persistence),
     new PreviewUrl(options.routing.publicOrigin),
   )
-  const archivalOperationLedger = new ProviderFreeArchivalOperationLedger(options.persistence, operationReader)
   const route = composeRoutingCapability({
     persistence: options.persistence,
     caddy: options.caddy,
     routing: options.routing,
     previewEvents,
-  })
-  const archive = composeArchiveCapability({
-    persistence: options.persistence,
-    supervisor: options.supervisor,
-    operationLedger: archivalOperationLedger,
-    operationEvents,
-    lifecycleEvents,
-    previewGate,
-  })
-  const unarchive = composeUnarchiveCapability({
-    persistence: options.persistence,
-    supervisor: options.supervisor,
-    operationLedger: archivalOperationLedger,
-    operationEvents,
-    lifecycleEvents,
   })
   const create = composeCapsuleCreateCapability({
     persistence: options.persistence,
@@ -120,6 +101,7 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     operationEvents,
     lifecycleEvents,
     branchEvents,
+    previewGate,
   })
   const createSnapshot = composeCreateSnapshotCapability({
     persistence: options.persistence,
@@ -155,8 +137,6 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
   })
   const abandonmentHandlers = new CapsuleOperationAbandonmentHandlerRegistry([
     create.abandonment,
-    archive.abandonment,
-    unarchive.abandonment,
     destroy.abandonment,
     createSnapshot.abandonment,
     ...branch.abandonment,
@@ -169,8 +149,6 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
 
   return new CapsuleService({
     create: create.submission,
-    archive: archive.submission,
-    unarchive: unarchive.submission,
     destroy: destroy.submission,
     createSnapshot: createSnapshot.submission,
     start: branch.start,

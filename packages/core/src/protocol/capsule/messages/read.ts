@@ -27,7 +27,7 @@ export const CapsuleReadCommandNameValues = [
 ] as const
 
 /**
- * Returns every owned capsule, including archived and destroyed capsules.
+ * Returns every owned capsule, including destroyed capsules.
  *
  * The demo contract is deliberately unpaginated and must not silently truncate
  * results or omit capsules based on root-branch runtime state.

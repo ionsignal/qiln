@@ -14,8 +14,6 @@ interface StatePresentation {
 export const lifecycleStates = {
   provisioning: { label: 'Provisioning', tone: 'info' },
   active: { label: 'Active', tone: 'success' },
-  archiving: { label: 'Archiving', tone: 'warning' },
-  unarchiving: { label: 'Unarchiving', tone: 'info' },
   destroying: { label: 'Destroying', tone: 'warning' },
   destroyed: { label: 'Destroyed', tone: 'default' },
   creation_failed: { label: 'Creation failed', tone: 'error' },
@@ -65,8 +63,6 @@ export const operationStates = {
 
 export const operationLabels = {
   create: 'Create capsule',
-  archive: 'Archive capsule',
-  unarchive: 'Unarchive capsule',
   destroy: 'Destroy capsule',
   snapshot_create: 'Create snapshot',
   branch_start: 'Start branch',
@@ -75,17 +71,9 @@ export const operationLabels = {
 
 /**
  * Routine active lifecycle state adds no attention signal to the overview.
- * Archive state remains independent from lifecycle and runtime state.
  */
 export function lifecycleExceptions(capsule: CapsuleLifecycleState): StatePresentation[] {
-  const states: StatePresentation[] = []
-  if (capsule.lifecycleStatus !== 'active') {
-    states.push(lifecycleStates[capsule.lifecycleStatus])
-  }
-  if (capsule.archivedAt !== null) {
-    states.push({ label: 'Archived', tone: 'default' })
-  }
-  return states
+  return capsule.lifecycleStatus === 'active' ? [] : [lifecycleStates[capsule.lifecycleStatus]]
 }
 
 /**

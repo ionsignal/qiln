@@ -68,13 +68,12 @@ export function isNonterminal(status: BranchOperationRow['status']): boolean {
 }
 
 export function assertActive(capsule: BranchCapsuleRow): void {
-  if (capsule.lifecycleStatus === 'active' && capsule.archivedAt === null && capsule.destroyedAt === null) {
+  if (capsule.lifecycleStatus === 'active' && capsule.destroyedAt === null) {
     return
   }
-  throw new IncusError('Branch runtime operations require an active, unarchived capsule.', 'CONFLICT', {
+  throw new IncusError('Branch runtime operations require an active capsule.', 'CONFLICT', {
     capsuleId: capsule.id,
     lifecycleStatus: capsule.lifecycleStatus,
-    archived: capsule.archivedAt !== null,
   })
 }
 
@@ -171,11 +170,7 @@ export function classify(
   const identityValid = identityReasons.length === 0
   const reasons = [...identityReasons, ...inspectOperation(scope.operation)]
   const providerIntentRecorded = scope.operation.providerMutationStartedAt !== null
-  if (
-    scope.capsule.lifecycleStatus !== 'active' ||
-    scope.capsule.archivedAt !== null ||
-    scope.capsule.destroyedAt !== null
-  ) {
+  if (scope.capsule.lifecycleStatus !== 'active' || scope.capsule.destroyedAt !== null) {
     reasons.push('capsule_no_longer_active')
   }
   if (scope.branch && scope.branch.status !== definition.accepted) {

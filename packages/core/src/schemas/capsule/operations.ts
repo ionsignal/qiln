@@ -15,8 +15,6 @@ import { CapsuleBranchNameSchema } from './branch'
  */
 export const CapsuleOperationType = {
   CREATE: 'create',
-  ARCHIVE: 'archive',
-  UNARCHIVE: 'unarchive',
   DESTROY: 'destroy',
   SNAPSHOT_CREATE: 'snapshot_create',
   BRANCH_START: 'branch_start',
@@ -27,8 +25,6 @@ export type CapsuleOperationTypeValue = (typeof CapsuleOperationType)[keyof type
 
 export const CapsuleOperationTypeValues = [
   CapsuleOperationType.CREATE,
-  CapsuleOperationType.ARCHIVE,
-  CapsuleOperationType.UNARCHIVE,
   CapsuleOperationType.DESTROY,
   CapsuleOperationType.SNAPSHOT_CREATE,
   CapsuleOperationType.BRANCH_START,
@@ -147,14 +143,6 @@ export const CapsuleCreateReceiptSchema = CapsuleOperationReceiptSchema.extend({
   rootBranchName: CapsuleBranchNameSchema,
 }).strict()
 
-export const CapsuleArchiveReceiptSchema = CapsuleOperationReceiptSchema.extend({
-  operationType: z.literal(CapsuleOperationType.ARCHIVE),
-}).strict()
-
-export const CapsuleUnarchiveReceiptSchema = CapsuleOperationReceiptSchema.extend({
-  operationType: z.literal(CapsuleOperationType.UNARCHIVE),
-}).strict()
-
 export const CapsuleDestroyReceiptSchema = CapsuleOperationReceiptSchema.extend({
   operationType: z.literal(CapsuleOperationType.DESTROY),
 }).strict()
@@ -240,8 +228,6 @@ export type CapsuleOperationReceipt = z.infer<typeof CapsuleOperationReceiptSche
 export type CapsuleCreateReceipt = z.infer<typeof CapsuleCreateReceiptSchema>
 export type CapsuleBranchStartReceipt = z.infer<typeof CapsuleBranchStartReceiptSchema>
 export type CapsuleBranchStopReceipt = z.infer<typeof CapsuleBranchStopReceiptSchema>
-export type CapsuleArchiveReceipt = z.infer<typeof CapsuleArchiveReceiptSchema>
-export type CapsuleUnarchiveReceipt = z.infer<typeof CapsuleUnarchiveReceiptSchema>
 export type CapsuleDestroyReceipt = z.infer<typeof CapsuleDestroyReceiptSchema>
 export type CapsuleSnapshotCreateReceipt = z.infer<typeof CapsuleSnapshotCreateReceiptSchema>
 export type CapsuleOperationFailure = z.infer<typeof CapsuleOperationFailureSchema>

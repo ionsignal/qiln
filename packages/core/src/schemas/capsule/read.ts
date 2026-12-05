@@ -234,7 +234,7 @@ export const CapsulePreviewSchema = z
 /**
  * One owned capsule in the unpaginated demo index.
  *
- * Archived and destroyed capsules remain visible. Root identity is required;
+ * Destroyed capsules remain visible. Root identity is required;
  * missing or multiple roots are integrity errors rather than nullable state.
  * Previews belong to the root branch. Lifecycle, runtime, preview, and current
  * operation state remain separate rather than implying a combined status.

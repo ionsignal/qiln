@@ -1,7 +1,7 @@
-import { and, desc, eq, inArray, isNull, ne } from 'drizzle-orm'
+import { and, desc, eq, inArray, ne } from 'drizzle-orm'
 import {
-  CapsuleBranchCommandName,
   TargetType,
+  CapsuleBranchCommandName,
   type CapsuleBlueprintDigest,
   type CapsuleBranchStart,
   type CapsuleBranchStartReceipt,
@@ -73,14 +73,14 @@ export class CapsuleBranchesService {
   ) {}
 
   /**
-   * Lists branches belonging to unarchived provisioning or active capsules.
+   * Lists branches belonging to provisioning or active capsules.
    *
    * Provisioning branches remain visible after durable create acceptance so the
    * UI can display progress. Worker-side aggregate locks still prevent runtime
    * start and stop until the capsule is active.
    *
-   * Failed, cleanup-required, archiving, unarchiving, destroying, and destroyed
-   * capsule aggregates are excluded from this operational branch surface.
+   * Failed, cleanup-required, destroying, and destroyed capsule aggregates are
+   * excluded from this operational branch surface.
    */
   public async list(ownerId: string): Promise<CapsuleBranchesServiceSummary[]> {
     const { db, tables } = this.persistence
@@ -108,7 +108,6 @@ export class CapsuleBranchesService {
           eq(branches.ownerId, ownerId),
           eq(capsules.ownerId, ownerId),
           inArray(capsules.lifecycleStatus, OPERATIONAL_CAPSULE_LIFECYCLE_STATUSES),
-          isNull(capsules.archivedAt),
           ne(branches.status, 'destroyed'),
         ),
       )
@@ -150,7 +149,6 @@ export class CapsuleBranchesService {
           eq(branches.name, name),
           eq(capsules.ownerId, ownerId),
           inArray(capsules.lifecycleStatus, OPERATIONAL_CAPSULE_LIFECYCLE_STATUSES),
-          isNull(capsules.archivedAt),
           ne(branches.status, 'destroyed'),
         ),
       )

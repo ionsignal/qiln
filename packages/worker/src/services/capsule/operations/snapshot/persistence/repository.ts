@@ -94,8 +94,8 @@ export class SnapshotRepository<
         if (replay) {
           return replay
         }
-        if (capsule.lifecycleStatus !== 'active' || capsule.archivedAt !== null || capsule.destroyedAt !== null) {
-          throw new IncusError('Create Snapshot requires an active, unarchived capsule.', 'CONFLICT')
+        if (capsule.lifecycleStatus !== 'active' || capsule.destroyedAt !== null) {
+          throw new IncusError('Create Snapshot requires an active capsule.', 'CONFLICT')
         }
         const branch = await this.lockBranch(tx, input.ownerId, input.capsuleId, input.sourceBranchId)
         if (!branch || branch.status !== 'offline' || branch.runtimeIp !== null) {
@@ -709,7 +709,6 @@ export class SnapshotRepository<
       !extension ||
       extension.snapshotId !== null ||
       capsule.lifecycleStatus !== 'active' ||
-      capsule.archivedAt !== null ||
       capsule.destroyedAt !== null ||
       branch.status !== 'snapshotting' ||
       branch.runtimeIp !== null ||
@@ -1059,7 +1058,6 @@ export class SnapshotRepository<
       capsule: toCapsuleLifecycleState({
         capsuleId: capsule.id,
         lifecycleStatus: capsule.lifecycleStatus,
-        archivedAt: capsule.archivedAt,
         destroyedAt: capsule.destroyedAt,
       }),
       branches,

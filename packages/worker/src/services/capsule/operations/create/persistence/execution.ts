@@ -216,15 +216,10 @@ export class CapsuleCreateExecution<
     const capsule = await this.locks.capsule(tx, operation.ownerId, operation.capsuleId)
     const branches = await this.locks.rootBranches(tx, operation.capsuleId, extension.rootBranchId)
     const lineage = this.lineage.validate(operation, extension, branches)
-    if (
-      capsule.lifecycleStatus !== 'provisioning' ||
-      capsule.archivedAt !== null ||
-      lineage.rootBranch.status !== 'provisioning'
-    ) {
+    if (capsule.lifecycleStatus !== 'provisioning' || lineage.rootBranch.status !== 'provisioning') {
       throw new IncusError('Capsule create aggregate is not eligible for execution.', 'CONFLICT', {
         operationId,
         capsuleStatus: capsule.lifecycleStatus,
-        capsuleArchived: capsule.archivedAt !== null,
         rootBranchId: lineage.rootBranch.id,
         rootBranchStatus: lineage.rootBranch.status,
       })

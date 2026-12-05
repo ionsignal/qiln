@@ -1,7 +1,6 @@
 import { inject, onMounted, onUnmounted, provide, readonly, ref } from 'vue'
 import {
   CapsuleEventSchema,
-  type CapsuleArchiveReceipt,
   type CapsuleBlueprintDigest,
   type CapsuleBranchStartReceipt,
   type CapsuleBranchStopReceipt,
@@ -10,7 +9,6 @@ import {
   type CapsuleDestroyReceipt,
   type CapsuleEvent,
   type CapsuleOperationIdempotencyKey,
-  type CapsuleUnarchiveReceipt,
 } from '@qiln/core/client'
 import type { InjectionKey, Ref } from 'vue'
 import type { TRPCClient } from '@trpc/client'
@@ -44,7 +42,7 @@ export interface CapsuleCreateClientInput {
 }
 
 /**
- * Shared input for capsule-level archive and unarchive mutations.
+ * Shared input for capsule-level lifecycle mutations.
  *
  * Callers own idempotency-key generation so a retry of the same user intent can
  * reuse the same key rather than accidentally submitting a second operation.
@@ -110,8 +108,6 @@ export interface CapsuleContext {
   refreshBranches: () => Promise<void>
 
   createCapsule: (input: CapsuleCreateClientInput) => Promise<CapsuleCreateReceipt>
-  archive: (input: CapsuleMutationInput) => Promise<CapsuleArchiveReceipt>
-  unarchive: (input: CapsuleMutationInput) => Promise<CapsuleUnarchiveReceipt>
   destroy: (input: CapsuleDestroyInput) => Promise<CapsuleDestroyReceipt>
 
   startBranch: (input: CapsuleBranchMutationInput) => Promise<CapsuleBranchStartReceipt>
@@ -291,14 +287,6 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
     return await submitAndRefresh(() => options.client.create.mutate(input))
   }
 
-  async function archive(input: CapsuleMutationInput): Promise<CapsuleArchiveReceipt> {
-    return await submitAndRefresh(() => options.client.archive.mutate(input))
-  }
-
-  async function unarchive(input: CapsuleMutationInput): Promise<CapsuleUnarchiveReceipt> {
-    return await submitAndRefresh(() => options.client.unarchive.mutate(input))
-  }
-
   async function destroy(input: CapsuleDestroyInput): Promise<CapsuleDestroyReceipt> {
     return await submitAndRefresh(() => options.client.destroy.mutate(input))
   }
@@ -362,8 +350,6 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
 
     createCapsule,
 
-    archive,
-    unarchive,
     destroy,
 
     startBranch,

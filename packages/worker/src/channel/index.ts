@@ -4,9 +4,7 @@ import { registerCapsuleBranchHandlers } from './handlers/capsule/branch'
 import { registerCapsuleCreateHandler } from './handlers/capsule/create'
 import { registerCapsuleReadHandlers } from './handlers/capsule/read'
 import { registerCapsuleSnapshotHandlers } from './handlers/capsule/snapshot'
-import { registerCapsuleLifecycleArchiveHandler } from './handlers/capsule/lifecycle/archive'
 import { registerCapsuleLifecycleDestroyHandler } from './handlers/capsule/lifecycle/destroy'
-import { registerCapsuleLifecycleUnarchiveHandler } from './handlers/capsule/lifecycle/unarchive'
 import type { QilnWorkerRuntime } from '../runtime'
 
 /**
@@ -23,6 +21,4 @@ export function registerCapsuleChannelHandlers(worker: QilnWorkerRuntime): void 
   registerCapsuleReadHandlers(worker)
   registerCapsuleSnapshotHandlers(worker)
   registerCapsuleLifecycleDestroyHandler(worker)
-  registerCapsuleLifecycleArchiveHandler(worker)
-  registerCapsuleLifecycleUnarchiveHandler(worker)
 }

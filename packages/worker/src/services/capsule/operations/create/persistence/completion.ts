@@ -60,11 +60,7 @@ export class CapsuleCreateCompletion<
       const lineage = this.lineage.validate(operation, extension, branches)
       const rootBranch = lineage.rootBranch
       const resources = await this.locks.resources(tx, operation.id, [rootBranch.id])
-      if (
-        capsule.lifecycleStatus !== 'provisioning' ||
-        capsule.archivedAt !== null ||
-        rootBranch.status !== 'provisioning'
-      ) {
+      if (capsule.lifecycleStatus !== 'provisioning' || rootBranch.status !== 'provisioning') {
         throw new IncusError('Capsule create aggregate is not eligible for completion.', 'CONFLICT', {
           operationId,
           capsuleStatus: capsule.lifecycleStatus,

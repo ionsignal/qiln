@@ -39,8 +39,9 @@
             </n-tooltip>
           </template>
           <div class="stop-confirmation">
-            Stop branch “{{ branch.name }}”? Qiln revokes branch-scoped SSH access and withdraws previews before
-            stopping the runtime. Active SSH sessions will disconnect. External side effects are not reversed.
+            Stop branch “{{ branch.name }}”? Qiln blocks branch-scoped SSH access and withdraws previews before
+            stopping the runtime. Active SSH sessions will disconnect; SSH key bindings are kept. External side
+            effects are not reversed.
           </div>
         </n-popconfirm>
         <n-button ghost disabled aria-label="Fork branch">
@@ -101,7 +102,6 @@
     const { capsule, currentOperation } = props
     return (
       capsule.lifecycleStatus === 'active' &&
-      capsule.archivedAt === null &&
       capsule.destroyedAt === null &&
       currentOperation === null &&
       submitting.value === null &&
@@ -135,9 +135,6 @@
     }
     if (props.currentOperation !== null) {
       return 'Controls unavailable during a capsule operation.'
-    }
-    if (props.capsule.archivedAt !== null) {
-      return 'Controls unavailable while the capsule is archived.'
     }
     if (props.capsule.lifecycleStatus !== 'active') {
       return 'Controls require an active capsule.'

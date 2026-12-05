@@ -49,12 +49,9 @@
       <template #header>
         <n-flex justify="space-between" align="center" :size="12">
           <h2 class="panel-title">Inspection</h2>
-          <n-flex align="center" :size="6">
-            <n-tag size="small" :bordered="false" :type="lifecycle.tone" :aria-label="`Capsule: ${lifecycle.label}`">
-              {{ lifecycle.label }}
-            </n-tag>
-            <n-tag v-if="detail.capsule.archivedAt !== null" size="small" :bordered="false">Archived</n-tag>
-          </n-flex>
+          <n-tag size="small" :bordered="false" :type="lifecycle.tone" :aria-label="`Capsule: ${lifecycle.label}`">
+            {{ lifecycle.label }}
+          </n-tag>
         </n-flex>
       </template>
       <!-- Preserve mounted runtime controls and their pending intent when a section closes. -->

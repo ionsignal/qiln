@@ -14,6 +14,7 @@ import type { CapsuleBranchEventPublisher } from '../events/branch'
 import type { CapsuleLifecycleEventPublisher } from '../events/lifecycle'
 import type { CapsuleOperationEventPublisher } from '../events/operation'
 import type { CapsuleOperationStepStore } from '../operations/shared/operationStepStore'
+import type { PreviewGate } from '../routing/preview/gate'
 import type { CapsuleChannel, CapsulePersistence, CapsuleTables } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
@@ -31,6 +32,7 @@ export interface ComposeDestroyCapabilityOptions<
   operationEvents: CapsuleOperationEventPublisher
   lifecycleEvents: CapsuleLifecycleEventPublisher
   branchEvents: CapsuleBranchEventPublisher
+  previewGate: PreviewGate<TDatabase, TTables>
   persistence: CapsulePersistence<TDatabase, TTables>
 }
 
@@ -48,7 +50,7 @@ export function composeDestroyCapability<TDatabase extends PostgresJsDatabase, T
 ): ComposedDestroyCapability {
   const targets = new DestroyTargets(options.persistence)
   const planner = new DestroyPlanner(options.persistence, options.caddyServer)
-  const repository = new DestroyCapsuleOperationRepository(options.persistence, planner, targets)
+  const repository = new DestroyCapsuleOperationRepository(options.persistence, planner, targets, options.previewGate)
   const provider = new DestroyCapsuleProvider({
     incus: options.incus,
     projects: options.project,

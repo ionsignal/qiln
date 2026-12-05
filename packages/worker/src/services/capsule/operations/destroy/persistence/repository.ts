@@ -12,6 +12,7 @@ import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown
 import { toJsonObject } from '../../../persistence/json'
 import { assertOperationReplayIdentity, toCapsuleLifecycleState, toCapsuleOperationTransition } from '../../shared'
 import { lockBranches, lockCapsule, lockOperation, type DestroyTransaction } from './locks'
+import type { PreviewGate } from '../../../routing/preview/gate'
 import type { DestroyPlanner } from '../plan'
 import type { DestroyTargets, DestroyTargetState } from './targets'
 import type {
@@ -45,6 +46,7 @@ export class DestroyCapsuleOperationRepository<
     private readonly persistence: CapsulePersistence<TDatabase, TTables>,
     private readonly planner: DestroyPlanner<TDatabase, TTables>,
     private readonly targets: DestroyTargets<TDatabase, TTables>,
+    private readonly previews: PreviewGate<TDatabase, TTables>,
   ) {}
 
   public async acceptOrReplay(input: AcceptDestroyCapsuleOperationInput): Promise<DestroyCapsuleRepositoryResult> {
@@ -74,13 +76,16 @@ export class DestroyCapsuleOperationRepository<
         }
         const branches = await lockBranches<TDatabase>(tx, t, capsule.id)
         this.assertBranches(branches, input.ownerId, capsule.id)
-        if (
-          !input.force &&
-          (capsule.lifecycleStatus !== 'active' ||
-            capsule.archivedAt === null ||
-            branches.some(branch => branch.status !== 'offline'))
-        ) {
-          throw new IncusError('Normal destroy requires an archived capsule with every branch offline.', 'CONFLICT')
+        if (!input.force) {
+          if (capsule.lifecycleStatus !== 'active' || branches.some(branch => branch.status !== 'offline')) {
+            throw new IncusError('Normal destroy requires an active capsule with every branch offline.', 'CONFLICT')
+          }
+          await this.previews.assertBranchesWithdrawn(
+            tx,
+            input.ownerId,
+            capsule.id,
+            branches.map(branch => branch.id),
+          )
         }
         const now = new Date()
         const [operation] = await tx
@@ -388,7 +393,6 @@ export class DestroyCapsuleOperationRepository<
         locked.operation.providerMutationStartedAt === null &&
         plan === undefined &&
         locked.capsule.lifecycleStatus === 'destroying' &&
-        locked.capsule.archivedAt !== null &&
         locked.branches.every(branch => branch.status === 'destroying')
       const now = new Date()
       const details =
@@ -495,7 +499,6 @@ export class DestroyCapsuleOperationRepository<
       (status === 'running' && operation.executionStartedAt === null) ||
       capsule.lifecycleStatus !== 'destroying' ||
       capsule.destroyedAt !== null ||
-      (!operation.destroyForce && capsule.archivedAt === null) ||
       branches.some(branch => branch.status !== 'destroying' && branch.status !== 'destroyed')
     ) {
       throw new IncusError('Destroy does not match its current execution fence.', 'CONFLICT')
@@ -607,7 +610,6 @@ export class DestroyCapsuleOperationRepository<
       capsule: toCapsuleLifecycleState({
         capsuleId: locked.capsule.id,
         lifecycleStatus: locked.capsule.lifecycleStatus,
-        archivedAt: locked.capsule.archivedAt,
         destroyedAt: locked.capsule.destroyedAt,
       }),
       branches: locked.branches

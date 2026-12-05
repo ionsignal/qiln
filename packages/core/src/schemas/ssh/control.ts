@@ -29,21 +29,16 @@ export const SshBranchAccessRevokeInputSchema = z
   })
   .strict()
 
-export const SshCapsuleAccessRevokeInputSchema = z.discriminatedUnion('reason', [
-  z
-    .object({
-      capsuleId: z.uuid(),
-      reason: SshCapsuleAccessRevocationReasonSchema.extract(['capsule_archive']),
-    })
-    .strict(),
-  z
-    .object({
-      capsuleId: z.uuid(),
-      reason: SshCapsuleAccessRevocationReasonSchema.extract(['capsule_destroy']),
-      operationId: z.uuid(),
-    })
-    .strict(),
-])
+/**
+ * Capsule-wide revocation is authorized only by one durable destroy operation.
+ */
+export const SshCapsuleAccessRevokeInputSchema = z
+  .object({
+    capsuleId: z.uuid(),
+    reason: SshCapsuleAccessRevocationReasonSchema,
+    operationId: z.uuid(),
+  })
+  .strict()
 
 /**
  * Committed Host revocation and relay-closure accounting.
