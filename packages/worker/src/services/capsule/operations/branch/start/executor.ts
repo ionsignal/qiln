@@ -1,11 +1,4 @@
-import {
-  CapsuleChannelError,
-  CapsuleChannelErrorCode,
-  CapsuleOperationType,
-  CapsuleSshAccessCommandName,
-  TargetType,
-  type CapsuleChannel,
-} from '@qiln/core/server'
+import { CapsuleOperationType, CapsuleSshAccessCommandName, TargetType, type CapsuleChannel } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
 import type { IncusClient } from '../../../../../incus/client'
 import type { ProjectService } from '../../../../project'
@@ -165,10 +158,12 @@ export class BranchStartExecutor {
               branchId: input.branchId,
             })
           } catch (error: unknown) {
-            if (this.isSshDisabled(error)) {
-              return
-            }
-            throw error
+            // The access fence defaults to blocked, so a failed enablement must
+            // not classify a runtime that is confirmed online as uncertain.
+            console.warn(
+              `[BranchStartExecutor] Branch '${input.branchId}' started, but SSH access could not be enabled and may remain blocked.`,
+              error,
+            )
           }
         },
       )
@@ -216,18 +211,5 @@ export class BranchStartExecutor {
         result.branch.status,
       )
     }
-  }
-
-  private isSshDisabled(error: unknown): boolean {
-    if (
-      !(error instanceof CapsuleChannelError) ||
-      error.code !== CapsuleChannelErrorCode.FORBIDDEN ||
-      typeof error.details !== 'object' ||
-      error.details === null ||
-      Array.isArray(error.details)
-    ) {
-      return false
-    }
-    return (error.details as Record<string, unknown>).feature === 'ssh_access'
   }
 }
