@@ -16,10 +16,6 @@
           <n-menu
             :options="currentMenuTree"
             :value="activeMenuKey"
-            :expanded-keys="resolvedExpandedKeys"
-            @update:expanded-keys="handleExpandedKeysChange"
-            :expand-icon="renderExpandIcon"
-            :node-props="menuNodeProps"
             :root-indent="16"
             :indent="8"
             :collapsed-width="64"
@@ -35,15 +31,7 @@
   import { NLayoutSider, NMenu, NText } from 'naive-ui'
   import { useQilnNavigation } from '../../composables/useQilnNavigation'
 
-  const {
-    activeContext,
-    currentMenuTree,
-    activeMenuKey,
-    resolvedExpandedKeys,
-    handleExpandedKeysChange,
-    renderExpandIcon,
-    menuNodeProps,
-  } = useQilnNavigation()
+  const { activeContext, currentMenuTree, activeMenuKey } = useQilnNavigation()
   const isCollapsed = ref(false)
   const sidebarTitle = computed(() => {
     if (activeContext.value === 'operations') {
@@ -95,18 +83,5 @@
 
   :deep(.n-menu .n-menu-item) {
     margin-top: 5px;
-  }
-
-  :deep(.qiln-root-action) {
-    --n-item-height: 34px !important;
-    --n-border-radius: 8px !important;
-  }
-
-  :deep(.qiln-category-header > .n-menu-item-content) {
-    height: 32px !important;
-  }
-
-  :deep(.qiln-category-header > .n-menu-item-content::before) {
-    display: none !important;
   }
 </style>
