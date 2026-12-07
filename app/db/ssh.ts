@@ -2,9 +2,9 @@ import {
   createSshSchema,
   sshPublicKeyAlgorithmEnum,
   sshPublicKeyStatusEnum,
-  sshBranchAccessStateEnum,
-  sshBranchAccessBlockReasonEnum,
-  sshBranchGrantStatusEnum,
+  sshAccessStateEnum,
+  sshAccessBlockReasonEnum,
+  sshGrantStatusEnum,
   sshTicketStatusEnum,
   sshRelayStatusEnum,
 } from '@qiln/ssh/server'
@@ -18,27 +18,26 @@ import { capsuleTables } from './capsule'
 export const sshTables = createSshSchema({
   users,
   capsules: capsuleTables.capsules,
-  capsuleBranches: capsuleTables.capsuleBranches,
 })
 
 export {
   sshPublicKeyAlgorithmEnum,
   sshPublicKeyStatusEnum,
-  sshBranchAccessStateEnum,
-  sshBranchAccessBlockReasonEnum,
-  sshBranchGrantStatusEnum,
+  sshAccessStateEnum,
+  sshAccessBlockReasonEnum,
+  sshGrantStatusEnum,
   sshTicketStatusEnum,
   sshRelayStatusEnum,
 }
 
-export const { sshPublicKeys, sshBranchAccess, sshBranchGrants, sshTickets, sshRelays } = sshTables
+export const { sshPublicKeys, sshCapsuleAccess, sshCapsuleGrants, sshTickets, sshRelays } = sshTables
 
 export const sshSchema = {
   sshPublicKeyAlgorithmEnum,
   sshPublicKeyStatusEnum,
-  sshBranchAccessStateEnum,
-  sshBranchAccessBlockReasonEnum,
-  sshBranchGrantStatusEnum,
+  sshAccessStateEnum,
+  sshAccessBlockReasonEnum,
+  sshGrantStatusEnum,
   sshTicketStatusEnum,
   sshRelayStatusEnum,
   ...sshTables,

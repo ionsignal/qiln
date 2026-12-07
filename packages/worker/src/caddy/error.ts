@@ -1,3 +1,5 @@
+import { isRecord } from '@qiln/core/server'
+
 export const CaddyErrorCode = {
   VALIDATION_ERROR: 'VALIDATION_ERROR',
   NOT_FOUND: 'NOT_FOUND',
@@ -44,10 +46,6 @@ export class CaddyError extends Error {
     this.outcome = options.outcome
     this.details = options.details
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 export function isCaddyError(value: unknown): value is CaddyError {

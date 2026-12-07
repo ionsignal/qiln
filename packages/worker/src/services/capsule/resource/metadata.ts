@@ -44,7 +44,6 @@ export const BindMountResourceMetadataSchema = z
 export const InstanceProvisioningFileResourceMetadataSchema = z
   .object({
     namespace: NonEmptyStringSchema,
-    branchName: NonEmptyStringSchema,
     instanceName: NonEmptyStringSchema,
     path: NonEmptyStringSchema,
     target: z.literal('instance'),
@@ -54,7 +53,6 @@ export const InstanceProvisioningFileResourceMetadataSchema = z
 export const VolumeProvisioningFileResourceMetadataSchema = z
   .object({
     namespace: NonEmptyStringSchema,
-    branchName: NonEmptyStringSchema,
     instanceName: NonEmptyStringSchema,
     path: NonEmptyStringSchema,
     target: z.literal('volume'),
@@ -88,32 +86,35 @@ function parseResourceMetadata<TSchema extends z.ZodType>(
 }
 
 export function parseProjectResourceMetadata(value: unknown): ProjectResourceMetadata {
-  return parseResourceMetadata(ProjectResourceMetadataSchema, value, 'capsule branch project resource metadata')
+  return parseResourceMetadata(ProjectResourceMetadataSchema, value, 'capsule project resource metadata')
 }
 
 export function parseInstanceResourceMetadata(value: unknown): InstanceResourceMetadata {
-  return parseResourceMetadata(InstanceResourceMetadataSchema, value, 'capsule branch instance resource metadata')
+  return parseResourceMetadata(InstanceResourceMetadataSchema, value, 'capsule instance resource metadata')
 }
 
 export function parseVolumeResourceMetadata(value: unknown): VolumeResourceMetadata {
-  return parseResourceMetadata(VolumeResourceMetadataSchema, value, 'capsule branch volume resource metadata')
+  return parseResourceMetadata(VolumeResourceMetadataSchema, value, 'capsule volume resource metadata')
 }
 
 export function parseBindMountResourceMetadata(value: unknown): BindMountResourceMetadata {
-  return parseResourceMetadata(BindMountResourceMetadataSchema, value, 'capsule branch bind mount resource metadata')
+  return parseResourceMetadata(BindMountResourceMetadataSchema, value, 'capsule bind mount resource metadata')
 }
 
 export function parseProvisioningFileResourceMetadata(value: unknown): ProvisioningFileResourceMetadata {
   return parseResourceMetadata(
     ProvisioningFileResourceMetadataSchema,
     value,
-    'capsule branch provisioning file resource metadata',
+    'capsule provisioning file resource metadata',
   )
 }
 
+/**
+ * Metadata deliberately carries no capsule name. Names are presentation and
+ * must not feed the immutable inventory digest.
+ */
 export function createProvisioningFileResourceMetadata(
   namespace: string,
-  branchName: string,
   instanceName: string,
   filePath: string,
   target: ProvisioningFileTarget,
@@ -121,7 +122,6 @@ export function createProvisioningFileResourceMetadata(
   if (target.target === 'volume') {
     return ProvisioningFileResourceMetadataSchema.parse({
       namespace,
-      branchName,
       instanceName,
       path: filePath,
       target: 'volume',
@@ -132,7 +132,6 @@ export function createProvisioningFileResourceMetadata(
   }
   return ProvisioningFileResourceMetadataSchema.parse({
     namespace,
-    branchName,
     instanceName,
     path: filePath,
     target: 'instance',

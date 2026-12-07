@@ -1,20 +1,26 @@
 import { and, asc, eq } from 'drizzle-orm'
 import {
-  SshBranchGrantStatus,
+  SshAccessState,
+  SshGrantStatus,
   SshPublicKeyStatus,
   createSshAuthorizedKeysSyncRequest,
   type CapsuleNatsChannel,
 } from '@qiln/core/server'
+import { sshInternal } from './errors'
 import type { SshPersistence } from '../db/persistence'
 import type { SshSyncLogger } from './types'
 
+// Must finish inside the Worker's access-command budget, unlike the channel's
+// own 60 second synchronization timeout.
+const AWAITED_SYNC_TIMEOUT_MS = 15_000
+
 /**
- * Non-authoritative SSH-to-Worker branch authorized-key dispatcher.
+ * Non-authoritative SSH-to-Worker capsule authorized-key dispatcher.
  *
- * This service derives the current canonical key set only from active SSH
- * grants joined to active registered keys. Delivery is intentionally detached:
- * Worker synchronization affects branch-local SSH availability only and never
- * changes SSH grant, fence, ticket, or relay authority.
+ * The key set is derived only from active grants joined to active registered
+ * keys while the capsule's access fence is enabled, so a blocked capsule always
+ * synchronizes an empty set. Delivery affects capsule-local SSH availability
+ * only and never changes SSH grant, fence, ticket, or relay authority.
  */
 export class SshAuthorizedKeysSyncDispatcher {
   private readonly deliveries = new Set<Promise<void>>()
@@ -27,33 +33,59 @@ export class SshAuthorizedKeysSyncDispatcher {
   ) {}
 
   /**
-   * Schedules one best-effort branch key-file synchronization after its source
+   * Schedules one best-effort capsule key-file synchronization after its source
    * policy transaction has committed.
    *
    * The call intentionally cannot affect the mutation that triggered it. A
    * failed Worker delivery is logged without including canonical key material,
    * payload bytes, or digests.
    */
-  public scheduleBranch(ownerId: string, capsuleId: string, branchId: string): void {
+  public scheduleCapsule(ownerId: string, capsuleId: string): void {
     if (this.stopped) {
       return
     }
-    const delivery = this.dispatchBranch(ownerId, capsuleId, branchId)
+    const delivery = this.dispatch(ownerId, capsuleId)
       .catch((error: unknown) => {
         this.logger.warn(
           {
             ownerId,
             capsuleId,
-            branchId,
             failureKind: this.failureKind(error),
           },
-          '[SSH] Best-effort branch authorized-key synchronization delivery failed.',
+          '[SSH] Best-effort capsule authorized-key synchronization delivery failed.',
         )
       })
       .finally(() => {
         this.deliveries.delete(delivery)
       })
     this.deliveries.add(delivery)
+  }
+
+  /**
+   * Delivers one synchronization within a bounded budget and reports failure.
+   *
+   * Reserved for lifecycle paths that must not proceed while a running capsule
+   * may still hold keys it is no longer authorized to expose.
+   */
+  public async syncCapsule(ownerId: string, capsuleId: string): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(
+          sshInternal('Timed out while synchronizing capsule authorized keys.', {
+            capsuleId,
+            timeoutMs: AWAITED_SYNC_TIMEOUT_MS,
+          }),
+        )
+      }, AWAITED_SYNC_TIMEOUT_MS)
+    })
+    try {
+      await Promise.race([this.dispatch(ownerId, capsuleId), timeout])
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+      }
+    }
   }
 
   /**
@@ -65,29 +97,29 @@ export class SshAuthorizedKeysSyncDispatcher {
     await Promise.allSettled([...this.deliveries])
   }
 
-  private async dispatchBranch(ownerId: string, capsuleId: string, branchId: string): Promise<void> {
+  private async dispatch(ownerId: string, capsuleId: string): Promise<void> {
     const { db, tables } = this.persistence
-    const { sshBranchGrants, sshPublicKeys } = tables
+    const { sshCapsuleGrants, sshPublicKeys, sshCapsuleAccess } = tables
     const keys = await db
       .select({
         algorithm: sshPublicKeys.algorithm,
         publicKeyBlob: sshPublicKeys.publicKeyBlob,
       })
-      .from(sshBranchGrants)
-      .innerJoin(sshPublicKeys, eq(sshPublicKeys.id, sshBranchGrants.publicKeyId))
+      .from(sshCapsuleGrants)
+      .innerJoin(sshPublicKeys, eq(sshPublicKeys.id, sshCapsuleGrants.publicKeyId))
+      .innerJoin(sshCapsuleAccess, eq(sshCapsuleAccess.capsuleId, sshCapsuleGrants.capsuleId))
       .where(
         and(
-          eq(sshBranchGrants.capsuleId, capsuleId),
-          eq(sshBranchGrants.branchId, branchId),
-          eq(sshBranchGrants.status, SshBranchGrantStatus.ACTIVE),
+          eq(sshCapsuleGrants.capsuleId, capsuleId),
+          eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE),
           eq(sshPublicKeys.status, SshPublicKeyStatus.ACTIVE),
+          eq(sshCapsuleAccess.state, SshAccessState.ENABLED),
         ),
       )
       .orderBy(asc(sshPublicKeys.algorithm), asc(sshPublicKeys.publicKeyBlob))
     const request = createSshAuthorizedKeysSyncRequest({
       ownerId,
       capsuleId,
-      branchId,
       keyLines: keys.map(key => `${key.algorithm} ${key.publicKeyBlob}`),
     })
     await this.channel.syncSshAuthorizedKeys(request)

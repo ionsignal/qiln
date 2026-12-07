@@ -7,11 +7,7 @@ import {
 import { z } from 'zod'
 import { createOperationRequestHash } from '../shared/requestHash'
 import type { OperationSupervisor } from '../../../../coordination'
-import type {
-  CapsuleBranchEventPublisher,
-  CapsuleLifecycleEventPublisher,
-  CapsuleOperationEventPublisher,
-} from '../../events'
+import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { SnapshotExecutor } from './executor'
 import type { SnapshotRepository } from './persistence'
 import type { SnapshotSubmissionInput } from './types'
@@ -21,7 +17,6 @@ const SubmissionSchema = z
     ownerId: z.uuid(),
     actor: CapsuleActorReferenceSchema,
     capsuleId: z.uuid(),
-    sourceBranchId: z.uuid(),
     idempotencyKey: CapsuleOperationIdempotencyKeySchema,
   })
   .strict()
@@ -37,8 +32,7 @@ export class SnapshotSubmission {
     private readonly executor: SnapshotExecutor,
     private readonly supervisor: OperationSupervisor,
     private readonly operationEvents: CapsuleOperationEventPublisher,
-    private readonly lifecycleEvents: CapsuleLifecycleEventPublisher,
-    private readonly branchEvents: CapsuleBranchEventPublisher,
+    private readonly stateEvents: CapsuleStateEventPublisher,
   ) {}
 
   public async submit(input: SnapshotSubmissionInput): Promise<CapsuleSnapshotCreateReceipt> {
@@ -49,7 +43,6 @@ export class SnapshotSubmission {
         ownerId: request.ownerId,
         actor: request.actor,
         capsuleId: request.capsuleId,
-        sourceBranchId: request.sourceBranchId,
       },
       'Create Snapshot request',
     )
@@ -61,10 +54,7 @@ export class SnapshotSubmission {
       return acceptance.receipt
     }
     this.operationEvents.publishChanged(acceptance.operation)
-    this.lifecycleEvents.publishChanged(acceptance.operation.ownerId, acceptance.capsule)
-    for (const branch of acceptance.branches) {
-      this.branchEvents.publishStateChanged(acceptance.operation.ownerId, branch.capsuleId, branch.name, branch.status)
-    }
+    this.stateEvents.publishChanged(acceptance.operation.ownerId, acceptance.capsule)
     const operationId = acceptance.receipt.operationId
     this.supervisor.schedule(operationId, () => this.executor.execute(operationId))
     return acceptance.receipt

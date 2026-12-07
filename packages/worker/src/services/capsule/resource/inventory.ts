@@ -1,38 +1,34 @@
 import {
   CapsuleBlueprintIdentifierSchema,
-  CapsuleBranchResourceInventoryDigestSchema,
-  CapsuleBranchResourceType,
+  CapsuleResourceInventoryDigestSchema,
+  CapsuleResourceType,
+  compareStrings,
   digestCanonicalJsonValue,
   type CapsuleBlueprintIdentifier,
-  type CapsuleBranchResourceCleanupPolicyValue,
-  type CapsuleBranchResourceInventoryDigest,
-  type CapsuleBranchResourceTypeValue,
+  type CapsuleResourceCleanupPolicyValue,
+  type CapsuleResourceInventoryDigest,
+  type CapsuleResourceTypeValue,
 } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
 
 const RESOURCE_INVENTORY_SCHEMA_VERSION = 1
 
-export interface CapsuleBranchResourceInventoryEntry {
+export interface CapsuleResourceInventoryEntry {
   provider: string
-  resourceType: CapsuleBranchResourceTypeValue
+  resourceType: CapsuleResourceTypeValue
   resourceKey: string
   blueprintVolumeName: CapsuleBlueprintIdentifier | null
-  cleanupPolicy: CapsuleBranchResourceCleanupPolicyValue
+  cleanupPolicy: CapsuleResourceCleanupPolicyValue
   metadata: unknown
 }
 
-interface CanonicalCapsuleBranchResourceInventoryEntry {
+interface CanonicalInventoryEntry {
   provider: string
-  resourceType: CapsuleBranchResourceTypeValue
+  resourceType: CapsuleResourceTypeValue
   resourceKey: string
   blueprintVolumeName: CapsuleBlueprintIdentifier | null
-  cleanupPolicy: CapsuleBranchResourceCleanupPolicyValue
+  cleanupPolicy: CapsuleResourceCleanupPolicyValue
   metadata: Record<string, unknown>
-}
-
-interface CanonicalCapsuleBranchResourceInventory {
-  schemaVersion: typeof RESOURCE_INVENTORY_SCHEMA_VERSION
-  resources: CanonicalCapsuleBranchResourceInventoryEntry[]
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -43,51 +39,29 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null
 }
 
-function compareStableString(left: string, right: string): number {
-  if (left < right) {
-    return -1
-  }
-  if (left > right) {
-    return 1
-  }
-  return 0
-}
-
-function createInventoryValidationError(
-  message: string,
-  context: string,
-  details: Record<string, unknown>,
-): IncusError {
+function validationError(message: string, context: string, details: Record<string, unknown>): IncusError {
   return new IncusError(message, 'VALIDATION_ERROR', {
     context,
     ...details,
   })
 }
 
-function normalizeBlueprintVolumeName(
-  entry: CapsuleBranchResourceInventoryEntry,
-  context: string,
-): CapsuleBlueprintIdentifier | null {
-  const requiresBlueprintVolumeName =
-    entry.resourceType === CapsuleBranchResourceType.ZFS_VOLUME ||
-    entry.resourceType === CapsuleBranchResourceType.BIND_MOUNT
-  if (!requiresBlueprintVolumeName) {
+function normalizeBlueprintVolumeName(entry: CapsuleResourceInventoryEntry, context: string) {
+  const requiresName =
+    entry.resourceType === CapsuleResourceType.ZFS_VOLUME || entry.resourceType === CapsuleResourceType.BIND_MOUNT
+  if (!requiresName) {
     if (entry.blueprintVolumeName !== null) {
-      throw createInventoryValidationError(
-        'Capsule branch resource type cannot retain a blueprint volume identity.',
-        context,
-        {
-          resourceType: entry.resourceType,
-          resourceKey: entry.resourceKey,
-          blueprintVolumeName: entry.blueprintVolumeName,
-        },
-      )
+      throw validationError('Capsule resource type cannot retain a blueprint volume identity.', context, {
+        resourceType: entry.resourceType,
+        resourceKey: entry.resourceKey,
+        blueprintVolumeName: entry.blueprintVolumeName,
+      })
     }
     return null
   }
   const parsed = CapsuleBlueprintIdentifierSchema.safeParse(entry.blueprintVolumeName)
   if (!parsed.success) {
-    throw createInventoryValidationError(
+    throw validationError(
       'Managed volume and bind-mount resources require a valid blueprint volume identity.',
       context,
       {
@@ -100,134 +74,106 @@ function normalizeBlueprintVolumeName(
   return parsed.data
 }
 
-function normalizeInventoryEntries(
-  entries: readonly CapsuleBranchResourceInventoryEntry[],
-  context: string,
-): CanonicalCapsuleBranchResourceInventoryEntry[] {
+function normalizeEntries(entries: readonly CapsuleResourceInventoryEntry[], context: string) {
   const identities = new Set<string>()
   const normalized = entries.map((entry, index) => {
     const entryContext = `${context}.resources[${index}]`
     if (entry.provider.trim() === '') {
-      throw createInventoryValidationError(
-        'Capsule branch resource inventory provider cannot be empty.',
-        entryContext,
-        {
-          resourceKey: entry.resourceKey,
-        },
-      )
+      throw validationError('Capsule resource inventory provider cannot be empty.', entryContext, {
+        resourceKey: entry.resourceKey,
+      })
     }
     if (entry.resourceKey.trim() === '') {
-      throw createInventoryValidationError('Capsule branch resource inventory key cannot be empty.', entryContext, {
+      throw validationError('Capsule resource inventory key cannot be empty.', entryContext, {
         provider: entry.provider,
       })
     }
     if (!isPlainRecord(entry.metadata)) {
-      throw createInventoryValidationError(
-        'Capsule branch resource inventory metadata must be a plain JSON object.',
-        entryContext,
-        {
-          provider: entry.provider,
-          resourceKey: entry.resourceKey,
-        },
-      )
+      throw validationError('Capsule resource inventory metadata must be a plain JSON object.', entryContext, {
+        provider: entry.provider,
+        resourceKey: entry.resourceKey,
+      })
     }
     const blueprintVolumeName = normalizeBlueprintVolumeName(entry, entryContext)
     const identity = `${entry.provider}\u0000${entry.resourceKey}`
     if (identities.has(identity)) {
-      throw createInventoryValidationError(
-        'Capsule branch resource inventory contains a duplicate resource identity.',
-        entryContext,
-        {
-          provider: entry.provider,
-          resourceKey: entry.resourceKey,
-        },
-      )
+      throw validationError('Capsule resource inventory contains a duplicate resource identity.', entryContext, {
+        provider: entry.provider,
+        resourceKey: entry.resourceKey,
+      })
     }
     identities.add(identity)
-    return {
-      identity,
-      entry: {
-        provider: entry.provider,
-        resourceType: entry.resourceType,
-        resourceKey: entry.resourceKey,
-        blueprintVolumeName,
-        cleanupPolicy: entry.cleanupPolicy,
-        metadata: entry.metadata,
-      },
+    const canonical: CanonicalInventoryEntry = {
+      provider: entry.provider,
+      resourceType: entry.resourceType,
+      resourceKey: entry.resourceKey,
+      blueprintVolumeName,
+      cleanupPolicy: entry.cleanupPolicy,
+      metadata: entry.metadata,
     }
+    return { identity, canonical }
   })
-  normalized.sort((left, right) => compareStableString(left.identity, right.identity))
-  return normalized.map(item => item.entry)
+  normalized.sort((left, right) => compareStrings(left.identity, right.identity))
+  return normalized.map(item => item.canonical)
 }
 
 /**
  * Produces the immutable identity digest for all resources planned for one
- * capsule branch. Mutable runtime state is deliberately excluded so normal
- * resource status transitions do not invalidate the creation-time proof.
+ * capsule. Mutable runtime state is deliberately excluded so normal resource
+ * status transitions do not invalidate the creation-time proof.
  *
  * Blueprint volume identity is included because it links managed-volume
  * restoration and external bind configuration to the historical Blueprint.
- * Changing or removing it invalidates the creation-time ownership proof.
  */
-export function createCapsuleBranchResourceInventoryDigest(
-  entries: readonly CapsuleBranchResourceInventoryEntry[],
+export function createCapsuleResourceInventoryDigest(
+  entries: readonly CapsuleResourceInventoryEntry[],
   context: string,
-): CapsuleBranchResourceInventoryDigest {
-  const inventory: CanonicalCapsuleBranchResourceInventory = {
-    schemaVersion: RESOURCE_INVENTORY_SCHEMA_VERSION,
-    resources: normalizeInventoryEntries(entries, context),
+): CapsuleResourceInventoryDigest {
+  const digest = digestCanonicalJsonValue(
+    {
+      schemaVersion: RESOURCE_INVENTORY_SCHEMA_VERSION,
+      resources: normalizeEntries(entries, context),
+    },
+    { context },
+  )
+  const parsed = CapsuleResourceInventoryDigestSchema.safeParse(digest)
+  if (!parsed.success) {
+    throw validationError('Generated capsule resource inventory digest failed validation.', context, { digest })
   }
-  const digest = digestCanonicalJsonValue(inventory, {
-    context,
-  })
-  const parsedDigest = CapsuleBranchResourceInventoryDigestSchema.safeParse(digest)
-  if (!parsedDigest.success) {
-    throw createInventoryValidationError(
-      'Generated capsule branch resource inventory digest failed validation.',
-      context,
-      {
-        digest,
-      },
-    )
-  }
-  return parsedDigest.data
+  return parsed.data
 }
 
 /**
- * Verifies that a branch's current durable resource ledger exactly matches the
+ * Verifies that a capsule's current durable resource ledger exactly matches the
  * resource inventory planned before its first provider mutation. A mismatch is
  * uncertain ownership, not a reason to inspect live Incus state.
  */
-export function assertCapsuleBranchResourceInventoryMatches(
+export function assertCapsuleResourceInventoryMatches(
   expectedDigest: string,
-  entries: readonly CapsuleBranchResourceInventoryEntry[],
-): CapsuleBranchResourceInventoryDigest {
-  const parsedExpectedDigest = CapsuleBranchResourceInventoryDigestSchema.safeParse(expectedDigest)
-  if (!parsedExpectedDigest.success) {
-    throw new IncusError('Capsule branch resource inventory proof is invalid. Manual review is required.', 'CONFLICT', {
+  entries: readonly CapsuleResourceInventoryEntry[],
+): CapsuleResourceInventoryDigest {
+  const expected = CapsuleResourceInventoryDigestSchema.safeParse(expectedDigest)
+  if (!expected.success) {
+    throw new IncusError('Capsule resource inventory proof is invalid. Manual review is required.', 'CONFLICT', {
       expectedDigest,
     })
   }
-  let actualDigest: CapsuleBranchResourceInventoryDigest
+  let actualDigest: CapsuleResourceInventoryDigest
   try {
-    actualDigest = createCapsuleBranchResourceInventoryDigest(entries, 'capsule branch durable resource inventory')
+    actualDigest = createCapsuleResourceInventoryDigest(entries, 'capsule durable resource inventory')
   } catch (error: unknown) {
-    throw new IncusError(
-      'Capsule branch durable resource inventory is invalid. Manual review is required.',
-      'CONFLICT',
-      {
-        expectedDigest: parsedExpectedDigest.data,
-        resourceCount: entries.length,
-        reason: error instanceof Error ? error.message : 'Unknown inventory normalization failure.',
-      },
-    )
+    throw new IncusError('Capsule durable resource inventory is invalid. Manual review is required.', 'CONFLICT', {
+      expectedDigest: expected.data,
+      resourceCount: entries.length,
+      reason: error instanceof Error ? error.message : 'Unknown inventory normalization failure.',
+    })
   }
-  if (actualDigest !== parsedExpectedDigest.data) {
+  if (actualDigest !== expected.data) {
     throw new IncusError(
-      'Capsule branch durable resource inventory does not match its recorded creation plan. Manual review is required.',
+      'Capsule durable resource inventory does not match its recorded creation plan. Manual review is required.',
       'CONFLICT',
       {
-        expectedDigest: parsedExpectedDigest.data,
+        expectedDigest: expected.data,
         actualDigest,
         resourceCount: entries.length,
       },

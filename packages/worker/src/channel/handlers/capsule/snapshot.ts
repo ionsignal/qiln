@@ -10,27 +10,23 @@ import type { QilnWorkerRuntime } from '../../../runtime'
  * under the Worker operation supervisor.
  */
 export function registerCapsuleSnapshotHandlers(worker: QilnWorkerRuntime): void {
-  const handlerOptions: CapsuleCommandHandlerOptions = {
+  const options: CapsuleCommandHandlerOptions = {
     mapError: mapWorkerCapsuleCommandError,
   }
   worker.channel.handle(
     CapsuleSnapshotCommandName.SNAPSHOTS_LIST,
-    async input => {
-      return await worker.capsule.snapshot.list(input.target.id, input.capsuleId)
-    },
-    handlerOptions,
+    async input => await worker.capsule.snapshot.list(input.target.id, input.capsuleId),
+    options,
   )
   worker.channel.handle(
     CapsuleSnapshotCommandName.SNAPSHOT_CREATE,
-    async input => {
-      return await worker.capsule.createSnapshot.submit({
+    async input =>
+      await worker.capsule.createSnapshot.submit({
         ownerId: input.target.id,
         actor: input.actor,
         capsuleId: input.capsuleId,
-        sourceBranchId: input.sourceBranchId,
         idempotencyKey: input.idempotencyKey,
-      })
-    },
-    handlerOptions,
+      }),
+    options,
   )
 }

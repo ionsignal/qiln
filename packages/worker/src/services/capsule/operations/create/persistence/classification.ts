@@ -1,15 +1,17 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import {
-  CapsuleBranchResourceCleanupPolicy,
-  CapsuleBranchResourceStatus,
-  CapsuleBranchResourceType,
   CapsuleOperationStatus,
   CapsuleOperationType,
+  CapsuleResourceCleanupPolicy,
+  CapsuleResourceStatus,
+  CapsuleResourceType,
   type CapsulePersistence,
   type CapsuleTables,
+  type CapsuleTransaction,
 } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
 import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../../../failures'
+import { lockOperation, lockResources } from '../../../locks'
 import { toJsonObject } from '../../../persistence/json'
 import { createCapsuleCreateFailureContext } from '../execution/diagnostics'
 import { CapsuleCreatePhase } from '../execution/phases'
@@ -19,24 +21,21 @@ import {
   type CapsuleCreateFailureFacts,
 } from '../policy/failure'
 import { toCreateTerminalResult } from './result'
-import type { CapsuleCreateResourceLineage } from '../resource/lineage'
 import type { CapsuleCreateInventoryPolicy } from '../policy/inventory'
 import type { CapsuleCreateFailureInput, CapsuleCreateTerminalResult } from '../types'
-import type { CapsuleCreateLocks, CreateTransaction } from './locks'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
 const NONTERMINAL_CREATE_STATUSES = [CapsuleOperationStatus.ACCEPTED, CapsuleOperationStatus.RUNNING] as const
 
-type OperationRow<TTables extends CapsuleTables> = TTables['capsuleOperations']['$inferSelect']
-type CapsuleRow<TTables extends CapsuleTables> = TTables['capsules']['$inferSelect']
-type BranchRow<TTables extends CapsuleTables> = TTables['capsuleBranches']['$inferSelect']
-type ResourceRow<TTables extends CapsuleTables> = TTables['capsuleBranchResources']['$inferSelect']
+type OperationRow = CapsuleTables['capsuleOperations']['$inferSelect']
+type CapsuleRow = CapsuleTables['capsules']['$inferSelect']
+type ResourceRow = CapsuleTables['capsuleResources']['$inferSelect']
 
 interface CapsuleCreateClassificationInput extends CapsuleCreateFailureInput {
   abandoned: boolean
 }
 
-function isNonterminal<TTables extends CapsuleTables>(status: OperationRow<TTables>['status']): boolean {
+function isNonterminal(status: OperationRow['status']): boolean {
   return status === CapsuleOperationStatus.ACCEPTED || status === CapsuleOperationStatus.RUNNING
 }
 
@@ -54,21 +53,24 @@ export class CapsuleCreateClassification<
 > {
   constructor(
     private readonly persistence: CapsulePersistence<TDatabase, TTables>,
-    private readonly locks: CapsuleCreateLocks<TDatabase, TTables>,
-    private readonly lineage: CapsuleCreateResourceLineage<TTables>,
-    private readonly inventory: CapsuleCreateInventoryPolicy<TTables>,
+    private readonly inventory: CapsuleCreateInventoryPolicy,
   ) {}
 
   public async fail(input: CapsuleCreateFailureInput): Promise<CapsuleCreateTerminalResult> {
     return await this.persistence.db.transaction(async tx => {
-      const operation = await this.locks.operation(tx, input.operationId)
-      if (!isNonterminal<TTables>(operation.status)) {
+      const locked = await lockOperation<TDatabase>(
+        tx,
+        this.persistence.tables,
+        input.operationId,
+        CapsuleOperationType.CREATE,
+      )
+      if (!isNonterminal(locked.operation.status)) {
         throw new IncusError('Capsule create operation is already terminal.', 'CONFLICT', {
-          operationId: operation.id,
-          operationStatus: operation.status,
+          operationId: locked.operation.id,
+          operationStatus: locked.operation.status,
         })
       }
-      return await this.classify(tx, operation, {
+      return await this.classify(tx, locked, {
         ...input,
         abandoned: false,
       })
@@ -84,20 +86,25 @@ export class CapsuleCreateClassification<
    */
   public async classifyAbandoned(operationId: string): Promise<CapsuleCreateTerminalResult | null> {
     return await this.persistence.db.transaction(async tx => {
-      const operation = await this.locks.optionalOperation(tx, operationId)
-      if (!operation || !isNonterminal<TTables>(operation.status)) {
+      const locked = await lockOperation<TDatabase>(
+        tx,
+        this.persistence.tables,
+        operationId,
+        CapsuleOperationType.CREATE,
+      )
+      if (!isNonterminal(locked.operation.status)) {
         return null
       }
-      return await this.classify(tx, operation, {
+      return await this.classify(tx, locked, {
         operationId,
         error: new IncusError('Capsule create operation was abandoned by a previous Worker process.', 'API_ERROR', {
           operationId,
-          providerMutationStartedAt: operation.providerMutationStartedAt,
+          providerMutationStartedAt: locked.operation.providerMutationStartedAt,
           policy: 'no_provider_mutation_after_restart',
         }),
         phase: CapsuleCreatePhase.CLASSIFY_ABANDONED,
         providerIntentConfirmed: false,
-        providerOwnershipUncertain: operation.providerMutationStartedAt !== null,
+        providerOwnershipUncertain: locked.operation.providerMutationStartedAt !== null,
         completionAttempted: false,
         compensation: null,
         abandoned: true,
@@ -106,28 +113,15 @@ export class CapsuleCreateClassification<
   }
 
   private async classify(
-    tx: CreateTransaction<TDatabase>,
-    operation: OperationRow<TTables>,
+    tx: CapsuleTransaction<TDatabase>,
+    locked: { operation: OperationRow; capsule: CapsuleRow },
     input: CapsuleCreateClassificationInput,
   ): Promise<CapsuleCreateTerminalResult> {
-    const extension = await this.locks.optionalExtension(tx, operation.id)
-    const capsule = await this.locks.capsule(tx, operation.ownerId, operation.capsuleId)
-    const branches = await this.locks.rootBranches(tx, operation.capsuleId, extension?.rootBranchId ?? null)
-    const resources = await this.locks.resources(
-      tx,
-      operation.id,
-      branches.map(branch => branch.id),
-    )
-    const inspection = this.lineage.inspect(operation, extension, branches)
-    const rootBranch = inspection.valid
-      ? inspection.lineage.rootBranch
-      : this.selectRootBranch(operation, branches, extension?.rootBranchId ?? null)
-    const contradictions = inspection.valid ? [] : [...inspection.contradictions]
+    const { operation, capsule } = locked
+    const resources = await lockResources<TDatabase>(tx, this.persistence.tables, capsule.id)
+    const contradictions: string[] = []
     if (capsule.lifecycleStatus !== 'provisioning') {
       contradictions.push('capsule_not_provisioning')
-    }
-    if (rootBranch && rootBranch.status !== 'provisioning') {
-      contradictions.push('root_branch_not_provisioning')
     }
     if (
       operation.completedAt !== null ||
@@ -151,13 +145,7 @@ export class CapsuleCreateClassification<
     if (providerIntentRecorded && operation.status !== CapsuleOperationStatus.RUNNING) {
       contradictions.push('provider_intent_without_running_operation')
     }
-    const inventory = inspection.valid
-      ? this.inventory.inspect(operation.id, inspection.lineage, resources)
-      : {
-          kind: 'inconsistent' as const,
-          untouched: false,
-          contradictions: ['resource_inventory_lineage_invalid'],
-        }
+    const inventory = this.inventory.inspect(operation.id, capsule, resources)
     contradictions.push(...inventory.contradictions)
     if (providerIntentRecorded && inventory.kind !== 'complete') {
       contradictions.push('provider_intent_without_complete_inventory')
@@ -174,14 +162,12 @@ export class CapsuleCreateClassification<
      * Classification proves its recorded outcomes, not completion of the full
      * plan. Retained and external resources are not deletion obligations.
      */
-    const compensationContradictions =
-      providerIntentRecorded && rootBranch ? this.inspectCompensationLedger(operation, rootBranch, resources) : []
+    const compensationContradictions = providerIntentRecorded ? this.inspectCompensationLedger(resources) : []
     const compensationProven =
       !input.abandoned &&
       input.compensation !== null &&
       input.compensation.fullyCompensated &&
       input.compensation.failures.length === 0 &&
-      rootBranch !== null &&
       inventory.kind === 'complete' &&
       compensationContradictions.length === 0
     const facts: CapsuleCreateFailureFacts = {
@@ -203,9 +189,7 @@ export class CapsuleCreateClassification<
     const context = createCapsuleCreateFailureContext({
       identity: {
         operationId: operation.id,
-        capsuleId: operation.capsuleId,
-        rootBranchId: rootBranch?.id ?? extension?.rootBranchId ?? null,
-        rootBranchName: rootBranch?.name ?? extension?.rootBranchName ?? null,
+        capsuleId: capsule.id,
       },
       phase,
       ...(input.abandoned ? {} : { failedPhase: input.phase }),
@@ -214,79 +198,55 @@ export class CapsuleCreateClassification<
       compensation: input.compensation,
       contradictions: [...contradictions, ...compensationContradictions],
     })
-    return await this.persist(tx, {
-      operation,
-      capsule,
-      rootBranch,
-      disposition,
-      error: input.error,
-      context,
-    })
+    return await this.persist(tx, { operation, capsule, disposition, error: input.error, context })
   }
 
   /**
-   * Ordinary compensated failure requires attribution and terminal cleanup
-   * evidence from the locked ledger, not only the compensator's success flag.
+   * Ordinary compensated failure requires terminal cleanup evidence from the
+   * locked ledger, not only the compensator's success flag. Attribution is
+   * already proven by inventory inspection.
    *
    * Planned resources have no recorded create intent. Creating, created,
    * deleting, and error states on direct resources cannot prove cleanup.
    */
-  private inspectCompensationLedger(
-    operation: OperationRow<TTables>,
-    rootBranch: BranchRow<TTables>,
-    resources: readonly ResourceRow<TTables>[],
-  ): string[] {
+  private inspectCompensationLedger(resources: readonly ResourceRow[]): string[] {
     const contradictions: string[] = []
     for (const resource of resources) {
-      if (
-        resource.ownerId !== operation.ownerId ||
-        resource.branchId !== rootBranch.id ||
-        resource.branchName !== rootBranch.name ||
-        resource.createdByOperationId !== operation.id ||
-        resource.lastOperationId !== operation.id ||
-        resource.provider !== 'incus'
-      ) {
-        contradictions.push(`resource_attribution_mismatch:${resource.id}`)
-      }
-
       if (resource.failureCode !== null || resource.failureMessage !== null || resource.failureDetails !== null) {
         contradictions.push(`resource_failure_evidence_remaining:${resource.id}`)
       }
       switch (resource.resourceType) {
-        case CapsuleBranchResourceType.INCUS_PROJECT:
+        case CapsuleResourceType.INCUS_PROJECT:
           if (
-            resource.cleanupPolicy !== CapsuleBranchResourceCleanupPolicy.RETAIN ||
-            (resource.status !== CapsuleBranchResourceStatus.PLANNED &&
-              resource.status !== CapsuleBranchResourceStatus.ADOPTED)
+            resource.cleanupPolicy !== CapsuleResourceCleanupPolicy.RETAIN ||
+            (resource.status !== CapsuleResourceStatus.PLANNED && resource.status !== CapsuleResourceStatus.ADOPTED)
           ) {
             contradictions.push(`retained_project_outcome_unproven:${resource.id}`)
           }
           break
-        case CapsuleBranchResourceType.BIND_MOUNT:
+        case CapsuleResourceType.BIND_MOUNT:
           if (
-            resource.cleanupPolicy !== CapsuleBranchResourceCleanupPolicy.EXTERNAL ||
-            (resource.status !== CapsuleBranchResourceStatus.PLANNED &&
-              resource.status !== CapsuleBranchResourceStatus.ADOPTED)
+            resource.cleanupPolicy !== CapsuleResourceCleanupPolicy.EXTERNAL ||
+            (resource.status !== CapsuleResourceStatus.PLANNED && resource.status !== CapsuleResourceStatus.ADOPTED)
           ) {
             contradictions.push(`external_mount_outcome_unproven:${resource.id}`)
           }
           break
-        case CapsuleBranchResourceType.INCUS_INSTANCE:
-        case CapsuleBranchResourceType.ZFS_VOLUME:
+        case CapsuleResourceType.INCUS_INSTANCE:
+        case CapsuleResourceType.ZFS_VOLUME:
           if (
-            resource.cleanupPolicy !== CapsuleBranchResourceCleanupPolicy.DELETE_WITH_BRANCH ||
-            (resource.status !== CapsuleBranchResourceStatus.PLANNED &&
-              resource.status !== CapsuleBranchResourceStatus.DELETED &&
-              resource.status !== CapsuleBranchResourceStatus.MISSING)
+            resource.cleanupPolicy !== CapsuleResourceCleanupPolicy.DELETE_WITH_CAPSULE ||
+            (resource.status !== CapsuleResourceStatus.PLANNED &&
+              resource.status !== CapsuleResourceStatus.DELETED &&
+              resource.status !== CapsuleResourceStatus.MISSING)
           ) {
             contradictions.push(`direct_resource_cleanup_unproven:${resource.id}`)
           }
           break
-        case CapsuleBranchResourceType.PROVISIONING_FILE:
+        case CapsuleResourceType.PROVISIONING_FILE:
           if (
-            resource.cleanupPolicy !== CapsuleBranchResourceCleanupPolicy.DELETE_WITH_BRANCH ||
-            (resource.status !== CapsuleBranchResourceStatus.PLANNED &&
-              resource.status !== CapsuleBranchResourceStatus.DELETED)
+            resource.cleanupPolicy !== CapsuleResourceCleanupPolicy.DELETE_WITH_CAPSULE ||
+            (resource.status !== CapsuleResourceStatus.PLANNED && resource.status !== CapsuleResourceStatus.DELETED)
           ) {
             contradictions.push(`derived_resource_cleanup_unproven:${resource.id}`)
           }
@@ -297,45 +257,22 @@ export class CapsuleCreateClassification<
   }
 
   /**
-   * Contradictory lineage must not authorize updates to another capsule's
-   * branch. A uniquely identifiable local root can still be fenced for
-   * cleanup.
-   */
-  private selectRootBranch(
-    operation: OperationRow<TTables>,
-    branches: readonly BranchRow<TTables>[],
-    referencedBranchId: string | null,
-  ): BranchRow<TTables> | null {
-    const ownedRoots = branches.filter(
-      branch => branch.ownerId === operation.ownerId && branch.capsuleId === operation.capsuleId && branch.isRootBranch,
-    )
-    const referenced = ownedRoots.find(branch => branch.id === referencedBranchId)
-    return referenced ?? (ownedRoots.length === 1 ? ownedRoots[0]! : null)
-  }
-
-  /**
    * Persists exactly one selected classification. Database failures propagate;
    * they do not trigger another speculative terminalization attempt.
    */
   private async persist(
-    tx: CreateTransaction<TDatabase>,
+    tx: CapsuleTransaction<TDatabase>,
     input: {
-      operation: OperationRow<TTables>
-      capsule: CapsuleRow<TTables>
-      rootBranch: BranchRow<TTables> | null
+      operation: OperationRow
+      capsule: CapsuleRow
       disposition: CapsuleCreateFailureDisposition
       error: unknown
       context: Record<string, unknown>
     },
   ): Promise<CapsuleCreateTerminalResult> {
-    const { operation, capsule, rootBranch, disposition, error, context } = input
+    const { operation, capsule, disposition, error, context } = input
     const cleanupRequired = disposition === CapsuleCreateFailureDisposition.CLEANUP_REQUIRED
-    if (!cleanupRequired && rootBranch === null) {
-      throw new IncusError('Ordinary capsule create failure requires a verified root branch.', 'CONFLICT', {
-        operationId: operation.id,
-      })
-    }
-    const { capsuleOperations, capsules, capsuleBranches } = this.persistence.tables
+    const { capsuleOperations, capsules } = this.persistence.tables
     const details = createFailureDetails(error, context)
     const now = new Date()
     const [classifiedOperation] = await tx
@@ -360,10 +297,14 @@ export class CapsuleCreateClassification<
         ),
       )
       .returning()
+    // Runtime state exists only for active capsules, so a contradictory
+    // non-provisioning capsule is fenced with its runtime cleared as well.
     const [classifiedCapsule] = await tx
       .update(capsules)
       .set({
         lifecycleStatus: cleanupRequired ? 'cleanup_required' : 'creation_failed',
+        runtimeStatus: null,
+        runtimeIp: null,
         updatedAt: now,
       })
       .where(
@@ -374,40 +315,12 @@ export class CapsuleCreateClassification<
         ),
       )
       .returning()
-    let classifiedBranch: BranchRow<TTables> | null = rootBranch
-    if (rootBranch && rootBranch.status !== 'destroyed') {
-      // Preserve the durable root ID required by create receipt replay.
-      const [updatedBranch] = await tx
-        .update(capsuleBranches)
-        .set({
-          status: cleanupRequired ? 'cleanup_required' : 'destroyed',
-          runtimeIp: null,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(capsuleBranches.id, rootBranch.id),
-            eq(capsuleBranches.ownerId, operation.ownerId),
-            eq(capsuleBranches.capsuleId, operation.capsuleId),
-            eq(capsuleBranches.status, rootBranch.status),
-            eq(capsuleBranches.isRootBranch, true),
-          ),
-        )
-        .returning()
-      if (!updatedBranch) {
-        throw new IncusError('Failed to persist the classified capsule root branch.', 'CONFLICT', {
-          operationId: operation.id,
-          rootBranchId: rootBranch.id,
-        })
-      }
-      classifiedBranch = updatedBranch
-    }
     if (!classifiedOperation || !classifiedCapsule) {
       throw new IncusError('Failed to atomically classify capsule creation failure.', 'CONFLICT', {
         operationId: operation.id,
         disposition,
       })
     }
-    return toCreateTerminalResult<TTables>(classifiedOperation, classifiedCapsule, classifiedBranch)
+    return toCreateTerminalResult(classifiedOperation, classifiedCapsule)
   }
 }

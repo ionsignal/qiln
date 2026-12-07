@@ -6,22 +6,20 @@ import type {
   CapsuleDestroyPlan,
   CapsuleDestroyReceipt,
   CapsuleDestroyResourcePlan,
-  CapsuleLifecycleState,
   CapsuleOperationRequestHash,
+  CapsuleState,
   CapsuleTables,
 } from '@qiln/core/server'
 import type { CapsuleOperationTransitionOutput } from '../shared'
 
 export type DestroyOperation = CapsuleTables['capsuleOperations']['$inferSelect']
 export type DestroyCapsule = CapsuleTables['capsules']['$inferSelect']
-export type DestroyBranch = CapsuleTables['capsuleBranches']['$inferSelect']
-export type DestroyResource = CapsuleTables['capsuleBranchResources']['$inferSelect']
+export type DestroyResource = CapsuleTables['capsuleResources']['$inferSelect']
 export type DestroyTarget = CapsuleTables['capsuleDestroyResources']['$inferSelect']
 export type DestroySnapshot = CapsuleTables['capsuleSnapshots']['$inferSelect']
-export type DestroySnapshotOperation = CapsuleTables['capsuleSnapshotCreateOperations']['$inferSelect']
 export type DestroySnapshotResource = CapsuleTables['capsuleSnapshotCreateResources']['$inferSelect']
 export type DestroySnapshotReference = CapsuleTables['capsuleSnapshotResourceReferences']['$inferSelect']
-export type DestroyPreview = CapsuleTables['capsuleBranchPreviews']['$inferSelect']
+export type DestroyPreview = CapsuleTables['capsulePreviews']['$inferSelect']
 
 interface DestroyIdentity {
   ownerId: string
@@ -37,17 +35,9 @@ export type AcceptDestroyCapsuleOperationInput = DestroyIdentity &
     requestHash: CapsuleOperationRequestHash
   }
 
-export interface DestroyCapsuleCommittedBranch {
-  id: string
-  capsuleId: string
-  name: string
-  status: DestroyBranch['status']
-}
-
 export interface DestroyCapsuleTerminalResult {
   operation: CapsuleOperationTransitionOutput
-  capsule: CapsuleLifecycleState
-  branches: DestroyCapsuleCommittedBranch[]
+  capsule: CapsuleState
 }
 
 export interface DestroyCapsuleRepositoryResult extends DestroyCapsuleTerminalResult {
@@ -55,14 +45,12 @@ export interface DestroyCapsuleRepositoryResult extends DestroyCapsuleTerminalRe
   receipt: CapsuleDestroyReceipt
 }
 
-export type DestroyCapsuleAbandonedClassificationResult = DestroyCapsuleTerminalResult | null
-
 /**
- * Immutable branch provenance establishes the managed footprint independently
+ * Immutable capsule provenance establishes the managed footprint independently
  * from the success or failure of the operation that attempted to create it.
  */
-export interface DestroyBranchProof {
-  branch: DestroyBranch
+export interface DestroyProof {
+  capsule: DestroyCapsule
   origin: DestroyOperation
   blueprint: CapsuleBlueprintPin
 }

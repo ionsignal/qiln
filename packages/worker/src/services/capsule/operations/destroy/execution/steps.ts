@@ -2,7 +2,7 @@ export const DestroyStepKey = {
   PLAN_DESTROY: 'plan_destroy',
   REVOKE_SSH_ACCESS: 'revoke_ssh_access',
   WITHDRAW_ROUTES: 'withdraw_routes',
-  DELETE_BRANCH_INSTANCES: 'delete_branch_instances',
+  DELETE_INSTANCE: 'delete_instance',
   DELETE_MANAGED_STORAGE: 'delete_managed_storage',
   VERIFY_TERMINAL_RESOURCE_OUTCOMES: 'verify_terminal_resource_outcomes',
 } as const
@@ -17,7 +17,7 @@ export const DestroyStepKeys = [
   DestroyStepKey.PLAN_DESTROY,
   DestroyStepKey.REVOKE_SSH_ACCESS,
   DestroyStepKey.WITHDRAW_ROUTES,
-  DestroyStepKey.DELETE_BRANCH_INSTANCES,
+  DestroyStepKey.DELETE_INSTANCE,
   DestroyStepKey.DELETE_MANAGED_STORAGE,
   DestroyStepKey.VERIFY_TERMINAL_RESOURCE_OUTCOMES,
 ] as const satisfies readonly DestroyStepKey[]

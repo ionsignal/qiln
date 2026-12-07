@@ -15,34 +15,26 @@ export function registerSshAccessHandlers(channel: CapsuleChannel, policy: SshPo
   }
 
   channel.handle(
-    CapsuleSshAccessCommandName.BRANCH_ACCESS_INITIALIZE,
+    CapsuleSshAccessCommandName.ACCESS_INITIALIZE,
     async input => {
-      return await policy.initializeBranchAccess(input.target.id, input.capsuleId, input.branchId, input.reason)
+      return await policy.initializeAccess(input.target.id, input.capsuleId, input.reason)
     },
     options,
   )
 
   channel.handle(
-    CapsuleSshAccessCommandName.BRANCH_ACCESS_ENABLE,
+    CapsuleSshAccessCommandName.ACCESS_ENABLE,
     async input => {
-      return await policy.enableBranchAccess(input.target.id, input.capsuleId, input.branchId)
+      return await policy.enableAccess(input.target.id, input.capsuleId)
     },
     options,
   )
 
   channel.handle(
-    CapsuleSshAccessCommandName.BRANCH_ACCESS_REVOKE,
-    async input => {
-      return await policy.revokeBranchAccess(input.target.id, input.capsuleId, input.branchId, input.reason)
-    },
-    options,
-  )
-
-  channel.handle(
-    CapsuleSshAccessCommandName.CAPSULE_ACCESS_REVOKE,
+    CapsuleSshAccessCommandName.ACCESS_REVOKE,
     async input => {
       const { target, ...revocation } = input
-      return await policy.revokeCapsuleAccess(target.id, revocation)
+      return await policy.revokeAccess(target.id, revocation)
     },
     options,
   )

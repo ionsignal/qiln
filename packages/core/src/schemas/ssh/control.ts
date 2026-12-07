@@ -1,44 +1,38 @@
 import { z } from 'zod'
-import {
-  SshBranchAccessInitializationReasonSchema,
-  SshBranchAccessRevocationReasonSchema,
-  SshBranchAccessSummarySchema,
-  SshCapsuleAccessRevocationReasonSchema,
-} from './access'
+import { SshAccessBlockReason, SshAccessInitializationReasonSchema, SshCapsuleAccessSummarySchema } from './access'
 
-export const SshBranchAccessInitializeInputSchema = z
+export const SshAccessInitializeInputSchema = z
   .object({
     capsuleId: z.uuid(),
-    branchId: z.uuid(),
-    reason: SshBranchAccessInitializationReasonSchema,
+    reason: SshAccessInitializationReasonSchema,
   })
   .strict()
 
-export const SshBranchAccessEnableInputSchema = z
+export const SshAccessEnableInputSchema = z
   .object({
     capsuleId: z.uuid(),
-    branchId: z.uuid(),
-  })
-  .strict()
-
-export const SshBranchAccessRevokeInputSchema = z
-  .object({
-    capsuleId: z.uuid(),
-    branchId: z.uuid(),
-    reason: SshBranchAccessRevocationReasonSchema,
   })
   .strict()
 
 /**
- * Capsule-wide revocation is authorized only by one durable destroy operation.
+ * Stop and snapshot revocations are authorized by their capsule alone.
+ * Destroy revocation is authorized only by one durable destroy operation.
  */
-export const SshCapsuleAccessRevokeInputSchema = z
-  .object({
-    capsuleId: z.uuid(),
-    reason: SshCapsuleAccessRevocationReasonSchema,
-    operationId: z.uuid(),
-  })
-  .strict()
+export const SshAccessRevokeInputSchema = z.discriminatedUnion('reason', [
+  z
+    .object({
+      capsuleId: z.uuid(),
+      reason: z.enum([SshAccessBlockReason.CAPSULE_STOP, SshAccessBlockReason.SNAPSHOT_CREATE]),
+    })
+    .strict(),
+  z
+    .object({
+      capsuleId: z.uuid(),
+      reason: z.literal(SshAccessBlockReason.CAPSULE_DESTROY),
+      operationId: z.uuid(),
+    })
+    .strict(),
+])
 
 /**
  * Committed Host revocation and relay-closure accounting.
@@ -56,27 +50,16 @@ export const SshAccessRevocationReportSchema = z
   })
   .strict()
 
-export const SshBranchAccessMutationOutputSchema = z
+export const SshAccessMutationOutputSchema = z
   .object({
-    access: SshBranchAccessSummarySchema,
+    access: SshCapsuleAccessSummarySchema,
     changed: z.boolean(),
     revocation: SshAccessRevocationReportSchema.nullable(),
   })
   .strict()
 
-export const SshCapsuleAccessRevocationOutputSchema = z
-  .object({
-    capsuleId: z.uuid(),
-    branchAccess: z.array(SshBranchAccessSummarySchema),
-    changed: z.boolean(),
-    revocation: SshAccessRevocationReportSchema,
-  })
-  .strict()
-
-export type SshBranchAccessInitializeInput = z.infer<typeof SshBranchAccessInitializeInputSchema>
-export type SshBranchAccessEnableInput = z.infer<typeof SshBranchAccessEnableInputSchema>
-export type SshBranchAccessRevokeInput = z.infer<typeof SshBranchAccessRevokeInputSchema>
-export type SshCapsuleAccessRevokeInput = z.infer<typeof SshCapsuleAccessRevokeInputSchema>
+export type SshAccessInitializeInput = z.infer<typeof SshAccessInitializeInputSchema>
+export type SshAccessEnableInput = z.infer<typeof SshAccessEnableInputSchema>
+export type SshAccessRevokeInput = z.infer<typeof SshAccessRevokeInputSchema>
 export type SshAccessRevocationReport = z.infer<typeof SshAccessRevocationReportSchema>
-export type SshBranchAccessMutationOutput = z.infer<typeof SshBranchAccessMutationOutputSchema>
-export type SshCapsuleAccessRevocationOutput = z.infer<typeof SshCapsuleAccessRevocationOutputSchema>
+export type SshAccessMutationOutput = z.infer<typeof SshAccessMutationOutputSchema>

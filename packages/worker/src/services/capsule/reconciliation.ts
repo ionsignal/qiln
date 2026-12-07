@@ -1,8 +1,8 @@
-import type { CapsuleBranchRuntimeService } from './branch'
 import type { PreviewService } from './routing/preview'
+import type { CapsuleRuntimeReconciler } from './runtime'
 
 export interface CapsuleRuntimeReconciliationDependencies {
-  branch: CapsuleBranchRuntimeService
+  runtime: CapsuleRuntimeReconciler
   preview: PreviewService
   intervalMs: number
 }
@@ -10,9 +10,9 @@ export interface CapsuleRuntimeReconciliationDependencies {
 /**
  * Owns ordered startup and periodic reconciliation for mutable runtime state.
  *
- * Each pass observes and persists branch runtime state before preview routing
- * reads branch eligibility. This coordinator is the sole timer owner for the
- * branch-to-preview reconciliation sequence. Preview serialization belongs to
+ * Each pass observes and persists capsule runtime state before preview routing
+ * reads capsule eligibility. This coordinator is the sole timer owner for the
+ * runtime-to-preview reconciliation sequence. Preview serialization belongs to
  * the preview service.
  */
 export class CapsuleRuntimeReconciliationCoordinator {
@@ -22,7 +22,7 @@ export class CapsuleRuntimeReconciliationCoordinator {
   constructor(private readonly dependencies: CapsuleRuntimeReconciliationDependencies) {}
 
   public async reconcile(): Promise<void> {
-    await this.dependencies.branch.reconcileRuntimeStates()
+    await this.dependencies.runtime.reconcile()
     await this.dependencies.preview.reconcile()
   }
 

@@ -93,8 +93,6 @@ export class CapsuleOperationStepStore<
         operationId: input.operationId,
         capsuleId: input.capsuleId,
         ownerId: input.ownerId,
-        branchId: input.branchId ?? null,
-        branchName: input.branchName ?? null,
         stepKey: input.stepKey,
         status: input.status ?? CapsuleOperationStepStatus.PENDING,
         metadata:
@@ -250,20 +248,10 @@ export class CapsuleOperationStepStore<
   }
 
   private assertExistingStepIdentity(
-    existing: {
-      capsuleId: string
-      ownerId: string
-      branchId: string | null
-      branchName: string | null
-    },
+    existing: { capsuleId: string; ownerId: string },
     input: CapsuleOperationStepInput,
   ): void {
-    if (
-      existing.capsuleId !== input.capsuleId ||
-      existing.ownerId !== input.ownerId ||
-      existing.branchId !== (input.branchId ?? null) ||
-      existing.branchName !== (input.branchName ?? null)
-    ) {
+    if (existing.capsuleId !== input.capsuleId || existing.ownerId !== input.ownerId) {
       throw new IncusError(
         'Existing capsule operation step identity does not match the requested accounting boundary.',
         'CONFLICT',

@@ -1,27 +1,32 @@
 import { and, eq } from 'drizzle-orm'
-import { digestCanonicalJsonValue, type CapsulePersistence, type CapsuleTables } from '@qiln/core/server'
+import {
+  CapsuleOperationStatus,
+  CapsuleOperationType,
+  digestCanonicalJsonValue,
+  type CapsulePersistence,
+  type CapsuleTables,
+  type CapsuleTransaction,
+} from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
 import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../../../failures'
+import { lockOperation } from '../../../locks'
 import { toJsonObject } from '../../../persistence/json'
 import type { CapsuleCreateResourceInput } from './types'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
-type CapsuleCreateResourceRow<TTables extends CapsuleTables> = TTables['capsuleBranchResources']['$inferSelect']
+type CapsuleCreateResourceRow<TTables extends CapsuleTables> = TTables['capsuleResources']['$inferSelect']
 type CapsuleCreateResourceStatus<TTables extends CapsuleTables> = CapsuleCreateResourceRow<TTables>['status']
 type CapsuleCreateResourceUpdate<TTables extends CapsuleTables> = Pick<
   CapsuleCreateResourceRow<TTables>,
   'status' | 'lastOperationId' | 'updatedAt' | 'failureCode' | 'failureMessage' | 'failureDetails'
 >
-type CapsuleCreateTransaction<TDatabase extends PostgresJsDatabase> = Parameters<
-  Parameters<TDatabase['transaction']>[0]
->[0]
 
 /**
  * Transitions pre-materialized create resources without inserting identities.
  *
- * Every transition proves the running create operation, provider fence, branch
- * ownership, immutable resource identity, and expected accounting state.
- * Provider calls remain outside these transactions.
+ * Every transition proves the running create operation, provider fence,
+ * capsule ownership, immutable resource identity, and expected accounting
+ * state. Provider calls remain outside these transactions.
  */
 export class CapsuleCreateResourceStore<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -81,7 +86,7 @@ export class CapsuleCreateResourceStore<
    * A derived file has no independent provider deletion operation.
    */
   public async compensated(input: CapsuleCreateResourceInput): Promise<void> {
-    if (input.resourceType !== 'provisioning_file' || input.cleanupPolicy !== 'delete_with_branch') {
+    if (input.resourceType !== 'provisioning_file' || input.cleanupPolicy !== 'delete_with_capsule') {
       throw new IncusError('Derived compensation requires a create-owned provisioning file.', 'VALIDATION_ERROR', {
         resourceKey: input.resourceKey,
       })
@@ -98,17 +103,17 @@ export class CapsuleCreateResourceStore<
   ): Promise<string> {
     return await this.persistence.db.transaction(async tx => {
       await this.lockCreate(tx, input)
-      const resources = this.persistence.tables.capsuleBranchResources
+      const resources = this.persistence.tables.capsuleResources
       const [resource] = await tx
         .select()
         .from(resources)
-        .where(and(eq(resources.branchId, input.branchId), eq(resources.resourceKey, input.resourceKey)))
+        .where(and(eq(resources.capsuleId, input.capsuleId), eq(resources.resourceKey, input.resourceKey)))
         .for('update')
         .limit(1)
       if (!resource) {
         throw new IncusError('Required planned capsule resource was not found.', 'CONFLICT', {
           operationId: input.operationId,
-          branchId: input.branchId,
+          capsuleId: input.capsuleId,
           resourceKey: input.resourceKey,
         })
       }
@@ -170,40 +175,17 @@ export class CapsuleCreateResourceStore<
     })
   }
 
-  private async lockCreate(tx: CapsuleCreateTransaction<TDatabase>, input: CapsuleCreateResourceInput): Promise<void> {
-    const { capsules, capsuleOperations, capsuleBranches, capsuleCreateOperations } = this.persistence.tables
-    const [capsule] = await tx
-      .select()
-      .from(capsules)
-      .where(and(eq(capsules.id, input.capsuleId), eq(capsules.ownerId, input.ownerId)))
-      .for('update')
-      .limit(1)
-    const [operation] = await tx
-      .select()
-      .from(capsuleOperations)
-      .where(eq(capsuleOperations.id, input.operationId))
-      .for('update')
-      .limit(1)
-    const [extension] = await tx
-      .select()
-      .from(capsuleCreateOperations)
-      .where(eq(capsuleCreateOperations.operationId, input.operationId))
-      .for('update')
-      .limit(1)
-    const [branch] = await tx
-      .select()
-      .from(capsuleBranches)
-      .where(eq(capsuleBranches.id, input.branchId))
-      .for('update')
-      .limit(1)
+  private async lockCreate(tx: CapsuleTransaction<TDatabase>, input: CapsuleCreateResourceInput): Promise<void> {
+    const { operation, capsule } = await lockOperation<TDatabase>(
+      tx,
+      this.persistence.tables,
+      input.operationId,
+      CapsuleOperationType.CREATE,
+    )
     if (
-      !capsule ||
-      capsule.lifecycleStatus !== 'provisioning' ||
-      !operation ||
-      operation.type !== 'create' ||
-      operation.status !== 'running' ||
       operation.ownerId !== input.ownerId ||
-      operation.capsuleId !== capsule.id ||
+      operation.capsuleId !== input.capsuleId ||
+      operation.status !== CapsuleOperationStatus.RUNNING ||
       operation.executionStartedAt === null ||
       operation.providerMutationStartedAt === null ||
       operation.completedAt !== null ||
@@ -211,24 +193,15 @@ export class CapsuleCreateResourceStore<
       operation.failureCode !== null ||
       operation.failureMessage !== null ||
       operation.failureDetails !== null ||
-      !extension ||
-      extension.rootBranchId !== input.branchId ||
-      extension.rootBranchName !== input.branchName ||
-      !branch ||
-      branch.ownerId !== input.ownerId ||
-      branch.capsuleId !== capsule.id ||
-      branch.name !== input.branchName ||
-      !branch.isRootBranch ||
-      branch.status !== 'provisioning' ||
-      branch.resourceInventoryDigest === null
+      capsule.lifecycleStatus !== 'provisioning' ||
+      capsule.resourceInventoryDigest === null
     ) {
       throw new IncusError(
-        'Resource transition requires a fenced running create and its provisioning root branch.',
+        'Resource transition requires a fenced running create and its provisioning capsule.',
         'CONFLICT',
         {
           operationId: input.operationId,
           capsuleId: input.capsuleId,
-          branchId: input.branchId,
         },
       )
     }
@@ -240,8 +213,7 @@ export class CapsuleCreateResourceStore<
       digestCanonicalJsonValue(input.metadata, { context: 'expected create resource metadata' })
     if (
       resource.ownerId !== input.ownerId ||
-      resource.branchId !== input.branchId ||
-      resource.branchName !== input.branchName ||
+      resource.capsuleId !== input.capsuleId ||
       resource.createdByOperationId !== input.operationId ||
       resource.lastOperationId !== input.operationId ||
       resource.provider !== 'incus' ||
@@ -253,7 +225,7 @@ export class CapsuleCreateResourceStore<
     ) {
       throw new IncusError('Capsule resource does not match its immutable create identity.', 'CONFLICT', {
         operationId: input.operationId,
-        branchId: input.branchId,
+        capsuleId: input.capsuleId,
         resourceId: resource.id,
         resourceKey: input.resourceKey,
       })
@@ -262,7 +234,7 @@ export class CapsuleCreateResourceStore<
 
   private assertDirect(input: CapsuleCreateResourceInput): void {
     if (
-      input.cleanupPolicy !== 'delete_with_branch' ||
+      input.cleanupPolicy !== 'delete_with_capsule' ||
       (input.resourceType !== 'incus_instance' && input.resourceType !== 'zfs_volume')
     ) {
       throw new IncusError('Create compensation may delete only managed instances and volumes.', 'VALIDATION_ERROR', {

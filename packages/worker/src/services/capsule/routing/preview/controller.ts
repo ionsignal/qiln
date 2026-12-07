@@ -1,8 +1,4 @@
-import {
-  createCapsuleBlueprintReference,
-  createCapsuleRouteApplicationPin,
-  digestCapsuleRouteConfiguration,
-} from '@qiln/core/server'
+import { createCapsuleBlueprintReference, createCapsuleRouteApplicationPin, digestCapsuleRouteConfiguration } from '@qiln/core/server'
 import {
   CaddyError,
   CaddyMutationOutcome,
@@ -12,13 +8,12 @@ import {
 } from '../../../../caddy'
 import { IncusError } from '../../../../errors'
 import { recoverApply, recoverRemoval } from './recovery'
-import type { CapsuleBranchProvenance } from '../../branch/provenance'
-import type { CapsulePreviewEventPublisher } from '../../events'
 import { previewRouteId, type PreviewHost } from './host'
+import type { CapsulePreviewEventPublisher } from '../../events'
 import type { PreviewPlanner } from './plan'
 import type { PreviewProbe } from './probe'
-import type { PreviewStore } from './store'
-import type { PreviewBranch, PreviewPlan, PreviewRecord } from './types'
+import type { PreviewRepository } from './store'
+import type { PreviewCapsule, PreviewPlan, PreviewRecord } from './types'
 
 interface ApplyRecoveryResult {
   preview: PreviewRecord
@@ -26,8 +21,7 @@ interface ApplyRecoveryResult {
 }
 
 export interface PreviewRouteControllerDependencies {
-  store: PreviewStore
-  provenance: CapsuleBranchProvenance
+  store: PreviewRepository
   host: PreviewHost
   planner: PreviewPlanner
   probe: PreviewProbe
@@ -36,11 +30,11 @@ export interface PreviewRouteControllerDependencies {
 }
 
 /**
- * Reconciles one editable branch and its application previews against Caddy.
+ * Reconciles one capsule and its application previews against Caddy.
  *
- * The preview store owns durable transition eligibility and locking. This
- * controller owns historical provenance resolution, desired route planning,
- * Caddy mutation/readback, recovery decisions, route probing, and post-commit
+ * The preview repository owns durable transition eligibility and locking. This
+ * controller owns pin resolution, desired route planning, Caddy
+ * mutation/readback, recovery decisions, route probing, and post-commit
  * invalidations.
  *
  * It never performs Caddy calls inside a PostgreSQL transaction and never
@@ -49,14 +43,20 @@ export interface PreviewRouteControllerDependencies {
 export class PreviewRouteController {
   constructor(private readonly dependencies: PreviewRouteControllerDependencies) {}
 
-  public async reconcile(branch: PreviewBranch, existing: readonly PreviewRecord[]): Promise<void> {
-    if (branch.operationBlocked) {
+  public async reconcile(capsule: PreviewCapsule, existing: readonly PreviewRecord[]): Promise<void> {
+    if (capsule.operationBlocked) {
       return
     }
+    const { runtimeIp } = capsule
     const withdrawalRequested = existing.some(preview => preview.withdrawalRequestedAt !== null)
-    if (!this.eligible(branch) || withdrawalRequested) {
+    if (
+      capsule.lifecycleStatus !== 'active' ||
+      capsule.runtimeStatus !== 'online' ||
+      runtimeIp === null ||
+      withdrawalRequested
+    ) {
       const previews = withdrawalRequested
-        ? await this.dependencies.store.withdraw(branch.ownerId, branch.capsuleId, branch.id)
+        ? await this.dependencies.store.withdraw(capsule.ownerId, capsule.id)
         : existing
       for (const preview of previews) {
         await this.withdraw(preview)
@@ -64,8 +64,7 @@ export class PreviewRouteController {
       return
     }
     try {
-      const persistedBranch = await this.dependencies.store.branch(branch.id)
-      const pins = await this.dependencies.provenance.load(persistedBranch)
+      const pins = await this.dependencies.store.pins(capsule.id)
       const desiredApplications = new Set<string>()
       for (const application of pins.blueprint.blueprint.applications) {
         if (application.exposure !== 'proxy') {
@@ -82,17 +81,17 @@ export class PreviewRouteController {
           })
           const identity =
             existingPreview === undefined
-              ? this.dependencies.host.create(branch.id, application.name)
+              ? this.dependencies.host.create(capsule.id, application.name)
               : {
                   host: existingPreview.host,
-                  providerRouteId: previewRouteId(branch.id, application.name),
+                  providerRouteId: previewRouteId(capsule.id, application.name),
                 }
-          const admission = await this.dependencies.store.ensure(branch, applicationPin, identity)
+          const admission = await this.dependencies.store.ensure(capsule, applicationPin, identity)
           if (admission.kind === 'skipped') {
             return
           }
           preview = admission.preview
-          await this.reconcileRoute(preview, branch.runtimeIp!)
+          await this.reconcileRoute(preview, runtimeIp)
         } catch (error: unknown) {
           const persistedPreview = preview ?? existingPreview
           if (persistedPreview) {
@@ -102,7 +101,7 @@ export class PreviewRouteController {
             continue
           }
           console.warn(
-            `[PreviewRouteController] Could not create preview for branch '${branch.id}' application '${application.name}'.`,
+            `[PreviewRouteController] Could not create preview for capsule '${capsule.id}' application '${application.name}'.`,
             error,
           )
         }
@@ -115,7 +114,7 @@ export class PreviewRouteController {
     } catch (error: unknown) {
       for (const preview of existing) {
         await this.cleanup(preview, error, {
-          phase: 'load_branch_provenance',
+          phase: 'load_capsule_pins',
         })
       }
     }
@@ -149,13 +148,9 @@ export class PreviewRouteController {
       return
     }
     if (preview.status === 'inactive') {
-      await this.cleanup(
-        preview,
-        new IncusError('Inactive branch preview retains an unaccounted Caddy route.', 'CONFLICT'),
-        {
-          phase: 'withdraw_inactive_preview',
-        },
-      )
+      await this.cleanup(preview, new IncusError('Inactive preview retains an unaccounted Caddy route.', 'CONFLICT'), {
+        phase: 'withdraw_inactive_preview',
+      })
       return
     }
     if (!this.matchesCurrent(observed, preview)) {
@@ -218,13 +213,9 @@ export class PreviewRouteController {
       return
     }
     if (preview.status === 'inactive') {
-      await this.cleanup(
-        preview,
-        new IncusError('Inactive branch preview retains an unaccounted Caddy route.', 'CONFLICT'),
-        {
-          phase: 'inspect_inactive_preview',
-        },
-      )
+      await this.cleanup(preview, new IncusError('Inactive preview retains an unaccounted Caddy route.', 'CONFLICT'), {
+        phase: 'inspect_inactive_preview',
+      })
       return
     }
     if (!this.matchesCurrent(observed, preview)) {
@@ -351,7 +342,7 @@ export class PreviewRouteController {
         await this.cleanup(
           preview,
           new IncusError(
-            'Applying branch preview has no observed Caddy route and cannot prove the pending mutation outcome.',
+            'Applying preview has no observed Caddy route and cannot prove the pending mutation outcome.',
             'CONFLICT',
           ),
           {
@@ -363,7 +354,7 @@ export class PreviewRouteController {
         await this.cleanup(
           preview,
           new IncusError(
-            'Applying branch preview cannot prove whether Caddy contains its current or pending route.',
+            'Applying preview cannot prove whether Caddy contains its current or pending route.',
             'CONFLICT',
           ),
           {
@@ -397,10 +388,7 @@ export class PreviewRouteController {
       case 'unknown':
         await this.cleanup(
           preview,
-          new IncusError(
-            'Removing branch preview no longer matches its durable current Caddy configuration.',
-            'CONFLICT',
-          ),
+          new IncusError('Removing preview no longer matches its durable current Caddy configuration.', 'CONFLICT'),
           {
             phase: 'recover_removing_mismatched_configuration',
           },
@@ -485,7 +473,6 @@ export class PreviewRouteController {
     const transition = await this.dependencies.store.cleanup(preview, error, {
       previewId: preview.id,
       capsuleId: preview.capsuleId,
-      branchId: preview.branchId,
       applicationName: preview.applicationName,
       ...context,
     })
@@ -519,9 +506,5 @@ export class PreviewRouteController {
 
   private confirmedRejection(error: unknown): boolean {
     return error instanceof CaddyError && error.outcome !== CaddyMutationOutcome.UNKNOWN
-  }
-
-  private eligible(branch: PreviewBranch): boolean {
-    return branch.lifecycleStatus === 'active' && branch.status === 'online' && branch.runtimeIp !== null
   }
 }

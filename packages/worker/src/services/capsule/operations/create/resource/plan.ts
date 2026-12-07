@@ -1,13 +1,9 @@
-import {
-  verifyCapsuleBlueprintPin,
-  CapsuleBranchResourceCleanupPolicy,
-  CapsuleBranchResourceType,
-} from '@qiln/core/server'
+import { verifyCapsuleBlueprintPin, CapsuleResourceCleanupPolicy, CapsuleResourceType } from '@qiln/core/server'
 import { interpolate } from '../../../../../utils/template'
 import {
   bindMountResourceKey,
-  branchInstanceName,
-  branchVolumeName,
+  capsuleInstanceName,
+  capsuleVolumeName,
   instanceResourceKey,
   projectResourceKey,
   provisioningFileResourceKey,
@@ -21,7 +17,7 @@ import {
   type ProvisioningFileTarget,
 } from '../../../resource/bootstrap/targets'
 import { IncusError } from '../../../../../errors'
-import type { CapsuleBranchResourceInventoryEntry } from '../../../resource/inventory'
+import type { CapsuleResourceInventoryEntry } from '../../../resource/inventory'
 import type {
   CapsuleCreateBindMountResource,
   CapsuleCreateProvisioningFileResource,
@@ -42,7 +38,7 @@ const SOURCE_PROJECT = 'default'
  */
 export function createResourceInventoryEntries(
   plan: CapsuleCreateResourcePlan,
-): Array<CapsuleBranchResourceInventoryEntry & { metadata: Record<string, unknown> }> {
+): Array<CapsuleResourceInventoryEntry & { metadata: Record<string, unknown> }> {
   return [plan.project, ...plan.bindMounts, ...plan.volumes, plan.instance, ...plan.files].map(resource => ({
     provider: 'incus',
     resourceType: resource.resourceType,
@@ -54,11 +50,11 @@ export function createResourceInventoryEntries(
 }
 
 /**
- * Produces the deterministic provider-resource plan for a capsule root branch.
+ * Produces the deterministic provider-resource plan for a capsule.
  *
- * User-facing branch names remain product identities. Incus instance and volume
- * names are derived from the durable branch UUID so equal branch names in
- * different capsules cannot collide inside one owner project.
+ * Capsule names are presentation only. Incus instance and volume names are
+ * derived from the durable capsule UUID so equal names can never collide inside
+ * one owner project.
  *
  * `rootfsImagePin` is immutable create-time reconstruction authority. The
  * Blueprint alias remains audit evidence only and must not be resolved during
@@ -66,18 +62,18 @@ export function createResourceInventoryEntries(
  */
 export class CapsuleCreateResourcePlanner {
   public plan(input: CapsuleCreateResourcePlanInput): CapsuleCreateResourcePlan {
-    const { namespace, rootBranchId, rootBranchName, cpu, memory, rootfsImagePin } = input
+    const { namespace, capsuleId, name, cpu, memory, rootfsImagePin } = input
     // Reuse the verified immutable Blueprint pin before resolving any
     // provisioning target. Clone, non-versioned, and bind paths must never
     // become planned writes.
     const blueprint = verifyCapsuleBlueprintPin(input.blueprintPin).blueprint
-    const instanceName = branchInstanceName(rootBranchId)
+    const instanceName = capsuleInstanceName(capsuleId)
     const dynamicDevices: IncusDeviceMap = {}
     const bindMounts: CapsuleCreateBindMountResource[] = []
     const volumes: CapsuleCreateVolumeResource[] = []
     const attachedVolumes: AttachedVolume[] = []
     for (const volume of blueprint.provisioning.volumes) {
-      const volumeName = branchVolumeName(rootBranchId, volume.name)
+      const volumeName = capsuleVolumeName(capsuleId, volume.name)
       if (volume.type === 'bind') {
         dynamicDevices[volume.name] = {
           type: 'disk',
@@ -93,10 +89,10 @@ export class CapsuleCreateResourcePlanner {
           mountPath: volume.mount_path,
           readonly: volume.readonly,
           shifted: volume.shifted,
-          resourceType: CapsuleBranchResourceType.BIND_MOUNT,
+          resourceType: CapsuleResourceType.BIND_MOUNT,
           resourceKey: bindMountResourceKey(namespace, volume.host_path, volume.mount_path),
           blueprintVolumeName: volume.name,
-          cleanupPolicy: CapsuleBranchResourceCleanupPolicy.EXTERNAL,
+          cleanupPolicy: CapsuleResourceCleanupPolicy.EXTERNAL,
           metadata: {
             namespace,
             hostPath: volume.host_path,
@@ -124,10 +120,10 @@ export class CapsuleCreateResourcePlanner {
         sourceVolume: volume.type === 'clone' ? volume.source_volume : null,
         sourceProject: volume.type === 'clone' ? SOURCE_PROJECT : undefined,
         config,
-        resourceType: CapsuleBranchResourceType.ZFS_VOLUME,
+        resourceType: CapsuleResourceType.ZFS_VOLUME,
         resourceKey: volumeResourceKey(namespace, volume.pool, volumeName),
         blueprintVolumeName: volume.name,
-        cleanupPolicy: CapsuleBranchResourceCleanupPolicy.DELETE_WITH_BRANCH,
+        cleanupPolicy: CapsuleResourceCleanupPolicy.DELETE_WITH_CAPSULE,
         metadata: {
           namespace,
           pool: volume.pool,
@@ -157,7 +153,7 @@ export class CapsuleCreateResourcePlanner {
 
     const config: Record<string, string> = {
       ...blueprint.runtime.config,
-      'environment.QILN_TENANT_ID': rootBranchName,
+      'environment.QILN_TENANT_ID': name,
       'limits.cpu': cpu,
       'limits.memory': memory,
     }
@@ -174,10 +170,10 @@ export class CapsuleCreateResourcePlanner {
       project: {
         kind: 'project',
         namespace,
-        resourceType: CapsuleBranchResourceType.INCUS_PROJECT,
+        resourceType: CapsuleResourceType.INCUS_PROJECT,
         resourceKey: projectResourceKey(namespace),
         blueprintVolumeName: null,
-        cleanupPolicy: CapsuleBranchResourceCleanupPolicy.RETAIN,
+        cleanupPolicy: CapsuleResourceCleanupPolicy.RETAIN,
         metadata: {
           namespace,
         },
@@ -190,10 +186,10 @@ export class CapsuleCreateResourcePlanner {
         rootfsImagePin,
         config,
         devices,
-        resourceType: CapsuleBranchResourceType.INCUS_INSTANCE,
+        resourceType: CapsuleResourceType.INCUS_INSTANCE,
         resourceKey: instanceResourceKey(namespace, instanceName),
         blueprintVolumeName: null,
-        cleanupPolicy: CapsuleBranchResourceCleanupPolicy.DELETE_WITH_BRANCH,
+        cleanupPolicy: CapsuleResourceCleanupPolicy.DELETE_WITH_CAPSULE,
         metadata: {
           namespace,
           instanceName,
@@ -202,7 +198,7 @@ export class CapsuleCreateResourcePlanner {
       },
       files: this.planProvisioningFiles(blueprint, {
         namespace,
-        rootBranchName,
+        name,
         instanceName,
         config,
         cpu,
@@ -217,7 +213,7 @@ export class CapsuleCreateResourcePlanner {
     blueprint: ReturnType<typeof verifyCapsuleBlueprintPin>['blueprint'],
     input: {
       namespace: string
-      rootBranchName: string
+      name: string
       instanceName: string
       config: Record<string, string>
       cpu: string
@@ -226,7 +222,7 @@ export class CapsuleCreateResourcePlanner {
     },
   ): CapsuleCreateProvisioningFileResource[] {
     const interpolationContext = {
-      name: input.rootBranchName,
+      name: input.name,
       env: input.config,
       limits: {
         cpu: input.cpu,
@@ -253,17 +249,11 @@ export class CapsuleCreateResourcePlanner {
           mode: file.mode,
           type: file.type,
         },
-        resourceType: CapsuleBranchResourceType.PROVISIONING_FILE,
+        resourceType: CapsuleResourceType.PROVISIONING_FILE,
         resourceKey: provisioningFileResourceKey(input.namespace, input.instanceName, file.path, target),
         blueprintVolumeName: null,
-        cleanupPolicy: CapsuleBranchResourceCleanupPolicy.DELETE_WITH_BRANCH,
-        metadata: createProvisioningFileResourceMetadata(
-          input.namespace,
-          input.rootBranchName,
-          input.instanceName,
-          file.path,
-          target,
-        ),
+        cleanupPolicy: CapsuleResourceCleanupPolicy.DELETE_WITH_CAPSULE,
+        metadata: createProvisioningFileResourceMetadata(input.namespace, input.instanceName, file.path, target),
       }
     })
   }

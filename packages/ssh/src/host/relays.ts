@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, type SQL } from 'drizzle-orm'
 import { SshRelayStatus, type SshRelayClosureReason } from '@qiln/core/server'
 import { sshConflict, sshInternal } from './errors'
 import type { SshDatabaseTransaction, SshPersistence } from '../db/persistence'
@@ -19,9 +19,8 @@ export class UnavailableSshRelayCloser implements SshRelayCloser {
 }
 
 type SshPublicKeyRow = SshPersistence['tables']['sshPublicKeys']['$inferSelect']
-type SshBranchGrantRow = SshPersistence['tables']['sshBranchGrants']['$inferSelect']
+type SshGrantRow = SshPersistence['tables']['sshCapsuleGrants']['$inferSelect']
 type SshTicketRow = SshPersistence['tables']['sshTickets']['$inferSelect']
-type SshRelayRow = SshPersistence['tables']['sshRelays']['$inferSelect']
 
 const REVOCABLE_RELAY_STATUSES = [SshRelayStatus.OPENING, SshRelayStatus.ACTIVE, SshRelayStatus.CLOSING] as const
 const GATEWAY_STARTUP_RECOVERY_REASON = 'gateway_startup_recovery'
@@ -55,43 +54,23 @@ export class SshRelayCoordinator {
    */
   public async recoverGatewayRelays(gatewayInstanceId: string): Promise<number> {
     const { sshRelays } = this.tables
-    const relayIds = await this.db.transaction(async tx => {
-      const selected = await tx
-        .select({
-          id: sshRelays.id,
-          status: sshRelays.status,
-        })
-        .from(sshRelays)
-        .where(
-          and(eq(sshRelays.gatewayInstanceId, gatewayInstanceId), inArray(sshRelays.status, REVOCABLE_RELAY_STATUSES)),
-        )
-        .orderBy(sshRelays.id)
-        .for('update')
-
-      return await this.markSelectedRelaysClosing(tx, selected, GATEWAY_STARTUP_RECOVERY_REASON)
-    })
+    const relayIds = await this.db.transaction(tx =>
+      this.markRelaysClosing(
+        tx,
+        eq(sshRelays.gatewayInstanceId, gatewayInstanceId),
+        GATEWAY_STARTUP_RECOVERY_REASON,
+      ),
+    )
     return await this.confirmRelayClosures(relayIds)
   }
 
-  public async markBranchRelaysClosing(
+  public async markCapsuleRelaysClosing(
     tx: SshDatabaseTransaction,
-    branchIds: readonly string[],
+    capsuleId: string,
     reason: SshRelayClosureReason,
   ): Promise<string[]> {
     const { sshRelays } = this.tables
-    if (branchIds.length === 0) {
-      return []
-    }
-    const selected = await tx
-      .select({
-        id: sshRelays.id,
-        status: sshRelays.status,
-      })
-      .from(sshRelays)
-      .where(and(inArray(sshRelays.branchId, [...branchIds]), inArray(sshRelays.status, REVOCABLE_RELAY_STATUSES)))
-      .orderBy(sshRelays.id)
-      .for('update')
-    return await this.markSelectedRelaysClosing(tx, selected, reason)
+    return await this.markRelaysClosing(tx, eq(sshRelays.capsuleId, capsuleId), reason)
   }
 
   public async markPublicKeyRelaysClosing(
@@ -100,40 +79,17 @@ export class SshRelayCoordinator {
     reason: SshRelayClosureReason,
   ): Promise<string[]> {
     const { sshRelays } = this.tables
-    const selected = await tx
-      .select({
-        id: sshRelays.id,
-        status: sshRelays.status,
-      })
-      .from(sshRelays)
-      .where(and(eq(sshRelays.publicKeyId, publicKeyId), inArray(sshRelays.status, REVOCABLE_RELAY_STATUSES)))
-      .orderBy(sshRelays.id)
-      .for('update')
-    return await this.markSelectedRelaysClosing(tx, selected, reason)
+    return await this.markRelaysClosing(tx, eq(sshRelays.publicKeyId, publicKeyId), reason)
   }
 
   public async markGrantRelaysClosing(
     tx: SshDatabaseTransaction,
-    grant: Pick<SshBranchGrantRow, 'publicKeyId' | 'branchId'>,
+    grant: Pick<SshGrantRow, 'publicKeyId' | 'capsuleId'>,
     reason: SshRelayClosureReason,
   ): Promise<string[]> {
     const { sshRelays } = this.tables
-    const selected = await tx
-      .select({
-        id: sshRelays.id,
-        status: sshRelays.status,
-      })
-      .from(sshRelays)
-      .where(
-        and(
-          eq(sshRelays.publicKeyId, grant.publicKeyId),
-          eq(sshRelays.branchId, grant.branchId),
-          inArray(sshRelays.status, REVOCABLE_RELAY_STATUSES),
-        ),
-      )
-      .orderBy(sshRelays.id)
-      .for('update')
-    return await this.markSelectedRelaysClosing(tx, selected, reason)
+    const scope = and(eq(sshRelays.publicKeyId, grant.publicKeyId), eq(sshRelays.capsuleId, grant.capsuleId))
+    return await this.markRelaysClosing(tx, scope!, reason)
   }
 
   /**
@@ -227,29 +183,39 @@ export class SshRelayCoordinator {
   }
 
   public assertTicketBinding(
-    ticket: Pick<SshTicketRow, 'publicKeyId' | 'grantId' | 'userId' | 'capsuleId' | 'branchId'>,
-    grant: Pick<SshBranchGrantRow, 'id' | 'publicKeyId' | 'keyOwnerUserId' | 'capsuleId' | 'branchId'>,
+    ticket: Pick<SshTicketRow, 'publicKeyId' | 'grantId' | 'userId' | 'capsuleId'>,
+    grant: Pick<SshGrantRow, 'id' | 'publicKeyId' | 'keyOwnerUserId' | 'capsuleId'>,
   ): void {
     if (
       ticket.grantId !== grant.id ||
       ticket.publicKeyId !== grant.publicKeyId ||
       ticket.userId !== grant.keyOwnerUserId ||
-      ticket.capsuleId !== grant.capsuleId ||
-      ticket.branchId !== grant.branchId
+      ticket.capsuleId !== grant.capsuleId
     ) {
-      throw sshConflict('The SSH ticket does not match its durable key and branch grant.')
+      throw sshConflict('The SSH ticket does not match its durable key and capsule grant.')
     }
   }
 
-  private async markSelectedRelaysClosing(
+  /**
+   * Locks every revocable relay in scope and moves opening and active ones to
+   * closing. Already-closing relays are returned so repeated revocation still
+   * confirms their closure.
+   */
+  private async markRelaysClosing(
     tx: SshDatabaseTransaction,
-    selected: ReadonlyArray<{
-      id: string
-      status: SshRelayRow['status']
-    }>,
+    scope: SQL,
     reason: SshRelayClosureReason,
   ): Promise<string[]> {
     const { sshRelays } = this.tables
+    const selected = await tx
+      .select({
+        id: sshRelays.id,
+        status: sshRelays.status,
+      })
+      .from(sshRelays)
+      .where(and(scope, inArray(sshRelays.status, REVOCABLE_RELAY_STATUSES)))
+      .orderBy(sshRelays.id)
+      .for('update')
     const transitionIds = selected
       .filter(relay => relay.status === SshRelayStatus.OPENING || relay.status === SshRelayStatus.ACTIVE)
       .map(relay => relay.id)

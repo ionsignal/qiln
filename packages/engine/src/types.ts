@@ -31,7 +31,6 @@ export interface EngineContext {
 
 type EngineRouterOutputs = inferRouterOutputs<EngineRouter>
 
-export type CapsuleBranchSummary = EngineRouterOutputs['capsules']['branches']['list'][number]
 export type CapsuleOperationSummary = EngineRouterOutputs['capsules']['operations']['get']
 
 /**

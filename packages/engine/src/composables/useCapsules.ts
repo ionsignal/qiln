@@ -2,18 +2,18 @@ import { inject, onMounted, onUnmounted, provide, readonly, ref } from 'vue'
 import {
   CapsuleEventSchema,
   type CapsuleBlueprintDigest,
-  type CapsuleBranchStartReceipt,
-  type CapsuleBranchStopReceipt,
   type CapsuleCreateReceipt,
   type CapsuleDestroyOptionsInput,
   type CapsuleDestroyReceipt,
   type CapsuleEvent,
   type CapsuleOperationIdempotencyKey,
+  type CapsuleStartReceipt,
+  type CapsuleStopReceipt,
 } from '@qiln/core/client'
 import type { InjectionKey, Ref } from 'vue'
 import type { TRPCClient } from '@trpc/client'
 import type { EngineRouter } from '../trpc'
-import type { CapsuleBranchSummary, CapsuleOperationSummary, CapsuleSnapshotSummary } from '../types'
+import type { CapsuleOperationSummary, CapsuleSnapshotSummary } from '../types'
 
 export type CapsuleClient = TRPCClient<EngineRouter>['capsules']
 
@@ -21,19 +21,8 @@ export interface CapsuleEventStreamSubscription {
   unsubscribe: () => void
 }
 
-export interface CapsuleBranchMutationInput {
-  capsuleId: string
-  branchId: string
-  idempotencyKey: CapsuleOperationIdempotencyKey
-}
-
-/**
- * @deprecated Use CapsuleBranchMutationInput instead.
- */
-export type CapsuleBranchInput = CapsuleBranchMutationInput
-
 export interface CapsuleCreateClientInput {
-  rootBranchName: string
+  name: string
   blueprintName: string
   blueprintDigest: CapsuleBlueprintDigest
   idempotencyKey: CapsuleOperationIdempotencyKey
@@ -42,7 +31,7 @@ export interface CapsuleCreateClientInput {
 }
 
 /**
- * Shared input for capsule-level lifecycle mutations.
+ * Shared input for capsule mutations.
  *
  * Callers own idempotency-key generation so a retry of the same user intent can
  * reuse the same key rather than accidentally submitting a second operation.
@@ -58,10 +47,18 @@ export interface CapsuleMutationInput {
  */
 export type CapsuleDestroyInput = CapsuleMutationInput & CapsuleDestroyOptionsInput
 
-interface CapsuleProviderOptions {
+export interface ProvideCapsulesOptions {
   client: CapsuleClient
-  onError?: (error: Error) => void
   onEventStream: (handler: (rawEvent: unknown) => void) => CapsuleEventStreamSubscription
+  onError?: (error: Error) => void
+
+  /**
+   * Fetches and installs authoritative state for the currently selected scope.
+   *
+   * Hosts own navigation and must discard responses for obsolete route scopes.
+   * This callback must not call the returned context's refresh method.
+   */
+  refresh: () => Promise<void>
 
   /**
    * Omit for an owner-wide index. Detail callers should read their current
@@ -70,52 +67,18 @@ interface CapsuleProviderOptions {
   isEventRelevant?: (event: CapsuleEvent) => boolean
 }
 
-export interface CapsuleRefreshOptions extends CapsuleProviderOptions {
-  /**
-   * Fetches and installs authoritative state for the currently selected scope.
-   *
-   * Hosts own navigation and must discard responses for obsolete route scopes.
-   * This callback must not call the returned context's refresh method.
-   */
-  refresh: () => Promise<void>
-  branches?: never
-}
-
-/**
- * @deprecated Supply refresh instead when migrating to capsule-first reads.
- *
- *   Retained so the existing operational branch index remains runnable until its
- *   Host integration is migrated.
- */
-export interface CapsuleBranchProviderOptions extends CapsuleProviderOptions {
-  branches: Ref<CapsuleBranchSummary[]>
-  refresh?: never
-}
-
-export type ProvideCapsulesOptions = CapsuleRefreshOptions | CapsuleBranchProviderOptions
-
 export interface CapsuleContext {
   refresh: () => Promise<void>
   refreshing: Readonly<Ref<boolean>>
   refreshError: Readonly<Ref<Error | null>>
 
-  /**
-   * @deprecated Use refresh for the provider's current scope.
-   *
-   *   Supported only by legacy branch-backed providers. This method never
-   *   silently substitutes a capsule index or detail read for a branch read.
-   */
-  refreshBranches: () => Promise<void>
-
   createCapsule: (input: CapsuleCreateClientInput) => Promise<CapsuleCreateReceipt>
   destroy: (input: CapsuleDestroyInput) => Promise<CapsuleDestroyReceipt>
-
-  startBranch: (input: CapsuleBranchMutationInput) => Promise<CapsuleBranchStartReceipt>
-  stopBranch: (input: CapsuleBranchMutationInput) => Promise<CapsuleBranchStopReceipt>
+  start: (input: CapsuleMutationInput) => Promise<CapsuleStartReceipt>
+  stop: (input: CapsuleMutationInput) => Promise<CapsuleStopReceipt>
 
   getOperation: (operationId: string) => Promise<CapsuleOperationSummary>
   listOperations: (capsuleId: string) => Promise<CapsuleOperationSummary[]>
-
   listSnapshots: (capsuleId: string) => Promise<CapsuleSnapshotSummary[]>
 }
 
@@ -135,26 +98,6 @@ function toError(error: unknown, fallbackMessage: string): Error {
 export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext {
   const refreshing = ref(false)
   const refreshError = ref<Error | null>(null)
-  const legacyBranches = options.branches
-
-  if (legacyBranches !== undefined && options.refresh !== undefined) {
-    throw new Error('[qiln-engine] provideCapsules accepts either branches or refresh, not both.')
-  }
-
-  const refreshCandidate =
-    options.refresh ??
-    (legacyBranches === undefined
-      ? undefined
-      : async () => {
-          const branches = await options.client.branches.list.query()
-          if (!disposed) {
-            legacyBranches.value = branches
-          }
-        })
-  if (refreshCandidate === undefined) {
-    throw new Error('[qiln-engine] provideCapsules requires a refresh callback or legacy branches ref.')
-  }
-  const refreshState: () => Promise<void> = refreshCandidate
 
   let disposed = false
   let eventSubscription: CapsuleEventStreamSubscription | null = null
@@ -198,7 +141,7 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
         while (!disposed && refreshPending) {
           refreshPending = false
           try {
-            await refreshState()
+            await options.refresh()
             lastError = null
             if (!disposed) {
               refreshError.value = null
@@ -227,15 +170,6 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
     } catch (error: unknown) {
       reportBackgroundError(error, 'Failed to refresh capsule state.')
     }
-  }
-
-  async function refreshBranches(): Promise<void> {
-    if (legacyBranches === undefined) {
-      throw new Error(
-        '[qiln-engine] refreshBranches requires a legacy branch-backed provider. Use refresh for capsule state.',
-      )
-    }
-    await refresh()
   }
 
   /**
@@ -283,46 +217,6 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
     return result
   }
 
-  async function createCapsule(input: CapsuleCreateClientInput): Promise<CapsuleCreateReceipt> {
-    return await submitAndRefresh(() => options.client.create.mutate(input))
-  }
-
-  async function destroy(input: CapsuleDestroyInput): Promise<CapsuleDestroyReceipt> {
-    return await submitAndRefresh(() => options.client.destroy.mutate(input))
-  }
-
-  async function startBranch(input: CapsuleBranchMutationInput): Promise<CapsuleBranchStartReceipt> {
-    return await submitAndRefresh(() => options.client.branches.start.mutate(input))
-  }
-
-  async function stopBranch(input: CapsuleBranchMutationInput): Promise<CapsuleBranchStopReceipt> {
-    return await submitAndRefresh(() => options.client.branches.stop.mutate(input))
-  }
-
-  async function getOperation(operationId: string): Promise<CapsuleOperationSummary> {
-    return await options.client.operations.get.query({
-      operationId,
-    })
-  }
-
-  async function listOperations(capsuleId: string): Promise<CapsuleOperationSummary[]> {
-    return await options.client.operations.list.query({
-      capsuleId,
-    })
-  }
-
-  /**
-   * Fetches client-safe committed snapshot summaries.
-   *
-   * This method exposes no capture mutation and no detailed manifest, Git,
-   * dependency, provider-reference, or capture-operation evidence.
-   */
-  async function listSnapshots(capsuleId: string): Promise<CapsuleSnapshotSummary[]> {
-    return await options.client.snapshots.list.query({
-      capsuleId,
-    })
-  }
-
   onMounted(() => {
     eventStreamActive = true
     try {
@@ -346,19 +240,14 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
     refresh,
     refreshing: readonly(refreshing),
     refreshError: readonly(refreshError),
-    refreshBranches,
-
-    createCapsule,
-
-    destroy,
-
-    startBranch,
-    stopBranch,
-
-    getOperation,
-
-    listOperations,
-    listSnapshots,
+    createCapsule: input => submitAndRefresh(() => options.client.create.mutate(input)),
+    destroy: input => submitAndRefresh(() => options.client.destroy.mutate(input)),
+    start: input => submitAndRefresh(() => options.client.start.mutate(input)),
+    stop: input => submitAndRefresh(() => options.client.stop.mutate(input)),
+    getOperation: operationId => options.client.operations.get.query({ operationId }),
+    listOperations: capsuleId => options.client.operations.list.query({ capsuleId }),
+    // Client-safe committed summaries only; no capture mutation or provider evidence.
+    listSnapshots: capsuleId => options.client.snapshots.list.query({ capsuleId }),
   }
 
   provide(CapsuleContextKey, context)

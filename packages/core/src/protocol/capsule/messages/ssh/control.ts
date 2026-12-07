@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import {
-  SshBranchGrantBindInputSchema,
-  SshBranchGrantRevokeInputSchema,
-  SshBranchGrantSummarySchema,
+  SshGrantBindInputSchema,
+  SshGrantRevokeInputSchema,
+  SshGrantSummarySchema,
   SshOpenSshConfigInputSchema,
   SshOpenSshConfigOutputSchema,
   SshPublicKeyRegistrationInputSchema,
@@ -69,22 +69,18 @@ export const CapsuleSshKeyRevokeInputSchema = CapsuleSshControlInputSchema.exten
 ).strict()
 export const CapsuleSshKeyRevokeOutputSchema = SshPublicKeySummarySchema
 
-export const CapsuleSshGrantBindInputSchema = CapsuleSshControlInputSchema.extend(
-  SshBranchGrantBindInputSchema.shape,
-).strict()
-export const CapsuleSshGrantBindOutputSchema = SshBranchGrantSummarySchema
+export const CapsuleSshGrantBindInputSchema = CapsuleSshControlInputSchema.extend(SshGrantBindInputSchema.shape).strict()
+export const CapsuleSshGrantBindOutputSchema = SshGrantSummarySchema
 
 export const CapsuleSshGrantsListInputSchema = CapsuleSshControlInputSchema
-export const CapsuleSshGrantsListOutputSchema = z.array(SshBranchGrantSummarySchema)
+export const CapsuleSshGrantsListOutputSchema = z.array(SshGrantSummarySchema)
 
 export const CapsuleSshGrantRevokeInputSchema = CapsuleSshControlInputSchema.extend(
-  SshBranchGrantRevokeInputSchema.shape,
+  SshGrantRevokeInputSchema.shape,
 ).strict()
-export const CapsuleSshGrantRevokeOutputSchema = SshBranchGrantSummarySchema
+export const CapsuleSshGrantRevokeOutputSchema = SshGrantSummarySchema
 
-export const CapsuleSshConfigInputSchema = CapsuleSshControlInputSchema.extend(
-  SshOpenSshConfigInputSchema.shape,
-).strict()
+export const CapsuleSshConfigInputSchema = CapsuleSshControlInputSchema.extend(SshOpenSshConfigInputSchema.shape).strict()
 export const CapsuleSshConfigOutputSchema = SshOpenSshConfigOutputSchema
 
 export type CapsuleSshKeyRegisterInput = z.input<typeof CapsuleSshKeyRegisterInputSchema>

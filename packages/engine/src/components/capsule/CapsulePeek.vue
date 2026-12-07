@@ -1,6 +1,6 @@
 <template>
   <div class="capsule-peek">
-    <section class="peek-runtime" aria-label="Root branch runtime and capsule activity">
+    <section class="peek-runtime" aria-label="Capsule runtime and activity">
       <n-descriptions
         :column="1"
         separator="&nbsp;"
@@ -23,15 +23,15 @@
         }">
         <n-descriptions-item>
           <template #label>
-            <n-tag size="small" bordered>Default Branch</n-tag>
+            <n-tag size="small" bordered>Runtime</n-tag>
           </template>
-          <n-text>{{ branchStates[summary.rootBranch.status].label }}</n-text>
+          <n-text>{{ runtimeState(summary.capsule).label }}</n-text>
         </n-descriptions-item>
         <n-descriptions-item>
           <template #label>
             <n-tag size="small" bordered>IP Address</n-tag>
           </template>
-          <n-text v-if="summary.rootBranch.runtimeIp !== null" code>{{ summary.rootBranch.runtimeIp }}</n-text>
+          <n-text v-if="summary.capsule.runtimeIp !== null" code>{{ summary.capsule.runtimeIp }}</n-text>
           <n-text v-else depth="3">None</n-text>
         </n-descriptions-item>
         <n-descriptions-item>
@@ -42,14 +42,12 @@
           <n-flex v-else vertical :size="4">
             <n-text>{{ operationLabels[summary.currentOperation.type] }}</n-text>
             <n-text depth="3">{{ operationStates[summary.currentOperation.status].label }}</n-text>
-            <n-text depth="3">May target a different branch.</n-text>
           </n-flex>
         </n-descriptions-item>
       </n-descriptions>
     </section>
-    <section class="peek-applications" aria-label="Root branch applications">
-      <n-text v-if="summary.previews === null" depth="3">Historical application evidence unavailable.</n-text>
-      <n-text v-else-if="summary.previews.length === 0" depth="3">No preview records for this root branch.</n-text>
+    <section class="peek-applications" aria-label="Capsule applications">
+      <n-text v-if="summary.previews.length === 0" depth="3">No preview records for this capsule.</n-text>
       <n-flex v-else vertical :size="12" role="list">
         <n-flex
           v-for="preview in summary.previews"
@@ -84,11 +82,8 @@
         </n-flex>
       </n-flex>
     </section>
-    <section class="peek-controls" aria-label="Root branch controls">
-      <capsule-controls
-        :capsule="summary.capsule"
-        :branch="summary.rootBranch"
-        :current-operation="summary.currentOperation" />
+    <section class="peek-controls" aria-label="Capsule controls">
+      <capsule-controls :capsule="summary.capsule" :current-operation="summary.currentOperation" />
     </section>
   </div>
 </template>
@@ -99,8 +94,8 @@
   import type { CapsuleSummary } from '@qiln/core/client'
   import { useCapsuleContext } from '../../composables/useCapsules'
   import { Icon } from '../Icon'
-  import CapsuleControls from './CapsuleBranchControls.vue'
-  import { applicationLabel, branchStates, operationLabels, operationStates, previewStates } from './state'
+  import CapsuleControls from './CapsuleControls.vue'
+  import { applicationLabel, operationLabels, operationStates, previewStates, runtimeState } from './state'
 
   defineProps<{
     summary: CapsuleSummary
@@ -123,10 +118,6 @@
   .peek-applications,
   .peek-controls {
     min-width: 0;
-  }
-
-  .peek-runtime-descriptions :deep(.n-descriptions-table-content__label) {
-    width: 132px;
   }
 
   @media (min-width: 1100px) {

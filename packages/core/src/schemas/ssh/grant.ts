@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { CapsuleBranchNameSchema } from '../capsule/branch'
+import { CapsuleNameSchema } from '../capsule/state'
 import {
   SshPublicKeyAlgorithmSchema,
   SshPublicKeyFingerprintSchema,
@@ -9,67 +9,66 @@ import {
 
 const SSH_CONFIG_ALIAS_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9._-]{0,126}[a-zA-Z0-9])?$/
 
-export const SshBranchGrantStatus = {
+export const SshGrantStatus = {
   ACTIVE: 'active',
   REVOKED: 'revoked',
 } as const
 
-export type SshBranchGrantStatus = (typeof SshBranchGrantStatus)[keyof typeof SshBranchGrantStatus]
+export type SshGrantStatus = (typeof SshGrantStatus)[keyof typeof SshGrantStatus]
 
-export const SshBranchGrantStatusValues = [SshBranchGrantStatus.ACTIVE, SshBranchGrantStatus.REVOKED] as const
-export const SshBranchGrantStatusSchema = z.enum(SshBranchGrantStatusValues)
+export const SshGrantStatusValues = [SshGrantStatus.ACTIVE, SshGrantStatus.REVOKED] as const
+export const SshGrantStatusSchema = z.enum(SshGrantStatusValues)
 
 /**
  * Client-safe admin and user projection of one SSH public-key binding.
  *
- * Owner and capsule identities are denormalized audit evidence in Host
- * persistence. Authorization must still prove current key, branch, capsule, and
- * access-fence relationships transactionally.
+ * Owner identities are denormalized audit evidence in Host persistence.
+ * Authorization must still prove current key, capsule, and access-fence
+ * relationships transactionally.
  */
-export const SshBranchGrantSummarySchema = z
+export const SshGrantSummarySchema = z
   .object({
     id: z.uuid(),
     publicKeyId: z.uuid(),
     keyOwnerUserId: z.uuid(),
     capsuleOwnerUserId: z.uuid(),
     capsuleId: z.uuid(),
-    branchId: z.uuid(),
-    branchName: CapsuleBranchNameSchema,
+    capsuleName: CapsuleNameSchema,
     boundByAdminUserId: z.uuid(),
     revokedByUserId: z.uuid().nullable(),
     keyAlgorithm: SshPublicKeyAlgorithmSchema,
     keyFingerprint: SshPublicKeyFingerprintSchema,
     keyLabel: SshPublicKeyLabelSchema.nullable(),
-    status: SshBranchGrantStatusSchema,
+    status: SshGrantStatusSchema,
     createdAt: SshTimestampSchema,
     revokedAt: SshTimestampSchema.nullable(),
   })
   .strict()
   .superRefine((grant, context) => {
-    if (grant.status === SshBranchGrantStatus.ACTIVE && grant.revokedAt !== null) {
+    if (grant.status === SshGrantStatus.ACTIVE && grant.revokedAt !== null) {
       context.addIssue({
         code: 'custom',
         path: ['revokedAt'],
-        message: 'An active SSH branch grant cannot have a revocation timestamp.',
+        message: 'An active SSH grant cannot have a revocation timestamp.',
       })
     }
-    if (grant.status === SshBranchGrantStatus.REVOKED && grant.revokedAt === null) {
+    if (grant.status === SshGrantStatus.REVOKED && grant.revokedAt === null) {
       context.addIssue({
         code: 'custom',
         path: ['revokedAt'],
-        message: 'A revoked SSH branch grant requires a revocation timestamp.',
+        message: 'A revoked SSH grant requires a revocation timestamp.',
       })
     }
   })
 
-export const SshBranchGrantBindInputSchema = z
+export const SshGrantBindInputSchema = z
   .object({
     publicKeyId: z.uuid(),
-    branchId: z.uuid(),
+    capsuleId: z.uuid(),
   })
   .strict()
 
-export const SshBranchGrantRevokeInputSchema = z
+export const SshGrantRevokeInputSchema = z
   .object({
     grantId: z.uuid(),
   })
@@ -88,14 +87,14 @@ export const SshConfigAliasSchema = z.string().min(1).max(128).regex(SSH_CONFIG_
 /**
  * Stock OpenSSH configuration generated for one active user key and grant.
  *
- * `config` contains no private key, ticket, destination IP, branch credential,
+ * `config` contains no private key, ticket, destination IP, capsule credential,
  * or callback credential.
  */
 export const SshOpenSshConfigOutputSchema = z
   .object({
     gatewayHostAlias: SshConfigAliasSchema,
-    branchHostAlias: SshConfigAliasSchema,
-    branchName: CapsuleBranchNameSchema,
+    capsuleHostAlias: SshConfigAliasSchema,
+    capsuleName: CapsuleNameSchema,
     config: z
       .string()
       .min(1)
@@ -103,9 +102,9 @@ export const SshOpenSshConfigOutputSchema = z
   })
   .strict()
 
-export type SshBranchGrantSummary = z.infer<typeof SshBranchGrantSummarySchema>
-export type SshBranchGrantBindInput = z.infer<typeof SshBranchGrantBindInputSchema>
-export type SshBranchGrantRevokeInput = z.infer<typeof SshBranchGrantRevokeInputSchema>
+export type SshGrantSummary = z.infer<typeof SshGrantSummarySchema>
+export type SshGrantBindInput = z.infer<typeof SshGrantBindInputSchema>
+export type SshGrantRevokeInput = z.infer<typeof SshGrantRevokeInputSchema>
 export type SshOpenSshConfigInput = z.infer<typeof SshOpenSshConfigInputSchema>
 export type SshConfigAlias = z.infer<typeof SshConfigAliasSchema>
 export type SshOpenSshConfigOutput = z.infer<typeof SshOpenSshConfigOutputSchema>

@@ -1022,7 +1022,7 @@ files:
       QILN_SSH_TICKET_TTL_MS=30000
       QILN_SSH_RELAY_CLOSURE_TIMEOUT_MS=15000
       QILN_SSH_GATEWAY_HOST_ALIAS=qiln-gateway
-      QILN_SSH_BRANCH_HOST_ALIAS_PREFIX=qiln
+      QILN_SSH_CAPSULE_HOST_ALIAS_PREFIX=qiln
       QILN_SSH_DEFAULT_IDENTITY_FILE=~/.ssh/id_ed25519_qiln
 
       QILN_SSH_GATEWAY_ENABLED=true
@@ -1033,7 +1033,7 @@ files:
       QILN_SSH_GATEWAY_MAX_RELAYS=4
       QILN_SSH_GATEWAY_AUTHENTICATION_TIMEOUT_MS=15000
       QILN_SSH_GATEWAY_CHANNEL_OPEN_TIMEOUT_MS=10000
-      QILN_SSH_GATEWAY_BRANCH_DIAL_TIMEOUT_MS=10000
+      QILN_SSH_GATEWAY_CAPSULE_DIAL_TIMEOUT_MS=10000
 
   # The standalone SSH authority runs as its own unprivileged user and executes
   # only the built output of /opt/qiln/ssh. The developer builds with

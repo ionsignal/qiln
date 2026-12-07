@@ -7,11 +7,7 @@ import { CapsuleSnapshotService } from '../snapshot/service'
 import { CapsuleSnapshotStore } from '../snapshot/store'
 import type { OperationSupervisor } from '../../../coordination'
 import type { IncusClient } from '../../../incus/client'
-import type {
-  CapsuleBranchEventPublisher,
-  CapsuleLifecycleEventPublisher,
-  CapsuleOperationEventPublisher,
-} from '../events'
+import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../events'
 import type { CapsuleOperationStepStore } from '../operations/shared/operationStepStore'
 import type { PreviewGate } from '../routing/preview/gate'
 import type { CapsuleChannel, CapsulePersistence, CapsuleTables } from '@qiln/core/server'
@@ -34,8 +30,7 @@ export interface ComposeCreateSnapshotCapabilityOptions<
   supervisor: OperationSupervisor
   operationSteps: CapsuleOperationStepStore<TDatabase, TTables>
   operationEvents: CapsuleOperationEventPublisher
-  lifecycleEvents: CapsuleLifecycleEventPublisher
-  branchEvents: CapsuleBranchEventPublisher
+  stateEvents: CapsuleStateEventPublisher
   previewGate: PreviewGate<TDatabase, TTables>
 }
 
@@ -46,7 +41,7 @@ export interface ComposedCreateSnapshotCapability {
 
 /**
  * Snapshot history is a PostgreSQL-only capability. It cannot inspect live
- * branches, walk provider filesystems, or authorize artifact-content reads.
+ * capsules, walk provider filesystems, or authorize artifact-content reads.
  */
 export function composeSnapshotCapability<TDatabase extends PostgresJsDatabase, TTables extends CapsuleTables>(
   options: ComposeSnapshotCapabilityOptions<TDatabase, TTables>,
@@ -74,8 +69,7 @@ export function composeCreateSnapshotCapability<TDatabase extends PostgresJsData
     channel: options.channel,
     steps: options.operationSteps,
     operationEvents: options.operationEvents,
-    lifecycleEvents: options.lifecycleEvents,
-    branchEvents: options.branchEvents,
+    stateEvents: options.stateEvents,
   })
   return {
     submission: new SnapshotSubmission(
@@ -83,14 +77,12 @@ export function composeCreateSnapshotCapability<TDatabase extends PostgresJsData
       executor,
       options.supervisor,
       options.operationEvents,
-      options.lifecycleEvents,
-      options.branchEvents,
+      options.stateEvents,
     ),
     abandonment: new SnapshotAbandonment({
       repository,
       operationEvents: options.operationEvents,
-      lifecycleEvents: options.lifecycleEvents,
-      branchEvents: options.branchEvents,
+      stateEvents: options.stateEvents,
     }),
   }
 }

@@ -30,9 +30,9 @@ export type CapsuleRelationHelpers = {
 export function defineCapsuleRelations(helpers: CapsuleRelationHelpers) {
   return {
     users: {
-      branchPreviews: helpers.many.capsuleBranchPreviews({
+      capsulePreviews: helpers.many.capsulePreviews({
         from: helpers.users.id,
-        to: helpers.capsuleBranchPreviews.ownerId,
+        to: helpers.capsulePreviews.ownerId,
       }),
     },
     capsules: {
@@ -40,10 +40,6 @@ export function defineCapsuleRelations(helpers: CapsuleRelationHelpers) {
         from: helpers.capsules.ownerId,
         to: helpers.users.id,
         optional: false,
-      }),
-      branches: helpers.many.capsuleBranches({
-        from: helpers.capsules.id,
-        to: helpers.capsuleBranches.capsuleId,
       }),
       operations: helpers.many.capsuleOperations({
         from: helpers.capsules.id,
@@ -53,54 +49,17 @@ export function defineCapsuleRelations(helpers: CapsuleRelationHelpers) {
         from: helpers.capsules.id,
         to: helpers.capsuleOperationSteps.capsuleId,
       }),
+      resources: helpers.many.capsuleResources({
+        from: helpers.capsules.id,
+        to: helpers.capsuleResources.capsuleId,
+      }),
+      previews: helpers.many.capsulePreviews({
+        from: helpers.capsules.id,
+        to: helpers.capsulePreviews.capsuleId,
+      }),
       snapshots: helpers.many.capsuleSnapshots({
         from: helpers.capsules.id,
         to: helpers.capsuleSnapshots.capsuleId,
-      }),
-      branchPreviews: helpers.many.capsuleBranchPreviews({
-        from: helpers.capsules.id,
-        to: helpers.capsuleBranchPreviews.capsuleId,
-      }),
-    },
-    capsuleBranches: {
-      owner: helpers.one.users({
-        from: helpers.capsuleBranches.ownerId,
-        to: helpers.users.id,
-        optional: false,
-      }),
-      capsule: helpers.one.capsules({
-        from: helpers.capsuleBranches.capsuleId,
-        to: helpers.capsules.id,
-        optional: false,
-      }),
-      createOperation: helpers.one.capsuleCreateOperations({
-        from: helpers.capsuleBranches.id,
-        to: helpers.capsuleCreateOperations.rootBranchId,
-        optional: true,
-      }),
-      runtimeOperations: helpers.many.capsuleBranchRuntimeOperations({
-        from: helpers.capsuleBranches.id,
-        to: helpers.capsuleBranchRuntimeOperations.branchId,
-      }),
-      operationSteps: helpers.many.capsuleOperationSteps({
-        from: helpers.capsuleBranches.id,
-        to: helpers.capsuleOperationSteps.branchId,
-      }),
-      resources: helpers.many.capsuleBranchResources({
-        from: helpers.capsuleBranches.id,
-        to: helpers.capsuleBranchResources.branchId,
-      }),
-      previews: helpers.many.capsuleBranchPreviews({
-        from: helpers.capsuleBranches.id,
-        to: helpers.capsuleBranchPreviews.branchId,
-      }),
-      snapshots: helpers.many.capsuleSnapshots({
-        from: helpers.capsuleBranches.id,
-        to: helpers.capsuleSnapshots.sourceBranchId,
-      }),
-      snapshotCreates: helpers.many.capsuleSnapshotCreateOperations({
-        from: helpers.capsuleBranches.id,
-        to: helpers.capsuleSnapshotCreateOperations.sourceBranchId,
       }),
     },
     capsuleOperations: {
@@ -114,53 +73,35 @@ export function defineCapsuleRelations(helpers: CapsuleRelationHelpers) {
         to: helpers.capsules.id,
         optional: false,
       }),
-      createOperation: helpers.one.capsuleCreateOperations({
-        from: helpers.capsuleOperations.id,
-        to: helpers.capsuleCreateOperations.operationId,
-        optional: true,
-      }),
       destroyOperation: helpers.one.capsuleDestroyOperations({
         from: helpers.capsuleOperations.id,
         to: helpers.capsuleDestroyOperations.operationId,
+        optional: true,
+      }),
+      createdSnapshot: helpers.one.capsuleSnapshots({
+        from: helpers.capsuleOperations.id,
+        to: helpers.capsuleSnapshots.createdByOperationId,
         optional: true,
       }),
       retiredSnapshots: helpers.many.capsuleSnapshots({
         from: helpers.capsuleOperations.id,
         to: helpers.capsuleSnapshots.retiredByOperationId,
       }),
-      branchRuntimeOperation: helpers.one.capsuleBranchRuntimeOperations({
+      snapshotCreateResources: helpers.many.capsuleSnapshotCreateResources({
         from: helpers.capsuleOperations.id,
-        to: helpers.capsuleBranchRuntimeOperations.operationId,
-        optional: true,
-      }),
-      snapshotCreateOperation: helpers.one.capsuleSnapshotCreateOperations({
-        from: helpers.capsuleOperations.id,
-        to: helpers.capsuleSnapshotCreateOperations.operationId,
-        optional: true,
+        to: helpers.capsuleSnapshotCreateResources.operationId,
       }),
       steps: helpers.many.capsuleOperationSteps({
         from: helpers.capsuleOperations.id,
         to: helpers.capsuleOperationSteps.operationId,
       }),
-      resourcesCreated: helpers.many.capsuleBranchResources({
+      resourcesCreated: helpers.many.capsuleResources({
         from: helpers.capsuleOperations.id,
-        to: helpers.capsuleBranchResources.createdByOperationId,
+        to: helpers.capsuleResources.createdByOperationId,
       }),
-      resourcesLastTouched: helpers.many.capsuleBranchResources({
+      resourcesLastTouched: helpers.many.capsuleResources({
         from: helpers.capsuleOperations.id,
-        to: helpers.capsuleBranchResources.lastOperationId,
-      }),
-    },
-    capsuleCreateOperations: {
-      operation: helpers.one.capsuleOperations({
-        from: helpers.capsuleCreateOperations.operationId,
-        to: helpers.capsuleOperations.id,
-        optional: false,
-      }),
-      rootBranch: helpers.one.capsuleBranches({
-        from: helpers.capsuleCreateOperations.rootBranchId,
-        to: helpers.capsuleBranches.id,
-        optional: false,
+        to: helpers.capsuleResources.lastOperationId,
       }),
     },
     capsuleDestroyOperations: {
@@ -181,18 +122,6 @@ export function defineCapsuleRelations(helpers: CapsuleRelationHelpers) {
         optional: false,
       }),
     },
-    capsuleBranchRuntimeOperations: {
-      operation: helpers.one.capsuleOperations({
-        from: helpers.capsuleBranchRuntimeOperations.operationId,
-        to: helpers.capsuleOperations.id,
-        optional: false,
-      }),
-      branch: helpers.one.capsuleBranches({
-        from: helpers.capsuleBranchRuntimeOperations.branchId,
-        to: helpers.capsuleBranches.id,
-        optional: false,
-      }),
-    },
     capsuleOperationSteps: {
       owner: helpers.one.users({
         from: helpers.capsuleOperationSteps.ownerId,
@@ -209,56 +138,46 @@ export function defineCapsuleRelations(helpers: CapsuleRelationHelpers) {
         to: helpers.capsuleOperations.id,
         optional: false,
       }),
-      branch: helpers.one.capsuleBranches({
-        from: helpers.capsuleOperationSteps.branchId,
-        to: helpers.capsuleBranches.id,
-        optional: true,
-      }),
     },
-    capsuleBranchResources: {
+    capsuleResources: {
       owner: helpers.one.users({
-        from: helpers.capsuleBranchResources.ownerId,
-        to: helpers.users.id,
-        optional: false,
-      }),
-      branch: helpers.one.capsuleBranches({
-        from: helpers.capsuleBranchResources.branchId,
-        to: helpers.capsuleBranches.id,
-        optional: true,
-      }),
-      createdByOperation: helpers.one.capsuleOperations({
-        from: helpers.capsuleBranchResources.createdByOperationId,
-        to: helpers.capsuleOperations.id,
-        optional: true,
-      }),
-      lastOperation: helpers.one.capsuleOperations({
-        from: helpers.capsuleBranchResources.lastOperationId,
-        to: helpers.capsuleOperations.id,
-        optional: true,
-      }),
-      snapshotResources: helpers.many.capsuleSnapshotResourceReferences({
-        from: helpers.capsuleBranchResources.id,
-        to: helpers.capsuleSnapshotResourceReferences.sourceBranchResourceId,
-      }),
-      snapshotCreateResources: helpers.many.capsuleSnapshotCreateResources({
-        from: helpers.capsuleBranchResources.id,
-        to: helpers.capsuleSnapshotCreateResources.sourceBranchResourceId,
-      }),
-    },
-    capsuleBranchPreviews: {
-      owner: helpers.one.users({
-        from: helpers.capsuleBranchPreviews.ownerId,
+        from: helpers.capsuleResources.ownerId,
         to: helpers.users.id,
         optional: false,
       }),
       capsule: helpers.one.capsules({
-        from: helpers.capsuleBranchPreviews.capsuleId,
+        from: helpers.capsuleResources.capsuleId,
         to: helpers.capsules.id,
         optional: false,
       }),
-      branch: helpers.one.capsuleBranches({
-        from: helpers.capsuleBranchPreviews.branchId,
-        to: helpers.capsuleBranches.id,
+      createdByOperation: helpers.one.capsuleOperations({
+        from: helpers.capsuleResources.createdByOperationId,
+        to: helpers.capsuleOperations.id,
+        optional: true,
+      }),
+      lastOperation: helpers.one.capsuleOperations({
+        from: helpers.capsuleResources.lastOperationId,
+        to: helpers.capsuleOperations.id,
+        optional: true,
+      }),
+      snapshotResources: helpers.many.capsuleSnapshotResourceReferences({
+        from: helpers.capsuleResources.id,
+        to: helpers.capsuleSnapshotResourceReferences.sourceResourceId,
+      }),
+      snapshotCreateResources: helpers.many.capsuleSnapshotCreateResources({
+        from: helpers.capsuleResources.id,
+        to: helpers.capsuleSnapshotCreateResources.sourceResourceId,
+      }),
+    },
+    capsulePreviews: {
+      owner: helpers.one.users({
+        from: helpers.capsulePreviews.ownerId,
+        to: helpers.users.id,
+        optional: false,
+      }),
+      capsule: helpers.one.capsules({
+        from: helpers.capsulePreviews.capsuleId,
+        to: helpers.capsules.id,
         optional: false,
       }),
     },
@@ -268,9 +187,9 @@ export function defineCapsuleRelations(helpers: CapsuleRelationHelpers) {
         to: helpers.capsules.id,
         optional: false,
       }),
-      sourceBranch: helpers.one.capsuleBranches({
-        from: helpers.capsuleSnapshots.sourceBranchId,
-        to: helpers.capsuleBranches.id,
+      createdByOperation: helpers.one.capsuleOperations({
+        from: helpers.capsuleSnapshots.createdByOperationId,
+        to: helpers.capsuleOperations.id,
         optional: false,
       }),
       retiredByOperation: helpers.one.capsuleOperations({
@@ -278,46 +197,20 @@ export function defineCapsuleRelations(helpers: CapsuleRelationHelpers) {
         to: helpers.capsuleOperations.id,
         optional: true,
       }),
-      createOperation: helpers.one.capsuleSnapshotCreateOperations({
-        from: helpers.capsuleSnapshots.id,
-        to: helpers.capsuleSnapshotCreateOperations.snapshotId,
-        optional: false,
-      }),
       resourceReferences: helpers.many.capsuleSnapshotResourceReferences({
         from: helpers.capsuleSnapshots.id,
         to: helpers.capsuleSnapshotResourceReferences.snapshotId,
       }),
     },
-    capsuleSnapshotCreateOperations: {
+    capsuleSnapshotCreateResources: {
       operation: helpers.one.capsuleOperations({
-        from: helpers.capsuleSnapshotCreateOperations.operationId,
+        from: helpers.capsuleSnapshotCreateResources.operationId,
         to: helpers.capsuleOperations.id,
         optional: false,
       }),
-      sourceBranch: helpers.one.capsuleBranches({
-        from: helpers.capsuleSnapshotCreateOperations.sourceBranchId,
-        to: helpers.capsuleBranches.id,
-        optional: false,
-      }),
-      snapshot: helpers.one.capsuleSnapshots({
-        from: helpers.capsuleSnapshotCreateOperations.snapshotId,
-        to: helpers.capsuleSnapshots.id,
-        optional: true,
-      }),
-      resources: helpers.many.capsuleSnapshotCreateResources({
-        from: helpers.capsuleSnapshotCreateOperations.operationId,
-        to: helpers.capsuleSnapshotCreateResources.operationId,
-      }),
-    },
-    capsuleSnapshotCreateResources: {
-      operation: helpers.one.capsuleSnapshotCreateOperations({
-        from: helpers.capsuleSnapshotCreateResources.operationId,
-        to: helpers.capsuleSnapshotCreateOperations.operationId,
-        optional: false,
-      }),
-      sourceResource: helpers.one.capsuleBranchResources({
-        from: helpers.capsuleSnapshotCreateResources.sourceBranchResourceId,
-        to: helpers.capsuleBranchResources.id,
+      sourceResource: helpers.one.capsuleResources({
+        from: helpers.capsuleSnapshotCreateResources.sourceResourceId,
+        to: helpers.capsuleResources.id,
         optional: false,
       }),
       snapshotResourceReference: helpers.one.capsuleSnapshotResourceReferences({
@@ -332,9 +225,9 @@ export function defineCapsuleRelations(helpers: CapsuleRelationHelpers) {
         to: helpers.capsuleSnapshots.id,
         optional: false,
       }),
-      sourceResource: helpers.one.capsuleBranchResources({
-        from: helpers.capsuleSnapshotResourceReferences.sourceBranchResourceId,
-        to: helpers.capsuleBranchResources.id,
+      sourceResource: helpers.one.capsuleResources({
+        from: helpers.capsuleSnapshotResourceReferences.sourceResourceId,
+        to: helpers.capsuleResources.id,
         optional: false,
       }),
       createResource: helpers.one.capsuleSnapshotCreateResources({

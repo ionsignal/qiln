@@ -35,7 +35,7 @@ export type SshUsersTable = PgTableWithColumns<{
 }>
 
 export type SshPersistenceTables = SshTables &
-  Pick<CapsuleTables, 'capsules' | 'capsuleBranches' | 'capsuleOperations'> & {
+  Pick<CapsuleTables, 'capsules' | 'capsuleOperations'> & {
     users: SshUsersTable
   }
 

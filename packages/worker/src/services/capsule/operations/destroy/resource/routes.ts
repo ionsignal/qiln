@@ -111,12 +111,8 @@ export class DestroyRoutes<
     if (proof.source !== 'preview') {
       throw new IncusError('Route withdrawal requires preview provenance.', 'CONFLICT')
     }
-    const t = this.persistence.tables
-    const [preview] = await this.persistence.db
-      .select()
-      .from(t.capsuleBranchPreviews)
-      .where(eq(t.capsuleBranchPreviews.id, proof.previewId))
-      .limit(1)
+    const previews = this.persistence.tables.capsulePreviews
+    const [preview] = await this.persistence.db.select().from(previews).where(eq(previews.id, proof.previewId)).limit(1)
     if (!preview) {
       throw new IncusError('Historical preview evidence disappeared before withdrawal.', 'CONFLICT')
     }

@@ -10,7 +10,7 @@ import type {
   CapsuleChannel,
   CapsuleCommandInput,
   CapsuleCommandOutput,
-  SshBranchGrantSummary,
+  SshGrantSummary,
   SshOpenSshConfigOutput,
   SshPublicKeyRegistration,
   SshPublicKeySummary,
@@ -68,22 +68,22 @@ export class SshControlClient {
     })
   }
 
-  public bindGrant(adminUserId: string, publicKeyId: string, branchId: string): Promise<SshBranchGrantSummary> {
+  public bindGrant(adminUserId: string, publicKeyId: string, capsuleId: string): Promise<SshGrantSummary> {
     return this.request(CapsuleSshControlCommandName.SSH_GRANT_BIND, {
       target: { type: TargetType.OWNER, id: adminUserId },
       publicKeyId,
-      branchId,
+      capsuleId,
     })
   }
 
-  public revokeGrant(adminUserId: string, grantId: string): Promise<SshBranchGrantSummary> {
+  public revokeGrant(adminUserId: string, grantId: string): Promise<SshGrantSummary> {
     return this.request(CapsuleSshControlCommandName.SSH_GRANT_REVOKE, {
       target: { type: TargetType.OWNER, id: adminUserId },
       grantId,
     })
   }
 
-  public listGrants(adminUserId: string): Promise<SshBranchGrantSummary[]> {
+  public listGrants(adminUserId: string): Promise<SshGrantSummary[]> {
     return this.request(CapsuleSshControlCommandName.SSH_GRANTS_LIST, {
       target: { type: TargetType.OWNER, id: adminUserId },
     })

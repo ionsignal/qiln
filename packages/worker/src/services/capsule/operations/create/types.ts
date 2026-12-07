@@ -2,11 +2,10 @@ import type {
   CapsuleActorReference,
   CapsuleBlueprintDigest,
   CapsuleBlueprintPin,
-  CapsuleBranchStatus,
   CapsuleCreateReceipt,
-  CapsuleLifecycleState,
-  CapsuleRootfsImagePin,
   CapsuleOperationRequestHash,
+  CapsuleRootfsImagePin,
+  CapsuleState,
 } from '@qiln/core/server'
 import type { CapsuleOperationTransitionOutput } from '../shared'
 import type { CapsuleCreatePhase } from './execution/phases'
@@ -14,7 +13,7 @@ import type { CapsuleCreatePhase } from './execution/phases'
 export interface CapsuleCreateSubmissionInput {
   ownerId: string
   actor: CapsuleActorReference
-  rootBranchName: string
+  name: string
   idempotencyKey: string
   blueprintName: string
   blueprintDigest: CapsuleBlueprintDigest
@@ -28,33 +27,21 @@ export interface CapsuleCreateAcceptanceInput extends CapsuleCreateSubmissionInp
   rootfsImagePin: CapsuleRootfsImagePin
 }
 
-export interface CapsuleCreateAcceptanceResult {
-  newlyAccepted: boolean
-  receipt: CapsuleCreateReceipt
-  operation: CapsuleOperationTransitionOutput
-  capsule: CapsuleLifecycleState
-  branch: CapsuleCreateBranchState
-}
-
-export interface CapsuleCreateBranchState {
-  id: string
-  capsuleId: string
-  name: string
-  status: CapsuleBranchStatus
-}
-
 export interface CapsuleCreateTerminalResult {
   operation: CapsuleOperationTransitionOutput
-  capsule: CapsuleLifecycleState
-  branch: CapsuleCreateBranchState | null
+  capsule: CapsuleState
+}
+
+export interface CapsuleCreateAcceptanceResult extends CapsuleCreateTerminalResult {
+  newlyAccepted: boolean
+  receipt: CapsuleCreateReceipt
 }
 
 export interface CapsuleCreateExecutionInput {
   operationId: string
   capsuleId: string
   ownerId: string
-  rootBranchId: string
-  rootBranchName: string
+  name: string
   blueprintPin: CapsuleBlueprintPin
   rootfsImagePin: CapsuleRootfsImagePin
   cpu: string
@@ -65,8 +52,7 @@ export interface CapsuleCreateOperationContext {
   readonly operationId: string
   readonly capsuleId: string
   readonly ownerId: string
-  readonly rootBranchId: string
-  readonly rootBranchName: string
+  readonly name: string
   readonly namespace: string
 }
 

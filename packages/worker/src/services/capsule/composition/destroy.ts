@@ -10,9 +10,7 @@ import type { CaddyClient } from '../../../caddy'
 import type { OperationSupervisor } from '../../../coordination/supervisor'
 import type { IncusClient } from '../../../incus/client'
 import type { ProjectService } from '../../project'
-import type { CapsuleBranchEventPublisher } from '../events/branch'
-import type { CapsuleLifecycleEventPublisher } from '../events/lifecycle'
-import type { CapsuleOperationEventPublisher } from '../events/operation'
+import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../events'
 import type { CapsuleOperationStepStore } from '../operations/shared/operationStepStore'
 import type { PreviewGate } from '../routing/preview/gate'
 import type { CapsuleChannel, CapsulePersistence, CapsuleTables } from '@qiln/core/server'
@@ -30,8 +28,7 @@ export interface ComposeDestroyCapabilityOptions<
   supervisor: OperationSupervisor
   operationSteps: CapsuleOperationStepStore<TDatabase, TTables>
   operationEvents: CapsuleOperationEventPublisher
-  lifecycleEvents: CapsuleLifecycleEventPublisher
-  branchEvents: CapsuleBranchEventPublisher
+  stateEvents: CapsuleStateEventPublisher
   previewGate: PreviewGate<TDatabase, TTables>
   persistence: CapsulePersistence<TDatabase, TTables>
 }
@@ -65,8 +62,7 @@ export function composeDestroyCapability<TDatabase extends PostgresJsDatabase, T
     routes,
     channel: options.channel,
     operationEvents: options.operationEvents,
-    lifecycleEvents: options.lifecycleEvents,
-    branchEvents: options.branchEvents,
+    stateEvents: options.stateEvents,
   })
   return {
     submission: new DestroyCapsuleSubmissionService(
@@ -74,14 +70,12 @@ export function composeDestroyCapability<TDatabase extends PostgresJsDatabase, T
       executor,
       options.supervisor,
       options.operationEvents,
-      options.lifecycleEvents,
-      options.branchEvents,
+      options.stateEvents,
     ),
     abandonment: new DestroyCapsuleAbandonmentHandler({
       repository,
       operationEvents: options.operationEvents,
-      lifecycleEvents: options.lifecycleEvents,
-      branchEvents: options.branchEvents,
+      stateEvents: options.stateEvents,
     }),
   }
 }

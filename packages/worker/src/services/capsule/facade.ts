@@ -1,12 +1,12 @@
 import type { CapsuleTables } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
-import type { CapsuleBranchRuntimeService } from './branch/service'
 import type { CapsuleReadService } from './read/service'
 import type { CapsuleRuntimeReconciliationCoordinator } from './reconciliation'
+import type { CapsuleRuntimeReconciler } from './runtime'
 import type { CapsuleOperationAbandonmentCoordinator } from './operations/abandonment/coordinator'
-import type { BranchSubmission } from './operations/branch/submission'
 import type { CapsuleCreateSubmissionService } from './operations/create/submission'
 import type { DestroyCapsuleSubmissionService } from './operations/destroy/submission'
+import type { RuntimeSubmission } from './operations/runtime/submission'
 import type { SnapshotSubmission } from './operations/snapshot/submission'
 import type { CapsuleSnapshotService } from './snapshot/service'
 import type { PreviewService } from './routing/preview/service'
@@ -25,9 +25,9 @@ export interface CapsuleServiceCapabilities<
   create: CapsuleCreateSubmissionService<TDatabase, TTables>
   destroy: DestroyCapsuleSubmissionService
   createSnapshot: SnapshotSubmission
-  start: BranchSubmission<'branch_start'>
-  stop: BranchSubmission<'branch_stop'>
-  branch: CapsuleBranchRuntimeService
+  start: RuntimeSubmission<'start'>
+  stop: RuntimeSubmission<'stop'>
+  runtime: CapsuleRuntimeReconciler
   read: CapsuleReadService<TDatabase, TTables>
   snapshot: CapsuleSnapshotService
   preview: PreviewService
@@ -49,9 +49,9 @@ export class CapsuleService<
   public readonly create: CapsuleCreateSubmissionService<TDatabase, TTables>
   public readonly destroy: DestroyCapsuleSubmissionService
   public readonly createSnapshot: SnapshotSubmission
-  public readonly start: BranchSubmission<'branch_start'>
-  public readonly stop: BranchSubmission<'branch_stop'>
-  public readonly branch: CapsuleBranchRuntimeService
+  public readonly start: RuntimeSubmission<'start'>
+  public readonly stop: RuntimeSubmission<'stop'>
+  public readonly runtime: CapsuleRuntimeReconciler
   public readonly read: CapsuleReadService<TDatabase, TTables>
   public readonly snapshot: CapsuleSnapshotService
   public readonly preview: PreviewService
@@ -65,7 +65,7 @@ export class CapsuleService<
     this.createSnapshot = capabilities.createSnapshot
     this.start = capabilities.start
     this.stop = capabilities.stop
-    this.branch = capabilities.branch
+    this.runtime = capabilities.runtime
     this.read = capabilities.read
     this.snapshot = capabilities.snapshot
     this.preview = capabilities.preview

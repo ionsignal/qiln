@@ -6,7 +6,7 @@
         <span>Back to capsules</span>
       </a-link>
     </nav>
-    <capsule-detail-dashboard :key="detail.branch.id" :detail="detail" />
+    <capsule-detail-dashboard :key="detail.capsule.capsuleId" :detail="detail" />
   </n-flex>
 </template>
 

@@ -44,7 +44,7 @@ export function registerSshControlHandlers(channel: CapsuleChannel, policy: SshP
   channel.handle(
     CapsuleSshControlCommandName.SSH_GRANT_BIND,
     async input => {
-      return await policy.bindGrant(input.target.id, input.publicKeyId, input.branchId)
+      return await policy.bindGrant(input.target.id, input.publicKeyId, input.capsuleId)
     },
     options,
   )

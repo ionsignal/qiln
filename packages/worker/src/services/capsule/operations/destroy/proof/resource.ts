@@ -2,8 +2,8 @@ import type { CapsuleDestroyResourcePlan } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
 import {
   bindMountResourceKey,
-  branchInstanceName,
-  branchVolumeName,
+  capsuleInstanceName,
+  capsuleVolumeName,
   instanceResourceKey,
   projectResourceKey,
   volumeResourceKey,
@@ -15,22 +15,20 @@ import {
   parseProvisioningFileResourceMetadata,
   parseVolumeResourceMetadata,
 } from '../../../resource/metadata'
-import type { DestroyBranchProof, DestroyResource } from '../types'
+import type { DestroyProof, DestroyResource } from '../types'
 
 /**
  * These UUID-based identities are the existing supported provider naming
  * contract. Recorded identities must agree; drift never selects a replacement
  * resource for deletion.
  */
-export function branchTargets(proof: DestroyBranchProof): CapsuleDestroyResourcePlan[] {
-  const { branch, origin, blueprint } = proof
-  const project = `user-${branch.ownerId}`
+export function capsuleTargets({ capsule, origin, blueprint }: DestroyProof): CapsuleDestroyResourcePlan[] {
+  const project = `user-${capsule.ownerId}`
   const base = {
-    source: 'branch' as const,
-    branchId: branch.id,
+    source: 'capsule' as const,
     originOperationId: origin.id,
     blueprintDigest: blueprint.digest,
-    inventoryDigest: branch.resourceInventoryDigest,
+    inventoryDigest: capsule.resourceInventoryDigest,
   }
   return [
     {
@@ -38,7 +36,7 @@ export function branchTargets(proof: DestroyBranchProof): CapsuleDestroyResource
         kind: 'instance',
         provider: 'incus',
         project,
-        instanceName: branchInstanceName(branch.id),
+        instanceName: capsuleInstanceName(capsule.id),
       },
       proof: {
         ...base,
@@ -55,7 +53,7 @@ export function branchTargets(proof: DestroyBranchProof): CapsuleDestroyResource
                 provider: 'incus',
                 project,
                 pool: volume.pool,
-                volumeName: branchVolumeName(branch.id, volume.name),
+                volumeName: capsuleVolumeName(capsule.id, volume.name),
               },
               proof: {
                 ...base,
@@ -68,25 +66,24 @@ export function branchTargets(proof: DestroyBranchProof): CapsuleDestroyResource
 }
 
 /**
- * Missing accounting can be reconstructed from immutable branch provenance.
+ * Missing accounting can be reconstructed from immutable capsule provenance.
  * Contradictory recorded provider identities cannot be ignored.
  *
  * No old status, last-operation reference, or failure field is rewritten.
  * Provisioning files and binds have no independent deletion obligation.
  */
-export function verifyResources(proof: DestroyBranchProof, resources: readonly DestroyResource[]): void {
-  const { branch, origin, blueprint } = proof
-  const namespace = `user-${branch.ownerId}`
-  const instanceName = branchInstanceName(branch.id)
+export function verifyResources({ capsule, origin, blueprint }: DestroyProof, resources: readonly DestroyResource[]): void {
+  const namespace = `user-${capsule.ownerId}`
+  const instanceName = capsuleInstanceName(capsule.id)
   for (const resource of resources) {
     if (
-      resource.ownerId !== branch.ownerId ||
-      (resource.branchId !== null && resource.branchId !== branch.id) ||
+      resource.ownerId !== capsule.ownerId ||
+      resource.capsuleId !== capsule.id ||
       (resource.createdByOperationId !== null && resource.createdByOperationId !== origin.id) ||
       resource.provider !== 'incus'
     ) {
-      throw new IncusError('Recorded resource attribution contradicts branch deletion provenance.', 'CONFLICT', {
-        branchId: branch.id,
+      throw new IncusError('Recorded resource attribution contradicts capsule deletion provenance.', 'CONFLICT', {
+        capsuleId: capsule.id,
         resourceId: resource.id,
       })
     }
@@ -106,7 +103,7 @@ export function verifyResources(proof: DestroyBranchProof, resources: readonly D
           metadata.namespace === namespace &&
           metadata.instanceName === instanceName &&
           resource.resourceKey === instanceResourceKey(namespace, instanceName) &&
-          resource.cleanupPolicy === 'delete_with_branch'
+          resource.cleanupPolicy === 'delete_with_capsule'
         break
       }
       case 'zfs_volume': {
@@ -119,9 +116,9 @@ export function verifyResources(proof: DestroyBranchProof, resources: readonly D
           volume.type !== 'bind' &&
           metadata.namespace === namespace &&
           metadata.pool === volume.pool &&
-          metadata.volumeName === branchVolumeName(branch.id, volume.name) &&
+          metadata.volumeName === capsuleVolumeName(capsule.id, volume.name) &&
           resource.resourceKey === volumeResourceKey(namespace, metadata.pool, metadata.volumeName) &&
-          resource.cleanupPolicy === 'delete_with_branch'
+          resource.cleanupPolicy === 'delete_with_capsule'
         break
       }
       case 'bind_mount': {
@@ -143,20 +140,20 @@ export function verifyResources(proof: DestroyBranchProof, resources: readonly D
         valid =
           metadata.namespace === namespace &&
           metadata.instanceName === instanceName &&
-          resource.cleanupPolicy === 'delete_with_branch' &&
+          resource.cleanupPolicy === 'delete_with_capsule' &&
           (metadata.target === 'instance' ||
             blueprint.blueprint.provisioning.volumes.some(
               volume =>
                 volume.type !== 'bind' &&
                 volume.pool === metadata.pool &&
-                branchVolumeName(branch.id, volume.name) === metadata.volumeName,
+                capsuleVolumeName(capsule.id, volume.name) === metadata.volumeName,
             ))
         break
       }
     }
     if (!valid) {
-      throw new IncusError('Recorded resource identity is outside the proven branch deletion footprint.', 'CONFLICT', {
-        branchId: branch.id,
+      throw new IncusError('Recorded resource identity is outside the proven capsule deletion footprint.', 'CONFLICT', {
+        capsuleId: capsule.id,
         resourceId: resource.id,
         resourceType: resource.resourceType,
       })

@@ -36,12 +36,12 @@
   import CapsulePeek from './CapsulePeek.vue'
   import {
     applicationLabel,
-    branchStates,
     lifecycleExceptions,
     openablePreviews,
     operationLabels,
     operationStates,
     previewSummary,
+    runtimeState,
   } from './state'
 
   const props = defineProps<{
@@ -76,11 +76,11 @@
         }),
     },
     {
-      title: 'Promoted Capsule Branch',
+      title: 'Capsule',
       key: 'identity',
       render: summary =>
         h(NFlex, { align: 'center', size: 6 }, () => [
-          h(NText, { strong: true, class: 'capsule-name' }, () => summary.rootBranch.name),
+          h(NText, { strong: true, class: 'capsule-name' }, () => summary.capsule.name),
           ...lifecycleExceptions(summary.capsule).map(state =>
             h(
               NTag,
@@ -100,7 +100,7 @@
       title: 'Runtime',
       key: 'runtime',
       render: summary => {
-        const state = branchStates[summary.rootBranch.status]
+        const state = runtimeState(summary.capsule)
         return h(NFlex, { inline: true, align: 'center', size: 7, wrap: false }, () => [
           h('span', {
             class: 'runtime-dot',
@@ -176,7 +176,7 @@
                       {
                         size: 'small',
                         secondary: true,
-                        'aria-label': `Choose a preview for root branch ${summary.rootBranch.name}`,
+                        'aria-label': `Choose a preview for capsule ${summary.capsule.name}`,
                       },
                       {
                         default: () => 'Open',
@@ -212,7 +212,7 @@
               href: props.detailHref(summary.capsule.capsuleId),
               size: 'small',
               ghost: true,
-              'aria-label': `View capsule with root branch ${summary.rootBranch.name}`,
+              'aria-label': `View capsule ${summary.capsule.name}`,
               onClick: (event: MouseEvent) => viewDetails(event, summary.capsule.capsuleId),
             },
             () => 'Details',

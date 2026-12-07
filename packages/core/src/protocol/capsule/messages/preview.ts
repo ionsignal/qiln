@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { CapsuleBlueprintIdentifierSchema } from '../../../schemas/blueprint/provision'
-import { CapsuleBranchPreviewStatusSchema } from '../../../schemas/capsule/preview'
+import { CapsulePreviewStatusSchema } from '../../../schemas/capsule/preview'
 import { TargetOwnerSchema, TargetType } from '../targets'
 import { defineCapsuleEvent } from '../definitions'
 import type { CapsuleEventDefinition } from '../definitions'
@@ -19,9 +19,8 @@ export const CapsulePreviewChangedEventSchema = z
     target: TargetOwnerSchema,
     previewId: z.uuid(),
     capsuleId: z.uuid(),
-    branchId: z.uuid(),
     applicationName: CapsuleBlueprintIdentifierSchema,
-    status: CapsuleBranchPreviewStatusSchema,
+    status: CapsulePreviewStatusSchema,
   })
   .strict()
 

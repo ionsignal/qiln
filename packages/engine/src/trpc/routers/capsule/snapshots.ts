@@ -8,32 +8,21 @@ import { protectedProcedure, router } from '../../init'
 import { createUserMutationIdentity } from '../../identity'
 import { handleEngineError } from '../../utils'
 
-const CapsuleSnapshotListInputSchema = CapsuleSnapshotsListInputSchema.pick({
-  capsuleId: true,
-}).strict()
-
-const CapsuleSnapshotCreateMutationInputSchema = CapsuleSnapshotCreateInputSchema.pick({
-  capsuleId: true,
-  sourceBranchId: true,
-  idempotencyKey: true,
-}).strict()
-
 /**
  * Client boundary for committed capsule snapshot history and Create Snapshot
  * submission.
  *
  * Owner identity and operation actor provenance are derived from authenticated
  * tRPC context. Browser input cannot select provider identities, restoration
- * pins, or weaken Worker-owned snapshot fences. Every returned snapshot must
- * satisfy the same committed restoration contract.
+ * pins, or weaken Worker-owned snapshot fences.
  *
  * Create returns a durable operation receipt. Clients must refetch
- * authoritative operation, branch, and committed snapshot state after receiving
- * invalidation events or reconnecting.
+ * authoritative operation, capsule, and committed snapshot state after
+ * receiving invalidation events or reconnecting.
  */
 export const capsuleSnapshotsRouter = router({
   list: protectedProcedure
-    .input(CapsuleSnapshotListInputSchema)
+    .input(CapsuleSnapshotsListInputSchema.omit({ target: true }))
     .output(CapsuleSnapshotListOutputSchema)
     .query(async ({ ctx, input }) => {
       try {
@@ -44,7 +33,7 @@ export const capsuleSnapshotsRouter = router({
     }),
 
   create: protectedProcedure
-    .input(CapsuleSnapshotCreateMutationInputSchema)
+    .input(CapsuleSnapshotCreateInputSchema.omit({ target: true, actor: true }))
     .output(CapsuleSnapshotCreateOutputSchema)
     .mutation(async ({ ctx, input }) => {
       try {

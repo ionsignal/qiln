@@ -1,18 +1,14 @@
 import {
   CapsuleOperationType,
   CapsuleSshAccessCommandName,
-  SshBranchAccessBlockReason,
+  SshAccessBlockReason,
   TargetType,
   type CapsuleChannel,
 } from '@qiln/core/server'
 import { IncusError } from '../../../../errors'
 import { CapsuleOperationStepRunner } from '../shared/operationStepRunner'
 import { SnapshotStep } from './steps'
-import type {
-  CapsuleBranchEventPublisher,
-  CapsuleLifecycleEventPublisher,
-  CapsuleOperationEventPublisher,
-} from '../../events'
+import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { CapsuleOperationStepStore } from '../shared/operationStepStore'
 import type { SnapshotRepository } from './persistence'
 import type { SnapshotProvider } from './provider'
@@ -24,8 +20,7 @@ export interface SnapshotExecutorDependencies {
   channel: CapsuleChannel
   steps: CapsuleOperationStepStore
   operationEvents: CapsuleOperationEventPublisher
-  lifecycleEvents: CapsuleLifecycleEventPublisher
-  branchEvents: CapsuleBranchEventPublisher
+  stateEvents: CapsuleStateEventPublisher
 }
 
 /**
@@ -63,24 +58,22 @@ export class SnapshotExecutor {
       const execution = running.execution
       state.execution = execution
       await this.step(execution, SnapshotStep.REVOKE_SSH, async () => {
-        const result = await this.dependencies.channel.command(CapsuleSshAccessCommandName.BRANCH_ACCESS_REVOKE, {
+        const result = await this.dependencies.channel.command(CapsuleSshAccessCommandName.ACCESS_REVOKE, {
           target: {
             type: TargetType.OWNER,
             id: execution.ownerId,
           },
           capsuleId: execution.capsuleId,
-          branchId: execution.sourceBranchId,
-          reason: SshBranchAccessBlockReason.SNAPSHOT_CREATE,
+          reason: SshAccessBlockReason.SNAPSHOT_CREATE,
         })
         if (
           result.access.capsuleId !== execution.capsuleId ||
-          result.access.branchId !== execution.sourceBranchId ||
           result.access.state !== 'blocked' ||
           result.revocation?.relayClosureConfirmed !== true
         ) {
-          throw new IncusError('Host SSH policy did not confirm blocked branch access and relay closure.', 'CONFLICT', {
+          throw new IncusError('Host SSH policy did not confirm blocked capsule access and relay closure.', 'CONFLICT', {
             operationId,
-            branchId: execution.sourceBranchId,
+            capsuleId: execution.capsuleId,
           })
         }
       })
@@ -168,8 +161,6 @@ export class SnapshotExecutor {
         operationId: execution.operationId,
         capsuleId: execution.capsuleId,
         ownerId: execution.ownerId,
-        branchId: execution.sourceBranchId,
-        branchName: execution.sourceBranchName,
         stepKey,
         metadata: {
           versionedVolumeCount: execution.plan.versionedVolumes.length,
@@ -184,14 +175,6 @@ export class SnapshotExecutor {
 
   private publish(result: SnapshotTransition): void {
     this.dependencies.operationEvents.publishChanged(result.operation)
-    this.dependencies.lifecycleEvents.publishChanged(result.operation.ownerId, result.capsule)
-    for (const branch of result.branches) {
-      this.dependencies.branchEvents.publishStateChanged(
-        result.operation.ownerId,
-        branch.capsuleId,
-        branch.name,
-        branch.status,
-      )
-    }
+    this.dependencies.stateEvents.publishChanged(result.operation.ownerId, result.capsule)
   }
 }

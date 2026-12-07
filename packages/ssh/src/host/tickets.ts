@@ -2,11 +2,11 @@ import { createHash, randomBytes } from 'node:crypto'
 import { isIP } from 'node:net'
 import { and, eq } from 'drizzle-orm'
 import {
-  SshBranchAccessState,
-  SshBranchDestinationSchema,
-  SshBranchGrantStatus,
+  SshAccessState,
+  SshDestinationSchema,
   SshGatewayKeyEligibilityOutputSchema,
   SshGatewayInstanceIdSchema,
+  SshGrantStatus,
   SshOpaqueTicketSchema,
   SshPublicKeyStatus,
   SshRelayActivationOutputSchema,
@@ -28,12 +28,11 @@ import type { SshDatabaseTransaction, SshPersistence } from '../db/persistence'
 import type { SshRelayCoordinator } from './relays'
 
 type PublicKeyRow = SshPersistence['tables']['sshPublicKeys']['$inferSelect']
-type GrantRow = SshPersistence['tables']['sshBranchGrants']['$inferSelect']
+type GrantRow = SshPersistence['tables']['sshCapsuleGrants']['$inferSelect']
 
 interface SshAuthorizedBinding {
   userId: string
   capsuleId: string
-  branchId: string
   registeredKey: PublicKeyRow
   grant: GrantRow
 }
@@ -55,42 +54,34 @@ export class SshTicketService {
   }
 
   public async checkEligibility(key: SshCanonicalPublicKey): Promise<SshGatewayKeyEligibilityOutput> {
-    const { sshPublicKeys, sshBranchGrants, sshBranchAccess, capsuleBranches, capsules } = this.tables
+    const { sshPublicKeys, sshCapsuleGrants, sshCapsuleAccess, capsules } = this.tables
     const eligible = await this.db
       .select({
         keyId: sshPublicKeys.id,
       })
       .from(sshPublicKeys)
       .innerJoin(
-        sshBranchGrants,
+        sshCapsuleGrants,
         and(
-          eq(sshBranchGrants.publicKeyId, sshPublicKeys.id),
-          eq(sshBranchGrants.keyOwnerUserId, sshPublicKeys.ownerUserId),
-          eq(sshBranchGrants.status, SshBranchGrantStatus.ACTIVE),
+          eq(sshCapsuleGrants.publicKeyId, sshPublicKeys.id),
+          eq(sshCapsuleGrants.keyOwnerUserId, sshPublicKeys.ownerUserId),
+          eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE),
         ),
       )
       .innerJoin(
-        sshBranchAccess,
+        sshCapsuleAccess,
         and(
-          eq(sshBranchAccess.branchId, sshBranchGrants.branchId),
-          eq(sshBranchAccess.state, SshBranchAccessState.ENABLED),
-        ),
-      )
-      .innerJoin(
-        capsuleBranches,
-        and(
-          eq(capsuleBranches.id, sshBranchGrants.branchId),
-          eq(capsuleBranches.capsuleId, sshBranchGrants.capsuleId),
-          eq(capsuleBranches.ownerId, sshBranchGrants.capsuleOwnerUserId),
-          eq(capsuleBranches.status, 'online'),
+          eq(sshCapsuleAccess.capsuleId, sshCapsuleGrants.capsuleId),
+          eq(sshCapsuleAccess.state, SshAccessState.ENABLED),
         ),
       )
       .innerJoin(
         capsules,
         and(
-          eq(capsules.id, sshBranchGrants.capsuleId),
-          eq(capsules.ownerId, sshBranchGrants.capsuleOwnerUserId),
+          eq(capsules.id, sshCapsuleGrants.capsuleId),
+          eq(capsules.ownerId, sshCapsuleGrants.capsuleOwnerUserId),
           eq(capsules.lifecycleStatus, 'active'),
+          eq(capsules.runtimeStatus, 'online'),
         ),
       )
       .where(
@@ -123,8 +114,7 @@ export class SshTicketService {
           publicKeyId: eligibleBinding.key.id,
           grantId: eligibleBinding.grant.id,
           userId: eligibleBinding.key.ownerUserId,
-          capsuleId: eligibleBinding.branch.capsuleId,
-          branchId: eligibleBinding.branch.id,
+          capsuleId: eligibleBinding.grant.capsuleId,
           status: SshTicketStatus.ISSUED,
           expiresAt,
           issuedAt,
@@ -149,7 +139,7 @@ export class SshTicketService {
     key: SshCanonicalPublicKey,
     gatewayInstanceId: string,
   ): Promise<SshRelayOpening> {
-    const { sshTickets, sshPublicKeys, sshBranchGrants, sshRelays } = this.tables
+    const { sshTickets, sshPublicKeys, sshCapsuleGrants, sshRelays } = this.tables
     const ticketHash = this.hashTicket(SshOpaqueTicketSchema.parse(opaqueTicket))
     const parsedGatewayInstanceId = SshGatewayInstanceIdSchema.parse(gatewayInstanceId)
     return await this.db.transaction(async tx => {
@@ -173,8 +163,8 @@ export class SshTicketService {
         .limit(1)
       const [grant] = await tx
         .select()
-        .from(sshBranchGrants)
-        .where(eq(sshBranchGrants.id, ticket.grantId))
+        .from(sshCapsuleGrants)
+        .where(eq(sshCapsuleGrants.id, ticket.grantId))
         .for('update')
         .limit(1)
       if (!registeredKey || !grant) {
@@ -185,7 +175,6 @@ export class SshTicketService {
       const destination = await this.lockAndValidateDestination(tx, {
         userId: ticket.userId,
         capsuleId: ticket.capsuleId,
-        branchId: ticket.branchId,
         registeredKey,
         grant,
       })
@@ -210,7 +199,6 @@ export class SshTicketService {
           publicKeyId: ticket.publicKeyId,
           userId: ticket.userId,
           capsuleId: ticket.capsuleId,
-          branchId: ticket.branchId,
           gatewayInstanceId: parsedGatewayInstanceId,
           status: SshRelayStatus.OPENING,
           openedAt: now,
@@ -231,7 +219,7 @@ export class SshTicketService {
   }
 
   public async activate(relayId: string, gatewayInstanceId: string): Promise<SshRelayActivationOutput> {
-    const { sshRelays, sshTickets, sshPublicKeys, sshBranchGrants } = this.tables
+    const { sshRelays, sshTickets, sshPublicKeys, sshCapsuleGrants } = this.tables
     const parsedGatewayInstanceId = SshGatewayInstanceIdSchema.parse(gatewayInstanceId)
     return await this.db.transaction(async tx => {
       const [relay] = await tx
@@ -258,7 +246,12 @@ export class SshTicketService {
         .for('update')
         .limit(1)
       const [grant] = ticket
-        ? await tx.select().from(sshBranchGrants).where(eq(sshBranchGrants.id, ticket.grantId)).for('update').limit(1)
+        ? await tx
+            .select()
+            .from(sshCapsuleGrants)
+            .where(eq(sshCapsuleGrants.id, ticket.grantId))
+            .for('update')
+            .limit(1)
         : []
       if (
         !ticket ||
@@ -267,8 +260,7 @@ export class SshTicketService {
         ticket.status !== SshTicketStatus.REDEEMED ||
         relay.publicKeyId !== ticket.publicKeyId ||
         relay.userId !== ticket.userId ||
-        relay.capsuleId !== ticket.capsuleId ||
-        relay.branchId !== ticket.branchId
+        relay.capsuleId !== ticket.capsuleId
       ) {
         throw sshConflict('SSH relay activation has inconsistent durable ticket identity.', {
           relayId,
@@ -278,7 +270,6 @@ export class SshTicketService {
       const destination = await this.lockAndValidateDestination(tx, {
         userId: relay.userId,
         capsuleId: relay.capsuleId,
-        branchId: relay.branchId,
         registeredKey: key,
         grant,
       })
@@ -358,7 +349,7 @@ export class SshTicketService {
   }
 
   private async lockEligibleBinding(tx: SshDatabaseTransaction, key: SshCanonicalPublicKey) {
-    const { sshPublicKeys, sshBranchGrants } = this.tables
+    const { sshPublicKeys, sshCapsuleGrants } = this.tables
     const [registeredKey] = await tx
       .select()
       .from(sshPublicKeys)
@@ -378,87 +369,66 @@ export class SshTicketService {
     this.relays.assertCanonicalKeyMatches(registeredKey, key)
     const grants = await tx
       .select()
-      .from(sshBranchGrants)
+      .from(sshCapsuleGrants)
       .where(
-        and(eq(sshBranchGrants.publicKeyId, registeredKey.id), eq(sshBranchGrants.status, SshBranchGrantStatus.ACTIVE)),
+        and(eq(sshCapsuleGrants.publicKeyId, registeredKey.id), eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE)),
       )
       .for('update')
       .limit(2)
     if (grants.length !== 1) {
-      throw sshForbidden('The offered SSH public key does not have exactly one active branch grant.')
+      throw sshForbidden('The offered SSH public key does not have exactly one active capsule grant.')
     }
     const grant = grants[0]!
     await this.lockAndValidateDestination(tx, {
       userId: registeredKey.ownerUserId,
       capsuleId: grant.capsuleId,
-      branchId: grant.branchId,
       registeredKey,
       grant,
     })
     return {
       key: registeredKey,
       grant,
-      branch: {
-        id: grant.branchId,
-        capsuleId: grant.capsuleId,
-      },
     }
   }
 
   private async lockAndValidateDestination(tx: SshDatabaseTransaction, binding: SshAuthorizedBinding) {
-    const { capsuleBranches, capsules, sshBranchAccess } = this.tables
-    const [branch] = await tx
-      .select()
-      .from(capsuleBranches)
-      .where(and(eq(capsuleBranches.id, binding.branchId), eq(capsuleBranches.capsuleId, binding.capsuleId)))
-      .for('update')
-      .limit(1)
+    const { capsules, sshCapsuleAccess } = this.tables
     const [capsule] = await tx.select().from(capsules).where(eq(capsules.id, binding.capsuleId)).for('update').limit(1)
     const [access] = await tx
       .select()
-      .from(sshBranchAccess)
-      .where(eq(sshBranchAccess.branchId, binding.branchId))
+      .from(sshCapsuleAccess)
+      .where(eq(sshCapsuleAccess.capsuleId, binding.capsuleId))
       .for('update')
       .limit(1)
     if (
       binding.registeredKey.status !== SshPublicKeyStatus.ACTIVE ||
-      binding.grant.status !== SshBranchGrantStatus.ACTIVE ||
+      binding.grant.status !== SshGrantStatus.ACTIVE ||
       binding.registeredKey.ownerUserId !== binding.userId ||
       binding.grant.publicKeyId !== binding.registeredKey.id ||
-      binding.grant.keyOwnerUserId !== binding.registeredKey.ownerUserId ||
       binding.grant.keyOwnerUserId !== binding.userId ||
       binding.grant.capsuleId !== binding.capsuleId ||
-      binding.grant.branchId !== binding.branchId ||
-      !branch ||
       !capsule ||
       !access ||
-      branch.id !== binding.grant.branchId ||
-      branch.capsuleId !== binding.grant.capsuleId ||
-      branch.capsuleId !== capsule.id ||
-      branch.ownerId !== capsule.ownerId ||
-      branch.ownerId !== binding.grant.capsuleOwnerUserId ||
       capsule.ownerId !== binding.grant.capsuleOwnerUserId ||
-      branch.status !== 'online' ||
       capsule.lifecycleStatus !== 'active' ||
-      access.state !== SshBranchAccessState.ENABLED
+      capsule.runtimeStatus !== 'online' ||
+      access.state !== SshAccessState.ENABLED
     ) {
-      throw sshForbidden('SSH access is not currently eligible for this editable branch.', {
+      throw sshForbidden('SSH access is not currently eligible for this capsule.', {
         userId: binding.userId,
         capsuleId: binding.capsuleId,
-        branchId: binding.branchId,
-        branchStatus: branch?.status ?? null,
-        capsuleLifecycleStatus: capsule?.lifecycleStatus ?? null,
+        lifecycleStatus: capsule?.lifecycleStatus ?? null,
+        runtimeStatus: capsule?.runtimeStatus ?? null,
         accessState: access?.state ?? null,
       })
     }
-    const runtimeIp = branch.runtimeIp
+    const runtimeIp = capsule.runtimeIp
     if (runtimeIp === null || isIP(runtimeIp) === 0) {
-      throw sshConflict('The online branch has no valid Host-authorized private SSH destination.', {
+      throw sshConflict('The online capsule has no valid Host-authorized private SSH destination.', {
         capsuleId: binding.capsuleId,
-        branchId: binding.branchId,
       })
     }
-    return SshBranchDestinationSchema.parse({
+    return SshDestinationSchema.parse({
       host: runtimeIp,
       port: 22,
     })

@@ -3,7 +3,7 @@ import {
   CapsuleDestroyDigestSchema,
   CapsuleDestroyObservationSchema,
   CapsuleDestroyPlanSchema,
-  SshCapsuleAccessRevocationOutputSchema,
+  compareStrings,
   digestCanonicalJsonValue,
   toCanonicalJsonValue,
   type CapsuleDestroyObservation,
@@ -12,11 +12,12 @@ import {
   type CapsuleDestroyTarget,
   type CapsulePersistence,
   type CapsuleTables,
-  type SshCapsuleAccessRevocationOutput,
+  type CapsuleTransaction,
+  type SshAccessMutationOutput,
 } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError } from '../../../../../errors'
-import { lockOperation, type DestroyTransaction } from './locks'
+import { lockOperation } from '../../../locks'
 import type { DestroyCapsule, DestroyOperation } from '../types'
 
 type DestroyPlanRow = CapsuleTables['capsuleDestroyOperations']['$inferSelect']
@@ -29,7 +30,7 @@ export interface DestroyTargetState {
   targets: DestroyTargetRow[]
 }
 
-function targetDigest(target: CapsuleDestroyTarget): string {
+export function targetDigest(target: CapsuleDestroyTarget): string {
   return digestCanonicalJsonValue(target, {
     context: 'destroy exact provider target',
   })
@@ -37,20 +38,14 @@ function targetDigest(target: CapsuleDestroyTarget): string {
 
 function canonicalPlan(value: unknown): CapsuleDestroyPlan {
   const parsed = CapsuleDestroyPlanSchema.parse(value)
-  const resources = parsed.resources.map(resource => ({
-    resource,
-    digest: targetDigest(resource.target),
-  }))
-  const identities = new Set(resources.map(resource => resource.digest))
-  if (identities.size !== resources.length) {
+  const resources = parsed.resources
+    .map(resource => ({ resource, digest: targetDigest(resource.target) }))
+    .sort((left, right) => compareStrings(left.digest, right.digest))
+  if (new Set(resources.map(resource => resource.digest)).size !== resources.length) {
     throw new IncusError('Destroy plan contains duplicate provider targets.', 'CONFLICT')
   }
-  resources.sort((left, right) => {
-    return left.digest < right.digest ? -1 : left.digest > right.digest ? 1 : 0
-  })
   return {
     schemaVersion: parsed.schemaVersion,
-    branchIds: [...parsed.branchIds].sort(),
     resources: resources.map(resource => resource.resource),
   }
 }
@@ -59,12 +54,6 @@ function planDigest(plan: CapsuleDestroyPlan): string {
   return digestCanonicalJsonValue(plan, {
     context: 'destroy immutable plan',
   })
-}
-
-function sameIds(left: readonly string[], right: readonly string[]): boolean {
-  const first = [...left].sort()
-  const second = [...right].sort()
-  return first.length === second.length && first.every((id, index) => id === second[index])
 }
 
 /**
@@ -87,32 +76,12 @@ export class DestroyTargets<
     const plan = canonicalPlan(value)
     const digest = CapsuleDestroyDigestSchema.parse(planDigest(plan))
     return await this.persistence.db.transaction(async tx => {
-      const locked = await lockOperation<TDatabase>(tx, this.persistence.tables, operationId)
+      const locked = await lockOperation<TDatabase>(tx, this.persistence.tables, operationId, 'destroy')
       this.assertRunning(locked.operation, locked.capsule)
       if (locked.operation.providerMutationStartedAt !== null) {
         throw new IncusError('Destroy targets must be planned before provider intent.', 'CONFLICT', { operationId })
       }
-      const { capsuleBranches, capsuleDestroyOperations, capsuleDestroyResources } = this.persistence.tables
-      const branches = await tx
-        .select({
-          id: capsuleBranches.id,
-          ownerId: capsuleBranches.ownerId,
-        })
-        .from(capsuleBranches)
-        .where(eq(capsuleBranches.capsuleId, locked.capsule.id))
-        .orderBy(asc(capsuleBranches.id))
-        .for('update')
-      if (
-        branches.some(branch => branch.ownerId !== locked.operation.ownerId) ||
-        !sameIds(
-          plan.branchIds,
-          branches.map(branch => branch.id),
-        )
-      ) {
-        throw new IncusError('Destroy plan does not cover the complete owned branch scope.', 'CONFLICT', {
-          operationId,
-        })
-      }
+      const { capsuleDestroyOperations, capsuleDestroyResources } = this.persistence.tables
       const [existing] = await tx
         .select({ operationId: capsuleDestroyOperations.operationId })
         .from(capsuleDestroyOperations)
@@ -129,7 +98,6 @@ export class DestroyTargets<
         operationId,
         schemaVersion: plan.schemaVersion,
         planDigest: digest,
-        branchIds: plan.branchIds,
         targetCount: plan.resources.length,
         plannedAt: now,
       })
@@ -151,42 +119,21 @@ export class DestroyTargets<
   }
 
   /**
-   * Reads terminal attempts as audit evidence without making them executable.
-   */
-  public async read(operationId: string): Promise<DestroyTargetState> {
-    return await this.persistence.db.transaction(async tx => {
-      const locked = await lockOperation<TDatabase>(tx, this.persistence.tables, operationId)
-      return await this.load(tx, locked.operation, locked.capsule)
-    })
-  }
-
-  /**
-   * Records the existing SSH authority's response for this exact branch scope.
+   * Records the SSH authority's response for this exact capsule.
    *
    * Shape validation is not SSH authorization. The executor must obtain this
    * response directly from the authenticated authority command.
    */
-  public async recordRevocation(operationId: string, value: SshCapsuleAccessRevocationOutput): Promise<void> {
-    const report = SshCapsuleAccessRevocationOutputSchema.parse(value)
+  public async recordRevocation(operationId: string, value: SshAccessMutationOutput): Promise<void> {
     await this.persistence.db.transaction(async tx => {
       const state = await this.lock(tx, operationId)
-      if (
-        state.operation.providerMutationStartedAt !== null ||
-        state.plan.sshRevocation !== null ||
-        state.plan.sshRevokedAt !== null
-      ) {
+      if (state.operation.providerMutationStartedAt !== null || state.plan.sshRevokedAt !== null) {
         throw new IncusError('Destroy SSH evidence must be recorded once before provider intent.', 'CONFLICT', {
           operationId,
         })
       }
-      const branchIds = report.branchAccess.map(access => access.branchId)
-      if (
-        report.capsuleId !== state.operation.capsuleId ||
-        new Set(branchIds).size !== branchIds.length ||
-        !sameIds(branchIds, state.plan.branchIds) ||
-        report.branchAccess.some(access => access.capsuleId !== state.operation.capsuleId || access.state !== 'blocked')
-      ) {
-        throw new IncusError('SSH revocation does not cover the destroy plan’s complete branch scope.', 'CONFLICT', {
+      if (value.access.capsuleId !== state.operation.capsuleId || value.access.state !== 'blocked') {
+        throw new IncusError('SSH revocation does not prove blocked access for the destroyed capsule.', 'CONFLICT', {
           operationId,
         })
       }
@@ -194,7 +141,7 @@ export class DestroyTargets<
       const [updated] = await tx
         .update(operations)
         .set({
-          sshRevocation: report,
+          sshRevocation: value,
           sshRevokedAt: new Date(),
         })
         .where(and(eq(operations.operationId, operationId), isNull(operations.sshRevokedAt)))
@@ -338,7 +285,7 @@ export class DestroyTargets<
   }
 
   public async load(
-    tx: DestroyTransaction<TDatabase>,
+    tx: CapsuleTransaction<TDatabase>,
     operation: DestroyOperation,
     capsule: DestroyCapsule,
   ): Promise<DestroyTargetState> {
@@ -366,7 +313,6 @@ export class DestroyTargets<
     }))
     const reconstructed = canonicalPlan({
       schemaVersion: plan.schemaVersion,
-      branchIds: plan.branchIds,
       resources,
     })
     if (
@@ -386,8 +332,8 @@ export class DestroyTargets<
     }
   }
 
-  private async lock(tx: DestroyTransaction<TDatabase>, operationId: string): Promise<DestroyTargetState> {
-    const locked = await lockOperation<TDatabase>(tx, this.persistence.tables, operationId)
+  private async lock(tx: CapsuleTransaction<TDatabase>, operationId: string): Promise<DestroyTargetState> {
+    const locked = await lockOperation<TDatabase>(tx, this.persistence.tables, operationId, 'destroy')
     this.assertRunning(locked.operation, locked.capsule)
     return await this.load(tx, locked.operation, locked.capsule)
   }

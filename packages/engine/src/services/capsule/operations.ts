@@ -1,54 +1,38 @@
 import { and, asc, eq } from 'drizzle-orm'
-import type { ZodError } from 'zod'
 import {
   CapsuleCreateCommandName,
-  CapsuleLifecycleCommandName,
-  CapsuleOperationStatus,
-  CapsuleOperationSummarySchema,
+  CapsuleDestroyCommandName,
+  CapsuleRuntimeCommandName,
   GlobalError,
   GlobalErrorCode,
   TargetType,
+  toOperationSummary,
   type CapsuleChannel,
   type CapsuleCreateInput,
   type CapsuleCreateOutput,
   type CapsuleDestroyOperationOutput,
   type CapsuleDestroyOptions,
-  type CapsuleOperationFailure,
   type CapsuleOperationIdempotencyKey,
-  type CapsuleOperationStatusValue,
   type CapsuleOperationSummary,
-  type CapsuleTables,
+  type CapsuleStartInput,
+  type CapsuleStartOutput,
+  type CapsuleStopOutput,
   type TargetOwner,
 } from '@qiln/core/server'
 import type { EnginePersistence } from '../../persistence'
 import type { CapsuleMutationIdentity } from './types'
-
-const CLIENT_SAFE_FAILURE_CODE_PATTERN = /^[A-Z][A-Z0-9_:-]{0,127}$/
-const DEFAULT_CLIENT_FAILURE_CODE = 'CAPSULE_OPERATION_FAILED'
-const DEFAULT_CLIENT_CLEANUP_CODE = 'CAPSULE_OPERATION_CLEANUP_REQUIRED'
-
-type CapsuleOperationSummaryRow = Pick<
-  CapsuleTables['capsuleOperations']['$inferSelect'],
-  | 'id'
-  | 'capsuleId'
-  | 'actorType'
-  | 'actorId'
-  | 'type'
-  | 'status'
-  | 'acceptedAt'
-  | 'executionStartedAt'
-  | 'providerMutationStartedAt'
-  | 'completedAt'
-  | 'failedAt'
-  | 'failureCode'
-  | 'failureMessage'
->
 
 /**
  * Caller-supplied create fields. Owner target and actor provenance are trusted
  * Engine context, and Core owns the defaults for omitted fields.
  */
 export type CapsuleCreateRequest = Omit<CapsuleCreateInput, 'target' | 'actor'>
+
+/**
+ * Start and stop share one request shape: the exact capsule and the caller's
+ * idempotency key.
+ */
+export type CapsuleRuntimeRequest = Pick<CapsuleStartInput, 'capsuleId' | 'idempotencyKey'>
 
 /**
  * Trusted Engine destroy request after tRPC validates the Core destroy option
@@ -67,91 +51,6 @@ function ownerTarget(ownerId: string): TargetOwner {
   }
 }
 
-function toIso(value: Date | null): string | null {
-  return value?.toISOString() ?? null
-}
-
-function validationError(message: string, operationId: string, error: ZodError): GlobalError {
-  return new GlobalError(message, GlobalErrorCode.INTERNAL_ERROR, {
-    operationId,
-    validation: error.issues.map(issue => ({
-      code: issue.code,
-      path: issue.path.map(segment => String(segment)),
-      message: issue.message,
-    })),
-  })
-}
-
-function clientSafeFailureCode(status: CapsuleOperationStatusValue, persistedCode: string): string {
-  const normalizedCode = persistedCode.trim()
-  if (CLIENT_SAFE_FAILURE_CODE_PATTERN.test(normalizedCode)) {
-    return normalizedCode
-  }
-  return status === CapsuleOperationStatus.CLEANUP_REQUIRED ? DEFAULT_CLIENT_CLEANUP_CODE : DEFAULT_CLIENT_FAILURE_CODE
-}
-
-function clientSafeFailureMessage(status: CapsuleOperationStatusValue): string {
-  if (status === CapsuleOperationStatus.CLEANUP_REQUIRED) {
-    return 'This capsule operation requires manual cleanup and inspection.'
-  }
-  return 'The capsule operation failed.'
-}
-
-function toFailure(operation: CapsuleOperationSummaryRow): CapsuleOperationFailure | null {
-  const { failedAt, failureCode, failureMessage } = operation
-  if (failedAt === null && failureCode === null && failureMessage === null) {
-    return null
-  }
-  if (failedAt === null || failureCode === null || failureMessage === null) {
-    throw new GlobalError(
-      'Durable capsule operation contains incomplete failure state.',
-      GlobalErrorCode.INTERNAL_ERROR,
-      {
-        operationId: operation.id,
-        operationStatus: operation.status,
-        hasFailedAt: failedAt !== null,
-        hasFailureCode: failureCode !== null,
-        hasFailureMessage: failureMessage !== null,
-      },
-    )
-  }
-  return {
-    code: clientSafeFailureCode(operation.status, failureCode),
-    message: clientSafeFailureMessage(operation.status),
-    occurredAt: failedAt.toISOString(),
-  }
-}
-
-// TODO(projections): Define a shared convention for explicit, pure server-side projectors that map narrow
-// persistence selections into Zod-validated, client-safe contracts without exposing provider diagnostics
-// or secret fields.
-function toSummary(operation: CapsuleOperationSummaryRow): CapsuleOperationSummary {
-  const parsed = CapsuleOperationSummarySchema.safeParse({
-    id: operation.id,
-    capsuleId: operation.capsuleId,
-    actor: {
-      type: operation.actorType,
-      id: operation.actorId,
-    },
-    type: operation.type,
-    status: operation.status,
-    acceptedAt: operation.acceptedAt.toISOString(),
-    executionStartedAt: toIso(operation.executionStartedAt),
-    providerMutationStartedAt: toIso(operation.providerMutationStartedAt),
-    completedAt: toIso(operation.completedAt),
-    failedAt: toIso(operation.failedAt),
-    failure: toFailure(operation),
-  })
-  if (!parsed.success) {
-    throw validationError(
-      'Durable capsule operation state failed client-safe summary validation.',
-      operation.id,
-      parsed.error,
-    )
-  }
-  return parsed.data
-}
-
 /**
  * Public Engine boundary for durable capsule operations.
  *
@@ -165,8 +64,8 @@ function toSummary(operation: CapsuleOperationSummaryRow): CapsuleOperationSumma
  * Capsule Channel.
  *
  * Read methods query PostgreSQL directly because durable operation state is
- * authoritative. Client summaries are projected locally from a narrow SQL
- * selection that deliberately excludes request hashes, idempotency keys,
+ * authoritative. Rows are projected through the shared Core summary, and the
+ * SQL selection deliberately excludes request hashes, idempotency keys,
  * operation-specific extension data, raw failure details, and provider
  * diagnostics.
  */
@@ -200,7 +99,32 @@ export class CapsuleOperationsService {
     if (input.force && !identity.isAdmin) {
       throw new GlobalError('Force destroy requires administrator authorization.', GlobalErrorCode.FORBIDDEN)
     }
-    return await this.channel.command(CapsuleLifecycleCommandName.CAPSULE_DESTROY, {
+    return await this.channel.command(CapsuleDestroyCommandName.CAPSULE_DESTROY, {
+      target: ownerTarget(identity.ownerId),
+      actor: identity.actor,
+      ...input,
+    })
+  }
+
+  /**
+   * Returns durable start acceptance or replay, not a confirmed online runtime.
+   * Replay precedes mutable eligibility checks in the Worker.
+   */
+  public start(identity: CapsuleMutationIdentity, input: CapsuleRuntimeRequest): Promise<CapsuleStartOutput> {
+    return this.channel.command(CapsuleRuntimeCommandName.CAPSULE_START, {
+      target: ownerTarget(identity.ownerId),
+      actor: identity.actor,
+      ...input,
+    })
+  }
+
+  /**
+   * Returns durable stop acceptance or replay, not a confirmed offline runtime.
+   * SSH closure, preview withdrawal, and runtime shutdown remain Worker-owned
+   * execution steps after acceptance.
+   */
+  public stop(identity: CapsuleMutationIdentity, input: CapsuleRuntimeRequest): Promise<CapsuleStopOutput> {
+    return this.channel.command(CapsuleRuntimeCommandName.CAPSULE_STOP, {
       target: ownerTarget(identity.ownerId),
       actor: identity.actor,
       ...input,
@@ -218,7 +142,7 @@ export class CapsuleOperationsService {
     const [operation] = await this.selectSummaries()
       .where(and(eq(operations.id, operationId), eq(operations.ownerId, ownerId)))
       .limit(1)
-    return operation ? toSummary(operation) : null
+    return operation ? toOperationSummary(operation) : null
   }
 
   /**
@@ -232,7 +156,7 @@ export class CapsuleOperationsService {
     const rows = await this.selectSummaries()
       .where(and(eq(operations.ownerId, ownerId), eq(operations.capsuleId, capsuleId)))
       .orderBy(asc(operations.acceptedAt), asc(operations.id))
-    return rows.map(toSummary)
+    return rows.map(toOperationSummary)
   }
 
   private selectSummaries() {

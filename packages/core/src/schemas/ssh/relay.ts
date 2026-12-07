@@ -36,7 +36,7 @@ export const SshRelayClosureReasonSchema = z.string().min(1).max(128).regex(RELA
  * The gateway must never accept this shape from an SSH client. It is returned
  * only by Host policy after ticket redemption or relay activation checks.
  */
-export const SshBranchDestinationSchema = z
+export const SshDestinationSchema = z
   .object({
     host: z.union([z.ipv4(), z.ipv6()]),
     port: z.literal(22),
@@ -46,7 +46,7 @@ export const SshBranchDestinationSchema = z
 export const SshRelayOpeningSchema = z
   .object({
     relayId: z.uuid(),
-    destination: SshBranchDestinationSchema,
+    destination: SshDestinationSchema,
     openedAt: SshTimestampSchema,
   })
   .strict()
@@ -67,7 +67,7 @@ export const SshRelayActivationInputSchema = z
 export const SshRelayActivationOutputSchema = z
   .object({
     relayId: z.uuid(),
-    destination: SshBranchDestinationSchema,
+    destination: SshDestinationSchema,
     activatedAt: SshTimestampSchema,
   })
   .strict()
@@ -100,7 +100,6 @@ export const SshRelayRecordSchema = z
     publicKeyId: z.uuid(),
     userId: z.uuid(),
     capsuleId: z.uuid(),
-    branchId: z.uuid(),
     gatewayInstanceId: SshGatewayInstanceIdSchema,
     status: SshRelayStatusSchema,
     openedAt: SshTimestampSchema,
@@ -155,7 +154,7 @@ export const SshRelayRecordSchema = z
 
 export type SshGatewayInstanceId = z.infer<typeof SshGatewayInstanceIdSchema>
 export type SshRelayClosureReason = z.infer<typeof SshRelayClosureReasonSchema>
-export type SshBranchDestination = z.infer<typeof SshBranchDestinationSchema>
+export type SshDestination = z.infer<typeof SshDestinationSchema>
 export type SshRelayOpening = z.infer<typeof SshRelayOpeningSchema>
 export type SshRelayActivationInput = z.infer<typeof SshRelayActivationInputSchema>
 export type SshRelayActivationOutput = z.infer<typeof SshRelayActivationOutputSchema>

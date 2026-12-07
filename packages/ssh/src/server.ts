@@ -14,8 +14,8 @@ export * from './host/sync'
 export * from './host/channel/index'
 
 export { sshPublicKeyAlgorithmEnum, sshPublicKeyStatusEnum } from './db/keys'
-export { sshBranchAccessStateEnum, sshBranchAccessBlockReasonEnum } from './db/access'
-export { sshBranchGrantStatusEnum } from './db/grants'
+export { sshAccessStateEnum, sshAccessBlockReasonEnum } from './db/access'
+export { sshGrantStatusEnum } from './db/grants'
 export { sshTicketStatusEnum } from './db/tickets'
 export { sshRelayStatusEnum } from './db/relays'
 

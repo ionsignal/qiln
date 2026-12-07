@@ -46,10 +46,9 @@ export interface PersistedCapsuleOperation {
  * events.
  *
  * Operation-specific repositories may extend their committed outputs with
- * capsule lifecycle, branch, snapshot, or route state. The shared publisher
- * consumes only fields common to every operation. Actor provenance is omitted
- * because clients refetch authoritative operation summaries after
- * invalidation.
+ * capsule state or snapshot references. The shared publisher consumes only
+ * fields common to every operation. Actor provenance is omitted because clients
+ * refetch authoritative operation summaries after invalidation.
  */
 export interface CapsuleOperationTransitionOutput {
   ownerId: string
@@ -69,8 +68,6 @@ export interface CapsuleOperationStepInput {
   operationId: string
   capsuleId: string
   ownerId: string
-  branchId?: string | null
-  branchName?: string | null
   stepKey: string
   status?: CapsuleOperationStepStatusValue
   metadata?: Record<string, unknown>

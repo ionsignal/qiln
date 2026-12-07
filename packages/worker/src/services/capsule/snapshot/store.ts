@@ -3,30 +3,35 @@ import {
   CapsuleOperationStatus,
   CapsuleOperationType,
   CapsuleSnapshotResourceReferenceSchema,
-  verifyCapsuleBlueprintPin,
   type CapsulePersistence,
   type CapsuleTables,
 } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
-import { readRootfs, sameRootfs } from '../operations/shared/rootfs'
+import { readPins } from '../pins'
 import { volumeResourceKey } from '../resource/identity'
 import { parseVolumeResourceMetadata } from '../resource/metadata'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { CapsuleSnapshotRecord } from './types'
 
-export type SnapshotReadTransaction<TDatabase extends PostgresJsDatabase> = Parameters<
-  Parameters<TDatabase['transaction']>[0]
->[0]
+type Tables = CapsuleTables
 
 interface SnapshotGraphRow {
-  snapshot: CapsuleTables['capsuleSnapshots']['$inferSelect']
-  branch: CapsuleTables['capsuleBranches']['$inferSelect'] | null
-  creation: CapsuleTables['capsuleSnapshotCreateOperations']['$inferSelect'] | null
-  operation: CapsuleTables['capsuleOperations']['$inferSelect'] | null
-  reference: CapsuleTables['capsuleSnapshotResourceReferences']['$inferSelect'] | null
-  resource: CapsuleTables['capsuleSnapshotCreateResources']['$inferSelect'] | null
-  source: CapsuleTables['capsuleBranchResources']['$inferSelect'] | null
+  snapshot: Tables['capsuleSnapshots']['$inferSelect']
+  operation: Tables['capsuleOperations']['$inferSelect']
+  reference: Tables['capsuleSnapshotResourceReferences']['$inferSelect'] | null
+  resource: Tables['capsuleSnapshotCreateResources']['$inferSelect'] | null
+  source: Tables['capsuleResources']['$inferSelect'] | null
 }
+
+const IDENTITY_KEYS = [
+  'blueprintVolumeName',
+  'provider',
+  'kind',
+  'project',
+  'pool',
+  'sourceVolume',
+  'snapshotName',
+] as const
 
 function conflict(snapshotId: string, message: string): never {
   throw new IncusError(message, 'CONFLICT', {
@@ -35,7 +40,7 @@ function conflict(snapshotId: string, message: string): never {
 }
 
 /**
- * Reads complete committed restoration graphs.
+ * Reads complete committed restoration graphs of usable snapshots.
  *
  * Left joins preserve incomplete references so contradictory history fails
  * validation instead of disappearing from a successful read.
@@ -47,17 +52,49 @@ export class CapsuleSnapshotStore<
   constructor(private readonly persistence: CapsulePersistence<TDatabase, TTables>) {}
 
   public async list(ownerId: string, capsuleId: string): Promise<CapsuleSnapshotRecord[]> {
+    const t = this.persistence.tables
     return await this.persistence.db.transaction(
       async tx => {
-        await this.assertOwner(tx, ownerId, capsuleId)
-        const rows = await this.rows(tx, ownerId, capsuleId, undefined, true)
-        const grouped = new Map<string, SnapshotGraphRow[]>()
-        for (const row of rows) {
-          const records = grouped.get(row.snapshot.id) ?? []
-          records.push(row)
-          grouped.set(row.snapshot.id, records)
+        const [capsule] = await tx
+          .select()
+          .from(t.capsules)
+          .where(and(eq(t.capsules.id, capsuleId), eq(t.capsules.ownerId, ownerId)))
+          .limit(1)
+        if (!capsule) {
+          throw new IncusError('Capsule not found or access denied.', 'NOT_FOUND', {
+            capsuleId,
+          })
         }
-        return [...grouped.values()].map(records => this.validate(ownerId, records))
+        const rows: SnapshotGraphRow[] = await tx
+          .select({
+            snapshot: t.capsuleSnapshots,
+            operation: t.capsuleOperations,
+            reference: t.capsuleSnapshotResourceReferences,
+            resource: t.capsuleSnapshotCreateResources,
+            source: t.capsuleResources,
+          })
+          .from(t.capsuleSnapshots)
+          .innerJoin(t.capsuleOperations, eq(t.capsuleOperations.id, t.capsuleSnapshots.createdByOperationId))
+          .leftJoin(
+            t.capsuleSnapshotResourceReferences,
+            eq(t.capsuleSnapshotResourceReferences.snapshotId, t.capsuleSnapshots.id),
+          )
+          .leftJoin(
+            t.capsuleSnapshotCreateResources,
+            eq(t.capsuleSnapshotCreateResources.id, t.capsuleSnapshotResourceReferences.createResourceId),
+          )
+          .leftJoin(
+            t.capsuleResources,
+            eq(t.capsuleResources.id, t.capsuleSnapshotResourceReferences.sourceResourceId),
+          )
+          .where(and(eq(t.capsuleSnapshots.capsuleId, capsule.id), isNull(t.capsuleSnapshots.retiredAt)))
+          .orderBy(
+            asc(t.capsuleSnapshots.createdAt),
+            asc(t.capsuleSnapshots.id),
+            asc(t.capsuleSnapshotResourceReferences.blueprintVolumeName),
+          )
+        const grouped = Map.groupBy(rows, row => row.snapshot.id)
+        return [...grouped.values()].map(group => this.validate(capsule, group))
       },
       {
         isolationLevel: 'repeatable read',
@@ -66,123 +103,11 @@ export class CapsuleSnapshotStore<
     )
   }
 
-  /**
-   * Reads immutable restoration evidence inside an existing transaction.
-   *
-   * Historical evidence remains readable for attribution and receipt replay,
-   * including after retirement. Mutation callers retain responsibility for
-   * their capsule and branch locks. This method neither locks mutable runtime
-   * state nor authorizes mutation, restoration, or snapshot availability.
-   */
-  public async evidence(
-    tx: SnapshotReadTransaction<TDatabase>,
-    ownerId: string,
-    capsuleId: string,
-    snapshotId: string,
-  ): Promise<CapsuleSnapshotRecord> {
-    const rows = await this.rows(tx, ownerId, capsuleId, snapshotId)
-    if (rows.length === 0) {
-      throw new IncusError('Committed snapshot not found or access denied.', 'NOT_FOUND', {
-        capsuleId,
-        snapshotId,
-      })
-    }
-    return this.validate(ownerId, rows)
-  }
-
-  private async assertOwner(tx: SnapshotReadTransaction<TDatabase>, ownerId: string, capsuleId: string): Promise<void> {
-    const capsules = this.persistence.tables.capsules
-    const [capsule] = await tx
-      .select({
-        id: capsules.id,
-      })
-      .from(capsules)
-      .where(and(eq(capsules.id, capsuleId), eq(capsules.ownerId, ownerId)))
-      .limit(1)
-    if (!capsule) {
-      throw new IncusError('Capsule not found or access denied.', 'NOT_FOUND', {
-        capsuleId,
-      })
-    }
-  }
-
-  private async rows(
-    tx: SnapshotReadTransaction<TDatabase>,
-    ownerId: string,
-    capsuleId: string,
-    snapshotId?: string,
-    usableOnly = false,
-  ): Promise<SnapshotGraphRow[]> {
-    const tables = this.persistence.tables
-    return await tx
-      .select({
-        snapshot: tables.capsuleSnapshots,
-        branch: tables.capsuleBranches,
-        creation: tables.capsuleSnapshotCreateOperations,
-        operation: tables.capsuleOperations,
-        reference: tables.capsuleSnapshotResourceReferences,
-        resource: tables.capsuleSnapshotCreateResources,
-        source: tables.capsuleBranchResources,
-      })
-      .from(tables.capsuleSnapshots)
-      .innerJoin(tables.capsules, eq(tables.capsules.id, tables.capsuleSnapshots.capsuleId))
-      .leftJoin(tables.capsuleBranches, eq(tables.capsuleBranches.id, tables.capsuleSnapshots.sourceBranchId))
-      .leftJoin(
-        tables.capsuleSnapshotCreateOperations,
-        eq(tables.capsuleSnapshotCreateOperations.snapshotId, tables.capsuleSnapshots.id),
-      )
-      .leftJoin(
-        tables.capsuleOperations,
-        eq(tables.capsuleOperations.id, tables.capsuleSnapshotCreateOperations.operationId),
-      )
-      .leftJoin(
-        tables.capsuleSnapshotResourceReferences,
-        eq(tables.capsuleSnapshotResourceReferences.snapshotId, tables.capsuleSnapshots.id),
-      )
-      .leftJoin(
-        tables.capsuleSnapshotCreateResources,
-        eq(tables.capsuleSnapshotCreateResources.id, tables.capsuleSnapshotResourceReferences.createResourceId),
-      )
-      .leftJoin(
-        tables.capsuleBranchResources,
-        eq(tables.capsuleBranchResources.id, tables.capsuleSnapshotResourceReferences.sourceBranchResourceId),
-      )
-      .where(
-        and(
-          eq(tables.capsules.ownerId, ownerId),
-          eq(tables.capsuleSnapshots.capsuleId, capsuleId),
-          snapshotId === undefined ? undefined : eq(tables.capsuleSnapshots.id, snapshotId),
-          usableOnly ? isNull(tables.capsuleSnapshots.retiredAt) : undefined,
-          usableOnly ? isNull(tables.capsuleSnapshots.retiredByOperationId) : undefined,
-        ),
-      )
-      .orderBy(
-        asc(tables.capsuleSnapshots.createdAt),
-        asc(tables.capsuleSnapshots.id),
-        asc(tables.capsuleSnapshotResourceReferences.blueprintVolumeName),
-      )
-  }
-
-  private validate(ownerId: string, rows: readonly SnapshotGraphRow[]): CapsuleSnapshotRecord {
-    const first = rows[0]
-    if (!first) {
-      throw new IncusError('Committed snapshot graph is empty.', 'CONFLICT')
-    }
-    const { snapshot, branch, creation, operation } = first
+  private validate(capsule: Tables['capsules']['$inferSelect'], rows: readonly SnapshotGraphRow[]): CapsuleSnapshotRecord {
+    const { snapshot, operation } = rows[0]
     if (
-      !branch ||
-      !creation ||
-      !operation ||
-      branch.ownerId !== ownerId ||
-      branch.capsuleId !== snapshot.capsuleId ||
-      branch.id !== snapshot.sourceBranchId ||
-      creation.snapshotId !== snapshot.id ||
-      creation.sourceBranchId !== snapshot.sourceBranchId ||
-      creation.sourceBranchName !== snapshot.sourceBranchName ||
-      creation.sourceBranchResourceInventoryDigest !== snapshot.sourceBranchResourceInventoryDigest ||
-      operation.id !== creation.operationId ||
-      operation.ownerId !== ownerId ||
-      operation.capsuleId !== snapshot.capsuleId ||
+      operation.ownerId !== capsule.ownerId ||
+      operation.capsuleId !== capsule.id ||
       operation.type !== CapsuleOperationType.SNAPSHOT_CREATE ||
       operation.status !== CapsuleOperationStatus.COMPLETED ||
       operation.executionStartedAt === null ||
@@ -194,89 +119,43 @@ export class CapsuleSnapshotStore<
     ) {
       conflict(snapshot.id, 'Snapshot does not resolve a completed, owned Create Snapshot operation.')
     }
-    const blueprint = verifyCapsuleBlueprintPin(snapshot.blueprintPin)
-    const acceptedBlueprint = verifyCapsuleBlueprintPin(creation.blueprintPin)
-    const rootfs = readRootfs(snapshot.rootfsImagePin, blueprint.blueprint.image_alias, {
-      snapshotId: snapshot.id,
-    })
-    const acceptedRootfs = readRootfs(creation.rootfsImagePin, acceptedBlueprint.blueprint.image_alias, {
-      snapshotId: snapshot.id,
-      operationId: operation.id,
-    })
-    if (
-      blueprint.blueprint.schema_version !== snapshot.blueprintSchemaVersion ||
-      blueprint.name !== snapshot.blueprintName ||
-      blueprint.digest !== snapshot.blueprintDigest ||
-      acceptedBlueprint.blueprint.schema_version !== creation.blueprintSchemaVersion ||
-      acceptedBlueprint.name !== creation.blueprintName ||
-      acceptedBlueprint.digest !== creation.blueprintDigest ||
-      acceptedBlueprint.name !== blueprint.name ||
-      acceptedBlueprint.digest !== blueprint.digest ||
-      !sameRootfs(rootfs, acceptedRootfs)
-    ) {
-      conflict(snapshot.id, 'Snapshot restoration pins disagree with their accepted operation input.')
-    }
-    const versionedVolumes = blueprint.blueprint.provisioning.volumes.filter(
-      volume => volume.type !== 'bind' && volume.versioned,
+    const versionedVolumes = readPins(capsule).blueprint.blueprint.provisioning.volumes.flatMap(volume =>
+      volume.type !== 'bind' && volume.versioned ? [volume] : [],
     )
-    if (
-      (versionedVolumes.length > 0 && operation.providerMutationStartedAt === null) ||
-      (versionedVolumes.length === 0 && operation.providerMutationStartedAt !== null)
-    ) {
+    if ((versionedVolumes.length > 0) !== (operation.providerMutationStartedAt !== null)) {
       conflict(snapshot.id, 'Snapshot provider intent does not agree with its versioned-volume coverage.')
     }
-    const references = rows.flatMap(row => (row.reference === null ? [] : [row]))
-    if (references.length !== versionedVolumes.length) {
-      conflict(snapshot.id, 'Snapshot must retain exactly one reference for every versioned volume and no others.')
-    }
     const seen = new Set<string>()
-    const resources = references.map(row => {
-      const { reference, resource, source } = row
-      if (
-        row.snapshot.id !== snapshot.id ||
-        row.creation?.operationId !== creation.operationId ||
-        row.operation?.id !== operation.id ||
-        !reference ||
-        !resource ||
-        !source
-      ) {
-        conflict(snapshot.id, 'Snapshot contains incomplete or contradictory provider-reference provenance.')
+    const resources = rows.flatMap(({ reference, resource, source }) => {
+      if (reference === null) {
+        return []
       }
       const volume = versionedVolumes.find(candidate => candidate.name === reference.blueprintVolumeName)
-      if (!volume || volume.type === 'bind' || !volume.versioned || seen.has(volume.name)) {
-        conflict(snapshot.id, 'Snapshot contains a duplicate reference or a reference outside versioned storage.')
+      if (!resource || !source || !volume || seen.has(volume.name)) {
+        conflict(snapshot.id, 'Snapshot contains an incomplete, duplicate, or non-versioned provider reference.')
       }
       seen.add(volume.name)
       if (
-        reference.snapshotId !== snapshot.id ||
-        reference.createResourceId !== resource.id ||
-        reference.sourceBranchResourceId !== source.id ||
+        resource.id !== reference.createResourceId ||
         resource.operationId !== operation.id ||
-        resource.sourceBranchResourceId !== source.id ||
-        resource.blueprintVolumeName !== reference.blueprintVolumeName ||
-        resource.provider !== reference.provider ||
-        resource.kind !== reference.kind ||
-        resource.project !== reference.project ||
-        resource.pool !== reference.pool ||
-        resource.sourceVolume !== reference.sourceVolume ||
-        resource.snapshotName !== reference.snapshotName ||
+        resource.sourceResourceId !== source.id ||
+        reference.sourceResourceId !== source.id ||
+        IDENTITY_KEYS.some(key => resource[key] !== reference[key]) ||
         resource.status !== 'created' ||
         resource.failureCode !== null ||
         resource.failureMessage !== null ||
         resource.failureDetails !== null ||
-        source.ownerId !== ownerId ||
-        source.branchId !== snapshot.sourceBranchId ||
+        source.capsuleId !== capsule.id ||
         source.provider !== 'incus' ||
         source.resourceType !== 'zfs_volume' ||
-        source.cleanupPolicy !== 'delete_with_branch' ||
-        source.blueprintVolumeName !== volume.name ||
-        source.createdByOperationId === null
+        source.cleanupPolicy !== 'delete_with_capsule' ||
+        source.blueprintVolumeName !== volume.name
       ) {
         conflict(snapshot.id, 'Snapshot provider reference does not match its successful creation evidence.')
       }
       const metadata = parseVolumeResourceMetadata(source.metadata)
       if (
-        metadata.namespace !== `user-${ownerId}` ||
+        metadata.namespace !== `user-${capsule.ownerId}` ||
         metadata.namespace !== reference.project ||
         metadata.pool !== volume.pool ||
         metadata.pool !== reference.pool ||
@@ -287,22 +166,25 @@ export class CapsuleSnapshotStore<
       ) {
         conflict(snapshot.id, 'Snapshot provider reference does not match its versioned-volume boundary.')
       }
-      return CapsuleSnapshotResourceReferenceSchema.parse({
-        provider: reference.provider,
-        kind: reference.kind,
-        blueprintVolumeName: reference.blueprintVolumeName,
-        sourceBranchResourceId: reference.sourceBranchResourceId,
-        createResourceId: reference.createResourceId,
-        project: reference.project,
-        pool: reference.pool,
-        sourceVolume: reference.sourceVolume,
-        snapshotName: reference.snapshotName,
-      })
+      return [
+        CapsuleSnapshotResourceReferenceSchema.parse({
+          provider: reference.provider,
+          kind: reference.kind,
+          blueprintVolumeName: reference.blueprintVolumeName,
+          sourceResourceId: reference.sourceResourceId,
+          createResourceId: reference.createResourceId,
+          project: reference.project,
+          pool: reference.pool,
+          sourceVolume: reference.sourceVolume,
+          snapshotName: reference.snapshotName,
+        }),
+      ]
     })
+    if (resources.length !== versionedVolumes.length) {
+      conflict(snapshot.id, 'Snapshot must retain exactly one reference for every versioned volume.')
+    }
     return {
       ...snapshot,
-      blueprintPin: blueprint,
-      rootfsImagePin: rootfs,
       resources,
     }
   }

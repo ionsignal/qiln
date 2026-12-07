@@ -7,16 +7,19 @@ import {
   type CapsuleRouteApplicationPin,
   type CapsuleRouteVerificationEvidence,
   type CapsuleTables,
+  type CapsuleTransaction,
 } from '@qiln/core/server'
 import { IncusError } from '../../../../errors'
 import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../../failures'
+import { lockCapsule } from '../../locks'
 import { toJsonObject } from '../../persistence/json'
+import { readPins } from '../../pins'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
-import type { PreviewAdmission, PreviewBranch, PreviewIdentity, PreviewPlan, PreviewRecord } from './types'
+import type { PreviewAdmission, PreviewCapsule, PreviewIdentity, PreviewPlan, PreviewRecord } from './types'
 
-type Transaction<TDatabase extends PostgresJsDatabase> = Parameters<Parameters<TDatabase['transaction']>[0]>[0]
 type PreviewStatus = PreviewRecord['status']
 type SkipReason = Extract<PreviewAdmission, { kind: 'skipped' }>['reason']
+type CapsuleRow = CapsuleTables['capsules']['$inferSelect']
 
 /**
  * Identity columns never change after allocation, and `write` owns `updatedAt`.
@@ -27,7 +30,6 @@ type PreviewUpdate = Partial<
     | 'id'
     | 'ownerId'
     | 'capsuleId'
-    | 'branchId'
     | 'applicationName'
     | 'applicationPin'
     | 'host'
@@ -37,11 +39,6 @@ type PreviewUpdate = Partial<
   >
 >
 
-interface PreviewScope {
-  capsule: { id: string; lifecycleStatus: PreviewBranch['lifecycleStatus'] }
-  branch: { status: PreviewBranch['status']; runtimeIp: string | null }
-}
-
 const NONTERMINAL_OPERATION_STATUSES = [CapsuleOperationStatus.ACCEPTED, CapsuleOperationStatus.RUNNING] as const
 const LIVE: readonly PreviewStatus[] = ['verifying', 'active', 'degraded']
 const APPLYABLE: readonly PreviewStatus[] = ['inactive', ...LIVE]
@@ -49,7 +46,6 @@ const INACTIVATABLE: readonly PreviewStatus[] = ['inactive', 'applying', 'removi
 
 const NO_PENDING = {
   pendingRuntimeIp: null,
-  pendingConfigurationKey: null,
   pendingConfigurationDigest: null,
   pendingConfiguration: null,
   applyIntentAt: null,
@@ -65,7 +61,6 @@ const NO_FAILURE = {
 const INACTIVE: PreviewUpdate = {
   status: 'inactive',
   currentRuntimeIp: null,
-  currentConfigurationKey: null,
   currentConfigurationDigest: null,
   currentConfiguration: null,
   ...NO_PENDING,
@@ -81,18 +76,18 @@ function failure(error: unknown, context: Record<string, unknown>, fallback: str
   return {
     failureCode: failureCodeFromUnknown(error),
     failureMessage: failureMessageFromUnknown(error, fallback),
-    failureDetails: toJsonObject(createFailureDetails(error, context) ?? { context }, 'branch preview failure details'),
+    failureDetails: toJsonObject(createFailureDetails(error, context) ?? { context }, 'preview failure details'),
     failureAt: now,
   }
 }
 
 function notFound(previewId: string): IncusError {
-  return new IncusError('Branch preview was not found.', 'NOT_FOUND', { previewId })
+  return new IncusError('Preview was not found.', 'NOT_FOUND', { previewId })
 }
 
 function assertStatus(preview: PreviewRecord, allowed: readonly PreviewStatus[]): void {
   if (!allowed.includes(preview.status)) {
-    throw new IncusError('Branch preview cannot make this transition from its current status.', 'CONFLICT', {
+    throw new IncusError('Preview cannot make this transition from its current status.', 'CONFLICT', {
       previewId: preview.id,
       status: preview.status,
       allowed,
@@ -105,111 +100,96 @@ function assertPlan(preview: PreviewRecord, plan: PreviewPlan): void {
     preview.id !== plan.previewId ||
     preview.host !== plan.host ||
     preview.providerRouteId !== plan.providerRouteId ||
-    plan.configurationKey !== plan.providerRouteId ||
     digestCapsuleRouteConfiguration(plan.configuration) !== plan.configurationDigest
   ) {
     throw new IncusError('Preview Caddy plan does not match durable preview identity.', 'CONFLICT', {
       previewId: preview.id,
-      branchId: preview.branchId,
+      capsuleId: preview.capsuleId,
       applicationName: preview.applicationName,
     })
   }
 }
 
 /**
- * Durable branch-preview persistence.
+ * Durable capsule-preview persistence.
  *
- * Every write acquires capsule → branch → preview row locks in that order, so it
- * cannot deadlock with capsule or branch lifecycle transitions. Transitions also
+ * Every write acquires the capsule lock before the preview row, so it cannot
+ * deadlock with capsule lifecycle or runtime transitions. Transitions also
  * guard on the observed status and `updatedAt`, so a stale observation never
  * overwrites newer durable state. Status and configuration check constraints
  * reject updates that lack the required pending or current evidence.
  *
  * Provider calls never run inside these transactions.
  */
-export class PreviewStore<
+export class PreviewRepository<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
   TTables extends CapsuleTables = CapsuleTables,
 > {
   constructor(private readonly persistence: CapsulePersistence<TDatabase, TTables>) {}
 
-  public async branches(): Promise<PreviewBranch[]> {
-    const { capsules, capsuleBranches, capsuleOperations } = this.persistence.tables
+  public async capsules(): Promise<PreviewCapsule[]> {
+    const { capsules, capsuleOperations } = this.persistence.tables
     const db = this.persistence.db
-    const [branches, operations] = await Promise.all([
+    const [rows, operations] = await Promise.all([
       db
         .select({
-          id: capsuleBranches.id,
-          ownerId: capsuleBranches.ownerId,
-          capsuleId: capsuleBranches.capsuleId,
-          name: capsuleBranches.name,
-          status: capsuleBranches.status,
-          runtimeIp: capsuleBranches.runtimeIp,
+          id: capsules.id,
+          ownerId: capsules.ownerId,
           lifecycleStatus: capsules.lifecycleStatus,
+          runtimeStatus: capsules.runtimeStatus,
+          runtimeIp: capsules.runtimeIp,
         })
-        .from(capsuleBranches)
-        .innerJoin(capsules, eq(capsules.id, capsuleBranches.capsuleId))
-        .orderBy(asc(capsuleBranches.ownerId), asc(capsuleBranches.id)),
+        .from(capsules)
+        .orderBy(asc(capsules.ownerId), asc(capsules.id)),
       db
         .select({ capsuleId: capsuleOperations.capsuleId })
         .from(capsuleOperations)
         .where(inArray(capsuleOperations.status, NONTERMINAL_OPERATION_STATUSES)),
     ])
     const blocked = new Set(operations.map(operation => operation.capsuleId))
-    return branches.map(branch => ({ ...branch, operationBlocked: blocked.has(branch.capsuleId) }))
+    return rows.map(row => ({ ...row, operationBlocked: blocked.has(row.id) }))
   }
 
   public async previews(): Promise<PreviewRecord[]> {
-    const previews = this.persistence.tables.capsuleBranchPreviews
+    const previews = this.persistence.tables.capsulePreviews
     return await this.persistence.db
       .select()
       .from(previews)
-      .orderBy(asc(previews.ownerId), asc(previews.branchId), asc(previews.applicationName))
+      .orderBy(asc(previews.ownerId), asc(previews.capsuleId), asc(previews.applicationName))
   }
 
-  public async branch(branchId: string) {
-    const branches = this.persistence.tables.capsuleBranches
-    const [branch] = await this.persistence.db
-      .select({
-        id: branches.id,
-        ownerId: branches.ownerId,
-        capsuleId: branches.capsuleId,
-        name: branches.name,
-        isRootBranch: branches.isRootBranch,
-        blueprintName: branches.blueprintName,
-        blueprintDigest: branches.blueprintDigest,
-        cpu: branches.cpu,
-        memory: branches.memory,
-        resourceInventoryDigest: branches.resourceInventoryDigest,
-      })
-      .from(branches)
-      .where(eq(branches.id, branchId))
+  public async pins(capsuleId: string) {
+    const capsules = this.persistence.tables.capsules
+    const [capsule] = await this.persistence.db
+      .select({ id: capsules.id, blueprintPin: capsules.blueprintPin, rootfsImagePin: capsules.rootfsImagePin })
+      .from(capsules)
+      .where(eq(capsules.id, capsuleId))
       .limit(1)
-    if (!branch) {
-      throw new IncusError('Preview branch was not found.', 'NOT_FOUND', { branchId })
+    if (!capsule) {
+      throw new IncusError('Preview capsule was not found.', 'NOT_FOUND', { capsuleId })
     }
-    return branch
+    return readPins(capsule)
   }
 
   /**
-   * Allocates preview identity under the capsule and branch locks. Application,
-   * hostname, and provider route identity cannot be rewritten after allocation.
-   * Expected eligibility changes skip allocation without classifying an existing
+   * Allocates preview identity under the capsule lock. Application, hostname,
+   * and provider route identity cannot be rewritten after allocation. Expected
+   * eligibility changes skip allocation without classifying an existing
    * preview as uncertain.
    */
   public async ensure(
-    branch: PreviewBranch,
+    capsule: PreviewCapsule,
     application: CapsuleRouteApplicationPin,
     identity: PreviewIdentity,
   ): Promise<PreviewAdmission> {
     const pin = verifyCapsuleRouteApplicationPin(application)
-    const previews = this.persistence.tables.capsuleBranchPreviews
+    const previews = this.persistence.tables.capsulePreviews
     return await this.persistence.db.transaction(async (tx): Promise<PreviewAdmission> => {
-      const scope = await this.lockBranch(tx, branch.ownerId, branch.capsuleId, branch.id)
+      const locked = await lockCapsule<TDatabase>(tx, this.persistence.tables, capsule.ownerId, capsule.id)
       const [existing] = await tx
         .select()
         .from(previews)
-        .where(and(eq(previews.branchId, branch.id), eq(previews.applicationName, pin.application.name)))
+        .where(and(eq(previews.capsuleId, capsule.id), eq(previews.applicationName, pin.application.name)))
         .for('update')
         .limit(1)
       if (
@@ -218,17 +198,13 @@ export class PreviewStore<
           existing.providerRouteId !== identity.providerRouteId ||
           verifyCapsuleRouteApplicationPin(existing.applicationPin).digest !== pin.digest)
       ) {
-        throw new IncusError(
-          'Existing branch preview identity conflicts with historical branch provenance.',
-          'CONFLICT',
-          {
-            previewId: existing.id,
-            branchId: branch.id,
-            applicationName: pin.application.name,
-          },
-        )
+        throw new IncusError('Existing preview identity conflicts with the capsule pins.', 'CONFLICT', {
+          previewId: existing.id,
+          capsuleId: capsule.id,
+          applicationName: pin.application.name,
+        })
       }
-      const reason = await this.skipReason(tx, scope, branch.runtimeIp, existing)
+      const reason = await this.skipReason(tx, locked, capsule.runtimeIp, existing)
       if (reason) {
         return { kind: 'skipped', reason }
       }
@@ -238,54 +214,47 @@ export class PreviewStore<
       const [created] = await tx
         .insert(previews)
         .values({
-          ownerId: branch.ownerId,
-          capsuleId: branch.capsuleId,
-          branchId: branch.id,
+          ownerId: capsule.ownerId,
+          capsuleId: capsule.id,
           applicationName: pin.application.name,
           applicationPin: pin,
           host: identity.host,
           providerRouteId: identity.providerRouteId,
         })
         .returning()
-      if (!created) {
-        throw new IncusError('Failed to create durable branch preview state.', 'API_ERROR', {
-          branchId: branch.id,
-          applicationName: pin.application.name,
-        })
-      }
       return { kind: 'proceed', preview: created }
     })
   }
 
   /**
-   * Returns every preview of the branch so the caller can withdraw routes that
+   * Returns every preview of the capsule so the caller can withdraw routes that
    * were already marked by an earlier request.
    */
-  public async withdraw(ownerId: string, capsuleId: string, branchId: string): Promise<PreviewRecord[]> {
-    const previews = this.persistence.tables.capsuleBranchPreviews
+  public async withdraw(ownerId: string, capsuleId: string): Promise<PreviewRecord[]> {
+    const previews = this.persistence.tables.capsulePreviews
     return await this.persistence.db.transaction(async tx => {
-      await this.lockBranch(tx, ownerId, capsuleId, branchId)
+      await lockCapsule<TDatabase>(tx, this.persistence.tables, ownerId, capsuleId)
       const now = new Date()
       await tx
         .update(previews)
         .set({ withdrawalRequestedAt: now, updatedAt: now })
-        .where(and(eq(previews.branchId, branchId), isNull(previews.withdrawalRequestedAt)))
+        .where(and(eq(previews.capsuleId, capsuleId), isNull(previews.withdrawalRequestedAt)))
       return await tx
         .select()
         .from(previews)
-        .where(eq(previews.branchId, branchId))
+        .where(eq(previews.capsuleId, capsuleId))
         .orderBy(asc(previews.applicationName), asc(previews.id))
     })
   }
 
-  public async resume(ownerId: string, capsuleId: string, branchId: string): Promise<void> {
-    const previews = this.persistence.tables.capsuleBranchPreviews
+  public async resume(ownerId: string, capsuleId: string): Promise<void> {
+    const previews = this.persistence.tables.capsulePreviews
     await this.persistence.db.transaction(async tx => {
-      await this.lockBranch(tx, ownerId, capsuleId, branchId)
+      await lockCapsule<TDatabase>(tx, this.persistence.tables, ownerId, capsuleId)
       await tx
         .update(previews)
         .set({ withdrawalRequestedAt: null, updatedAt: new Date() })
-        .where(and(eq(previews.branchId, branchId), isNotNull(previews.withdrawalRequestedAt)))
+        .where(and(eq(previews.capsuleId, capsuleId), isNotNull(previews.withdrawalRequestedAt)))
     })
   }
 
@@ -296,10 +265,9 @@ export class PreviewStore<
    */
   public async apply(id: string, plan: PreviewPlan): Promise<PreviewAdmission> {
     return await this.persistence.db.transaction(async (tx): Promise<PreviewAdmission> => {
-      const scope = await this.lock(tx, id)
-      const { preview } = scope
+      const { capsule, preview } = await this.lock(tx, id)
       assertPlan(preview, plan)
-      const reason = await this.skipReason(tx, scope, plan.runtimeIp, preview)
+      const reason = await this.skipReason(tx, capsule, plan.runtimeIp, preview)
       if (reason) {
         return { kind: 'skipped', reason }
       }
@@ -310,7 +278,6 @@ export class PreviewStore<
         preview: await this.write(tx, preview, now, {
           status: 'applying',
           pendingRuntimeIp: plan.runtimeIp,
-          pendingConfigurationKey: plan.configurationKey,
           pendingConfigurationDigest: plan.configurationDigest,
           pendingConfiguration: plan.configuration,
           applyIntentAt: now,
@@ -325,7 +292,6 @@ export class PreviewStore<
     return this.transition(id, ['applying'], (preview, now) => ({
       status: 'verifying',
       currentRuntimeIp: preview.pendingRuntimeIp,
-      currentConfigurationKey: preview.pendingConfigurationKey,
       currentConfigurationDigest: preview.pendingConfigurationDigest,
       currentConfiguration: preview.pendingConfiguration,
       ...NO_PENDING,
@@ -348,7 +314,7 @@ export class PreviewStore<
             verificationIntentAt: now,
             verificationEvidence: null,
             verifiedAt: null,
-            ...failure(error, context, 'Branch preview Caddy application was rejected.', now),
+            ...failure(error, context, 'Preview Caddy application was rejected.', now),
           },
     )
   }
@@ -368,7 +334,7 @@ export class PreviewStore<
       verificationEvidence: null,
       verifiedAt: null,
       removeIntentAt: null,
-      ...failure(error, context, 'Branch preview Caddy removal was rejected.', now),
+      ...failure(error, context, 'Preview Caddy removal was rejected.', now),
     }))
   }
 
@@ -379,15 +345,11 @@ export class PreviewStore<
   public active(id: string, evidence: CapsuleRouteVerificationEvidence): Promise<PreviewRecord> {
     return this.transition(id, ['verifying', 'degraded'], preview => {
       if (preview.currentConfigurationDigest !== evidence.configurationDigest) {
-        throw new IncusError(
-          'Branch preview verification evidence does not match its current configuration.',
-          'CONFLICT',
-          {
-            previewId: id,
-            expectedConfigurationDigest: preview.currentConfigurationDigest,
-            actualConfigurationDigest: evidence.configurationDigest,
-          },
-        )
+        throw new IncusError('Preview verification evidence does not match its current configuration.', 'CONFLICT', {
+          previewId: id,
+          expectedConfigurationDigest: preview.currentConfigurationDigest,
+          actualConfigurationDigest: evidence.configurationDigest,
+        })
       }
       return {
         status: 'active',
@@ -404,7 +366,7 @@ export class PreviewStore<
       verificationIntentAt: now,
       verificationEvidence: null,
       verifiedAt: null,
-      ...failure(error, context, 'Branch preview verification failed.', now),
+      ...failure(error, context, 'Preview verification failed.', now),
     }))
   }
 
@@ -430,7 +392,7 @@ export class PreviewStore<
       const now = new Date()
       const record = await this.write(tx, preview, now, {
         status: 'cleanup_required',
-        ...failure(error, context, 'Branch preview requires manual cleanup.', now),
+        ...failure(error, context, 'Preview requires manual cleanup.', now),
       })
       return { preview: record, changed: true }
     })
@@ -450,12 +412,12 @@ export class PreviewStore<
   }
 
   private async write(
-    tx: Transaction<TDatabase>,
+    tx: CapsuleTransaction<TDatabase>,
     preview: PreviewRecord,
     now: Date,
     update: PreviewUpdate,
   ): Promise<PreviewRecord> {
-    const previews = this.persistence.tables.capsuleBranchPreviews
+    const previews = this.persistence.tables.capsulePreviews
     const [record] = await tx
       .update(previews)
       .set({ ...update, updatedAt: now })
@@ -464,7 +426,7 @@ export class PreviewStore<
       )
       .returning()
     if (!record) {
-      throw new IncusError('Branch preview changed during its transition.', 'CONFLICT', {
+      throw new IncusError('Preview changed during its transition.', 'CONFLICT', {
         previewId: preview.id,
         from: preview.status,
         to: update.status,
@@ -478,8 +440,8 @@ export class PreviewStore<
    * candidate cannot proceed after an operation takes ownership of the capsule.
    */
   private async skipReason(
-    tx: Transaction<TDatabase>,
-    scope: PreviewScope,
+    tx: CapsuleTransaction<TDatabase>,
+    capsule: CapsuleRow,
     runtimeIp: string | null,
     preview?: PreviewRecord,
   ): Promise<SkipReason | null> {
@@ -487,17 +449,15 @@ export class PreviewStore<
     const [operation] = await tx
       .select({ id: operations.id })
       .from(operations)
-      .where(
-        and(eq(operations.capsuleId, scope.capsule.id), inArray(operations.status, NONTERMINAL_OPERATION_STATUSES)),
-      )
+      .where(and(eq(operations.capsuleId, capsule.id), inArray(operations.status, NONTERMINAL_OPERATION_STATUSES)))
       .limit(1)
     if (operation) {
       return 'operation_blocked'
     }
-    if (scope.capsule.lifecycleStatus !== 'active') {
+    if (capsule.lifecycleStatus !== 'active') {
       return 'lifecycle_changed'
     }
-    if (scope.branch.status !== 'online' || runtimeIp === null || scope.branch.runtimeIp !== runtimeIp) {
+    if (capsule.runtimeStatus !== 'online' || runtimeIp === null || capsule.runtimeIp !== runtimeIp) {
       return 'runtime_changed'
     }
     if (preview?.withdrawalRequestedAt) {
@@ -507,67 +467,28 @@ export class PreviewStore<
   }
 
   /**
-   * Discovers the parent rows with an unlocked identity read, then locks capsule
-   * → branch → preview. Identity columns are immutable, so the locked row cannot
-   * disagree with the parents that were locked for it.
+   * Discovers the owning capsule with an unlocked identity read, then locks
+   * capsule → preview. Identity columns are immutable, so the locked row cannot
+   * disagree with the capsule that was locked for it.
    */
-  private async lock(tx: Transaction<TDatabase>, id: string): Promise<PreviewScope & { preview: PreviewRecord }> {
-    const previews = this.persistence.tables.capsuleBranchPreviews
+  private async lock(
+    tx: CapsuleTransaction<TDatabase>,
+    id: string,
+  ): Promise<{ capsule: CapsuleRow; preview: PreviewRecord }> {
+    const previews = this.persistence.tables.capsulePreviews
     const [identity] = await tx
-      .select({ ownerId: previews.ownerId, capsuleId: previews.capsuleId, branchId: previews.branchId })
+      .select({ ownerId: previews.ownerId, capsuleId: previews.capsuleId })
       .from(previews)
       .where(eq(previews.id, id))
       .limit(1)
     if (!identity) {
       throw notFound(id)
     }
-    const scope = await this.lockBranch(tx, identity.ownerId, identity.capsuleId, identity.branchId)
+    const capsule = await lockCapsule<TDatabase>(tx, this.persistence.tables, identity.ownerId, identity.capsuleId)
     const [preview] = await tx.select().from(previews).where(eq(previews.id, id)).for('update').limit(1)
     if (!preview) {
       throw notFound(id)
     }
-    return { ...scope, preview }
-  }
-
-  private async lockBranch(
-    tx: Transaction<TDatabase>,
-    ownerId: string,
-    capsuleId: string,
-    branchId: string,
-  ): Promise<PreviewScope> {
-    const { capsules, capsuleBranches } = this.persistence.tables
-    const [capsule] = await tx
-      .select({ id: capsules.id, lifecycleStatus: capsules.lifecycleStatus })
-      .from(capsules)
-      .where(and(eq(capsules.id, capsuleId), eq(capsules.ownerId, ownerId)))
-      .for('update')
-      .limit(1)
-    if (!capsule) {
-      throw new IncusError('Preview capsule was not found or access was denied.', 'NOT_FOUND', {
-        ownerId,
-        capsuleId,
-        branchId,
-      })
-    }
-    const [branch] = await tx
-      .select({ status: capsuleBranches.status, runtimeIp: capsuleBranches.runtimeIp })
-      .from(capsuleBranches)
-      .where(
-        and(
-          eq(capsuleBranches.id, branchId),
-          eq(capsuleBranches.ownerId, ownerId),
-          eq(capsuleBranches.capsuleId, capsuleId),
-        ),
-      )
-      .for('update')
-      .limit(1)
-    if (!branch) {
-      throw new IncusError('Preview branch was not found or access was denied.', 'NOT_FOUND', {
-        ownerId,
-        capsuleId,
-        branchId,
-      })
-    }
-    return { capsule, branch }
+    return { capsule, preview }
   }
 }

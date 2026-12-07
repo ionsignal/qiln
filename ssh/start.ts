@@ -43,7 +43,7 @@ export async function startSsh(
               maxRelays: gatewayConfig.maxRelays,
               authenticationTimeoutMs: gatewayConfig.authenticationTimeoutMs,
               channelOpenTimeoutMs: gatewayConfig.channelOpenTimeoutMs,
-              branchDialTimeoutMs: gatewayConfig.branchDialTimeoutMs,
+              capsuleDialTimeoutMs: gatewayConfig.capsuleDialTimeoutMs,
               onDiagnostic: event => {
                 const parsed = SshGatewayDiagnosticSchema.safeParse(event)
                 if (!parsed.success) {

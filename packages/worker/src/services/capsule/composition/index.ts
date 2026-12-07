@@ -1,10 +1,10 @@
 import { CapsuleService } from '../facade'
 import { CapsuleRuntimeReconciliationCoordinator } from '../reconciliation'
-import { CapsuleBranchProvenance } from '../branch/provenance'
-import { CapsuleBranchEventPublisher } from '../events/branch'
-import { CapsuleLifecycleEventPublisher } from '../events/lifecycle'
-import { CapsuleOperationEventPublisher } from '../events/operation'
-import { CapsulePreviewEventPublisher } from '../events/preview'
+import {
+  CapsuleOperationEventPublisher,
+  CapsulePreviewEventPublisher,
+  CapsuleStateEventPublisher,
+} from '../events'
 import { CapsuleOperationAbandonmentCoordinator } from '../operations/abandonment/coordinator'
 import { CapsuleOperationAbandonmentHandlerRegistry } from '../operations/abandonment/handler'
 import { CapsuleOperationReader } from '../operations/shared/operationReader'
@@ -13,10 +13,10 @@ import { CapsuleReadService } from '../read/service'
 import { CapsuleReadStore } from '../read/store'
 import { PreviewUrl } from '../read/url'
 import { PreviewGate } from '../routing/preview/gate'
-import { composeBranchCapability } from './branch'
 import { composeCapsuleCreateCapability } from './create'
 import { composeDestroyCapability } from './destroy'
 import { composeRoutingCapability } from './routing'
+import { composeRuntimeCapability } from './runtime'
 import { composeCreateSnapshotCapability, composeSnapshotCapability } from './snapshot'
 import type { CaddyClient } from '../../../caddy'
 import type { WorkerRoutingConfig } from '../../../types'
@@ -62,12 +62,10 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
   const operationSteps = new CapsuleOperationStepStore(options.persistence)
   const previewGate = new PreviewGate(options.persistence)
   const operationEvents = new CapsuleOperationEventPublisher(options.channel)
-  const lifecycleEvents = new CapsuleLifecycleEventPublisher(options.channel)
-  const branchEvents = new CapsuleBranchEventPublisher(options.channel)
+  const stateEvents = new CapsuleStateEventPublisher(options.channel)
   const previewEvents = new CapsulePreviewEventPublisher(options.channel)
   const read = new CapsuleReadService(
     new CapsuleReadStore(options.persistence),
-    new CapsuleBranchProvenance(options.persistence),
     new PreviewUrl(options.routing.publicOrigin),
   )
   const route = composeRoutingCapability({
@@ -86,8 +84,7 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     operationReader,
     operationSteps,
     operationEvents,
-    lifecycleEvents,
-    branchEvents,
+    stateEvents,
   })
   const destroy = composeDestroyCapability({
     persistence: options.persistence,
@@ -99,8 +96,7 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     supervisor: options.supervisor,
     operationSteps,
     operationEvents,
-    lifecycleEvents,
-    branchEvents,
+    stateEvents,
     previewGate,
   })
   const createSnapshot = composeCreateSnapshotCapability({
@@ -110,28 +106,26 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     supervisor: options.supervisor,
     operationSteps,
     operationEvents,
-    lifecycleEvents,
-    branchEvents,
+    stateEvents,
     previewGate,
   })
   const snapshot = composeSnapshotCapability({
     persistence: options.persistence,
   })
-  const branch = composeBranchCapability({
+  const runtime = composeRuntimeCapability({
     persistence: options.persistence,
     incus: options.incus,
     channel: options.channel,
     project: options.project,
     supervisor: options.supervisor,
-    operationReader,
     operationSteps,
     operationEvents,
-    branchEvents,
+    stateEvents,
     previews: route.preview,
     previewGate,
   })
   const reconciliation = new CapsuleRuntimeReconciliationCoordinator({
-    branch: branch.service,
+    runtime: runtime.reconciler,
     preview: route.preview,
     intervalMs: options.routing.reconcileIntervalMs ?? DEFAULT_RUNTIME_RECONCILE_INTERVAL_MS,
   })
@@ -139,7 +133,7 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     create.abandonment,
     destroy.abandonment,
     createSnapshot.abandonment,
-    ...branch.abandonment,
+    ...runtime.abandonment,
   ])
   const abandonmentCoordinator = new CapsuleOperationAbandonmentCoordinator({
     reader: operationReader,
@@ -151,9 +145,9 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     create: create.submission,
     destroy: destroy.submission,
     createSnapshot: createSnapshot.submission,
-    start: branch.start,
-    stop: branch.stop,
-    branch: branch.service,
+    start: runtime.start,
+    stop: runtime.stop,
+    runtime: runtime.reconciler,
     read,
     snapshot,
     preview: route.preview,

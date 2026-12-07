@@ -133,7 +133,7 @@ export function digestSshAuthorizedKeysBytes(bytes: Uint8Array): `sha256:${strin
 }
 
 /**
- * Encodes the exact bytes written to a branch authorized-keys file.
+ * Encodes the exact bytes written to a capsule authorized-keys file.
  *
  * An empty key set is represented by zero bytes. Every non-empty line is
  * terminated by one LF byte, including the final line.
@@ -155,7 +155,6 @@ const SshAuthorizedKeysSyncRequestFieldsSchema = z
   .object({
     ownerId: z.uuid(),
     capsuleId: z.uuid(),
-    branchId: z.uuid(),
     keyLines: z.array(SshCanonicalAuthorizedKeyLineSchema),
     digest: SshAuthorizedKeysDigestSchema,
   })
@@ -209,14 +208,12 @@ export type SshAuthorizedKeysSyncHandler = (
 export function createSshAuthorizedKeysSyncRequest(input: {
   ownerId: string
   capsuleId: string
-  branchId: string
   keyLines: readonly string[]
 }): SshAuthorizedKeysSyncRequest {
   const encoded = encodeSshAuthorizedKeys(input.keyLines)
   return SshAuthorizedKeysSyncRequestSchema.parse({
     ownerId: input.ownerId,
     capsuleId: input.capsuleId,
-    branchId: input.branchId,
     keyLines: encoded.keyLines,
     digest: encoded.digest,
   })

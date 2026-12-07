@@ -1,24 +1,21 @@
 import { z } from 'zod'
 import { CapsuleActorReferenceSchema } from './actor'
-import { CapsuleBranchNameSchema } from './branch'
+import { CapsuleNameSchema } from './state'
 
 /**
- * Durable control-plane mutation types for a capsule aggregate.
+ * Durable control-plane mutation types for a capsule.
  *
- * `create` initializes the capsule aggregate and its root editable branch.
- * `snapshot_create` creates immutable committed capsule history from one
- * durably fenced source branch.
- *
- * `branch_start` and `branch_stop` coordinate runtime changes for one existing
- * editable branch. Their immutable target belongs to the branch-runtime
- * operation extension, and both use the capsule-wide nonterminal fence.
+ * `create` initializes the capsule. `snapshot_create` creates immutable
+ * committed history from one durably fenced capsule. `start` and `stop`
+ * coordinate the runtime of an existing capsule. All operations share the
+ * capsule-wide nonterminal fence.
  */
 export const CapsuleOperationType = {
   CREATE: 'create',
   DESTROY: 'destroy',
   SNAPSHOT_CREATE: 'snapshot_create',
-  BRANCH_START: 'branch_start',
-  BRANCH_STOP: 'branch_stop',
+  START: 'start',
+  STOP: 'stop',
 } as const
 
 export type CapsuleOperationTypeValue = (typeof CapsuleOperationType)[keyof typeof CapsuleOperationType]
@@ -27,8 +24,8 @@ export const CapsuleOperationTypeValues = [
   CapsuleOperationType.CREATE,
   CapsuleOperationType.DESTROY,
   CapsuleOperationType.SNAPSHOT_CREATE,
-  CapsuleOperationType.BRANCH_START,
-  CapsuleOperationType.BRANCH_STOP,
+  CapsuleOperationType.START,
+  CapsuleOperationType.STOP,
 ] as const
 
 export const CapsuleOperationTypeSchema = z.enum(CapsuleOperationTypeValues)
@@ -38,7 +35,7 @@ export const CapsuleOperationTypeSchema = z.enum(CapsuleOperationTypeValues)
  *
  * A nonterminal operation is never resumed after Worker process loss. The
  * Worker either safely classifies it as failed before provider intent or marks
- * the affected domain state cleanup_required when provider state is uncertain.
+ * the capsule cleanup_required when provider state is uncertain.
  */
 export const CapsuleOperationStatus = {
   ACCEPTED: 'accepted',
@@ -139,8 +136,7 @@ export const CapsuleOperationReceiptSchema = z
 
 export const CapsuleCreateReceiptSchema = CapsuleOperationReceiptSchema.extend({
   operationType: z.literal(CapsuleOperationType.CREATE),
-  rootBranchId: z.uuid(),
-  rootBranchName: CapsuleBranchNameSchema,
+  name: CapsuleNameSchema,
 }).strict()
 
 export const CapsuleDestroyReceiptSchema = CapsuleOperationReceiptSchema.extend({
@@ -148,28 +144,20 @@ export const CapsuleDestroyReceiptSchema = CapsuleOperationReceiptSchema.extend(
 }).strict()
 
 /**
- * Receipt for durable branch-start acceptance or replay.
- *
- * The branch name is acceptance-time evidence. The UUID identifies the target;
- * receipt delivery does not imply that runtime or access coordination
- * finished.
+ * Receipt for durable start acceptance or replay. Delivery does not imply that
+ * runtime or access coordination finished.
  */
-export const CapsuleBranchStartReceiptSchema = CapsuleOperationReceiptSchema.extend({
-  operationType: z.literal(CapsuleOperationType.BRANCH_START),
-  branchId: z.uuid(),
-  branchName: CapsuleBranchNameSchema,
+export const CapsuleStartReceiptSchema = CapsuleOperationReceiptSchema.extend({
+  operationType: z.literal(CapsuleOperationType.START),
 }).strict()
 
 /**
- * Receipt for durable branch-stop acceptance or replay.
- *
- * Acceptance does not imply that SSH relays, previews, or the branch runtime
- * have stopped. Consumers must read authoritative operation and branch state.
+ * Receipt for durable stop acceptance or replay. Acceptance does not imply that
+ * SSH relays, previews, or the runtime have stopped. Consumers must read
+ * authoritative operation and capsule state.
  */
-export const CapsuleBranchStopReceiptSchema = CapsuleOperationReceiptSchema.extend({
-  operationType: z.literal(CapsuleOperationType.BRANCH_STOP),
-  branchId: z.uuid(),
-  branchName: CapsuleBranchNameSchema,
+export const CapsuleStopReceiptSchema = CapsuleOperationReceiptSchema.extend({
+  operationType: z.literal(CapsuleOperationType.STOP),
 }).strict()
 
 /**
@@ -177,8 +165,6 @@ export const CapsuleBranchStopReceiptSchema = CapsuleOperationReceiptSchema.exte
  */
 export const CapsuleSnapshotCreateReceiptSchema = CapsuleOperationReceiptSchema.extend({
   operationType: z.literal(CapsuleOperationType.SNAPSHOT_CREATE),
-  sourceBranchId: z.uuid(),
-  sourceBranchName: CapsuleBranchNameSchema,
 }).strict()
 
 /**
@@ -200,9 +186,6 @@ export const CapsuleOperationFailureSchema = z
  *
  * Actor provenance identifies the principal that authored the operation and is
  * intentionally distinct from capsule ownership.
- *
- * Operation-specific domain references are exposed through operation-specific
- * receipts and domain reads rather than through this shared summary.
  */
 export const CapsuleOperationSummarySchema = z
   .object({
@@ -226,8 +209,8 @@ export type CapsuleDestroyOptionsInput = z.input<typeof CapsuleDestroyOptionsSch
 export type CapsuleDestroyOptions = z.output<typeof CapsuleDestroyOptionsSchema>
 export type CapsuleOperationReceipt = z.infer<typeof CapsuleOperationReceiptSchema>
 export type CapsuleCreateReceipt = z.infer<typeof CapsuleCreateReceiptSchema>
-export type CapsuleBranchStartReceipt = z.infer<typeof CapsuleBranchStartReceiptSchema>
-export type CapsuleBranchStopReceipt = z.infer<typeof CapsuleBranchStopReceiptSchema>
+export type CapsuleStartReceipt = z.infer<typeof CapsuleStartReceiptSchema>
+export type CapsuleStopReceipt = z.infer<typeof CapsuleStopReceiptSchema>
 export type CapsuleDestroyReceipt = z.infer<typeof CapsuleDestroyReceiptSchema>
 export type CapsuleSnapshotCreateReceipt = z.infer<typeof CapsuleSnapshotCreateReceiptSchema>
 export type CapsuleOperationFailure = z.infer<typeof CapsuleOperationFailureSchema>

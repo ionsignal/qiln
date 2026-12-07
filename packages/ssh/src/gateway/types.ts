@@ -25,7 +25,7 @@ export interface SshGatewayConfig {
   maxRelays: number
   authenticationTimeoutMs: number
   channelOpenTimeoutMs: number
-  branchDialTimeoutMs: number
+  capsuleDialTimeoutMs: number
   onDiagnostic?: (diagnostic: SshGatewayDiagnostic) => void | Promise<void>
 }
 

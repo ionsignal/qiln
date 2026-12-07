@@ -28,7 +28,7 @@ export class SnapshotProvider {
     if (data.status !== 'Stopped') {
       throw new IncusError('Snapshot source runtime is not positively confirmed offline.', 'CONFLICT', {
         operationId: input.operationId,
-        branchId: input.sourceBranchId,
+        capsuleId: input.capsuleId,
         providerStatus: data.status,
       })
     }

@@ -13,8 +13,8 @@ export interface CapsuleOperationTransitionInput {
  * Maps a committed base-operation record into the narrow identity used by
  * invalidation publishers and operation-specific repository results.
  *
- * Operation-specific branch, snapshot, route, and promotion references belong
- * to their extension tables and domain-result projections.
+ * Operation-specific snapshot, route, and promotion references belong to their
+ * extension tables and domain-result projections.
  *
  * Callers remain responsible for choosing the operation type and committed
  * status. This helper performs no lifecycle policy, database work, or event

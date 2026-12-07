@@ -27,7 +27,6 @@ export function createDatabase(connectionString: string) {
     tables: {
       users,
       capsules: capsuleTables.capsules,
-      capsuleBranches: capsuleTables.capsuleBranches,
       capsuleOperations: capsuleTables.capsuleOperations,
       ...sshTables,
     },

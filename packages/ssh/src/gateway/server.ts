@@ -139,7 +139,7 @@ function validateGatewayConfig(config: SshGatewayConfig): void {
   assertPositiveSafeInteger(config.maxRelays, 'SSH gateway max relays')
   assertPositiveSafeInteger(config.authenticationTimeoutMs, 'SSH gateway authentication timeout')
   assertPositiveSafeInteger(config.channelOpenTimeoutMs, 'SSH gateway channel-open timeout')
-  assertPositiveSafeInteger(config.branchDialTimeoutMs, 'SSH gateway branch-dial timeout')
+  assertPositiveSafeInteger(config.capsuleDialTimeoutMs, 'SSH gateway capsule-dial timeout')
 
   if (config.maxRelays > config.maxConnections) {
     throw new RangeError('SSH gateway max relays cannot exceed max incoming connections.')
@@ -164,7 +164,7 @@ function validateGatewayConfig(config: SshGatewayConfig): void {
  * Fail-closed ssh2 gateway for one SSH authority process.
  *
  * The outer SSH connection terminates here. The accepted shell channel carries
- * the untouched inner SSH byte stream to exactly one policy-authorized branch
+ * the untouched inner SSH byte stream to exactly one policy-authorized capsule
  * destination.
  */
 export class QilnSshGateway {
@@ -190,7 +190,7 @@ export class QilnSshGateway {
   ) {
     validateGatewayConfig(config)
     const tombstoneTtlMs =
-      config.authenticationTimeoutMs + config.channelOpenTimeoutMs + config.branchDialTimeoutMs + 60_000
+      config.authenticationTimeoutMs + config.channelOpenTimeoutMs + config.capsuleDialTimeoutMs + 60_000
     this.registry = new SshRelayRegistry({
       maxRelays: config.maxRelays,
       maxTombstones: Math.max(config.maxConnections * 2, config.maxRelays * 4),
@@ -736,7 +736,7 @@ export class QilnSshGateway {
       this.report({ stage, outcome: 'succeeded' }, state)
       stage = 'dial'
       this.report({ stage, outcome: 'started' }, state)
-      const upstream = await this.dialBranch(id, activation, state)
+      const upstream = await this.dialCapsule(id, activation, state)
       this.report({ stage, outcome: 'succeeded' }, state)
       stage = 'pipe'
       this.report({ stage, outcome: 'started' }, state)
@@ -762,7 +762,7 @@ export class QilnSshGateway {
     }
   }
 
-  private async dialBranch(
+  private async dialCapsule(
     relayId: string,
     activation: SshRelayActivationOutput,
     state: GatewayConnectionState,
@@ -805,7 +805,7 @@ export class QilnSshGateway {
       let settled = false
       const timeout = setTimeout(() => {
         finish(new RelayError('dial_timeout'))
-      }, this.config.branchDialTimeoutMs)
+      }, this.config.capsuleDialTimeoutMs)
       const finish = (error?: Error) => {
         if (settled) {
           return

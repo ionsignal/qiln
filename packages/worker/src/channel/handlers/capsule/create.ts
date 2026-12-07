@@ -18,7 +18,7 @@ export function registerCapsuleCreateHandler(worker: QilnWorkerRuntime): void {
       return await worker.capsule.create.submit({
         ownerId: input.target.id,
         actor: input.actor,
-        rootBranchName: input.rootBranchName,
+        name: input.name,
         idempotencyKey: input.idempotencyKey,
         blueprintName: input.blueprintName,
         blueprintDigest: input.blueprintDigest,

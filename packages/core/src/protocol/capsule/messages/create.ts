@@ -5,8 +5,8 @@ import {
   DEFAULT_CAPSULE_BLUEPRINT_NAME,
 } from '../../../schemas/blueprint'
 import { CapsuleActorReferenceSchema } from '../../../schemas/capsule/actor'
-import { CapsuleBranchNameSchema } from '../../../schemas/capsule/branch'
 import { CapsuleCreateReceiptSchema, CapsuleOperationIdempotencyKeySchema } from '../../../schemas/capsule/operations'
+import { CapsuleNameSchema } from '../../../schemas/capsule/state'
 import { TargetOwnerSchema, TargetType } from '../targets'
 import { defineCapsuleCommand } from '../definitions'
 import type { input, output } from 'zod'
@@ -15,7 +15,7 @@ import type { CapsuleCommandDefinition } from '../definitions'
 const CAPSULE_CREATE_ACCEPTANCE_TIMEOUT_MS = 15_000
 
 /**
- * Creates a durable capsule aggregate and its root editable branch.
+ * Creates a durable capsule from a reviewed Blueprint.
  *
  * The command returns only after durable operation acceptance. Provider
  * provisioning continues under the Worker operation supervisor.
@@ -35,7 +35,7 @@ export const CapsuleCreateInputSchema = z
   .object({
     target: TargetOwnerSchema,
     actor: CapsuleActorReferenceSchema,
-    rootBranchName: CapsuleBranchNameSchema,
+    name: CapsuleNameSchema,
     idempotencyKey: CapsuleOperationIdempotencyKeySchema,
     blueprintName: CapsuleBlueprintIdentifierSchema.default(DEFAULT_CAPSULE_BLUEPRINT_NAME),
     blueprintDigest: CapsuleBlueprintDigestSchema,

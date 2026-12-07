@@ -1,12 +1,13 @@
-import { CapsuleBranchResourceStatus, type CapsuleTables } from '@qiln/core/server'
+import { CapsuleResourceStatus, type CapsuleTables } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
-import { assertCapsuleBranchResourceInventoryMatches } from '../../../resource/inventory'
+import { readPins } from '../../../pins'
+import { assertCapsuleResourceInventoryMatches } from '../../../resource/inventory'
 import { createResourceInventoryEntries } from '../resource/plan'
 import type { ProjectService } from '../../../../project'
 import type { CapsuleCreateResourcePlanner } from '../resource/plan'
-import type { ValidatedCapsuleCreateLineage } from '../resource/lineage'
 
-type ResourceRow<TTables extends CapsuleTables> = TTables['capsuleBranchResources']['$inferSelect']
+type CapsuleRow = CapsuleTables['capsules']['$inferSelect']
+type ResourceRow = CapsuleTables['capsuleResources']['$inferSelect']
 
 export interface CapsuleCreateInventoryInspection {
   kind: 'absent' | 'complete' | 'inconsistent'
@@ -15,36 +16,37 @@ export interface CapsuleCreateInventoryInspection {
 }
 
 /**
- * Reconstructs and validates create inventory from immutable create provenance.
+ * Reconstructs and validates create inventory from the capsule's immutable
+ * create input.
  *
  * The recorded digest is evidence to verify, never a value to replace when
  * current planning rules no longer reproduce historical identities.
  */
-export class CapsuleCreateInventoryPolicy<TTables extends CapsuleTables = CapsuleTables> {
+export class CapsuleCreateInventoryPolicy {
   constructor(
     private readonly planner: CapsuleCreateResourcePlanner,
     private readonly projects: ProjectService,
   ) {}
 
-  public plan(lineage: ValidatedCapsuleCreateLineage<TTables>) {
+  public plan(capsule: CapsuleRow) {
+    const pins = readPins(capsule)
     return this.planner.plan({
-      namespace: this.projects.getNamespace(lineage.rootBranch.ownerId),
-      rootBranchId: lineage.rootBranch.id,
-      rootBranchName: lineage.extension.rootBranchName,
-      cpu: lineage.extension.cpu,
-      memory: lineage.extension.memory,
-      blueprintPin: lineage.blueprintPin,
-      rootfsImagePin: lineage.rootfsImagePin,
+      namespace: this.projects.getNamespace(capsule.ownerId),
+      capsuleId: capsule.id,
+      name: capsule.name,
+      cpu: capsule.cpu,
+      memory: capsule.memory,
+      blueprintPin: pins.blueprint,
+      rootfsImagePin: pins.rootfsImagePin,
     })
   }
 
   public inspect(
     operationId: string,
-    lineage: ValidatedCapsuleCreateLineage<TTables>,
-    resources: readonly ResourceRow<TTables>[],
+    capsule: CapsuleRow,
+    resources: readonly ResourceRow[],
   ): CapsuleCreateInventoryInspection {
-    const branch = lineage.rootBranch
-    if (branch.resourceInventoryDigest === null && resources.length === 0) {
+    if (capsule.resourceInventoryDigest === null && resources.length === 0) {
       return {
         kind: 'absent',
         untouched: true,
@@ -52,17 +54,16 @@ export class CapsuleCreateInventoryPolicy<TTables extends CapsuleTables = Capsul
       }
     }
     const contradictions: string[] = []
-    if (branch.resourceInventoryDigest === null) {
+    if (capsule.resourceInventoryDigest === null) {
       contradictions.push('resource_inventory_digest_missing')
     } else {
       try {
-        const plan = this.plan(lineage)
-        assertCapsuleBranchResourceInventoryMatches(
-          branch.resourceInventoryDigest,
-          createResourceInventoryEntries(plan),
+        assertCapsuleResourceInventoryMatches(
+          capsule.resourceInventoryDigest,
+          createResourceInventoryEntries(this.plan(capsule)),
         )
-        assertCapsuleBranchResourceInventoryMatches(
-          branch.resourceInventoryDigest,
+        assertCapsuleResourceInventoryMatches(
+          capsule.resourceInventoryDigest,
           resources.map(resource => ({
             provider: resource.provider,
             resourceType: resource.resourceType,
@@ -78,9 +79,8 @@ export class CapsuleCreateInventoryPolicy<TTables extends CapsuleTables = Capsul
     }
     for (const resource of resources) {
       if (
-        resource.ownerId !== branch.ownerId ||
-        resource.branchId !== branch.id ||
-        resource.branchName !== branch.name ||
+        resource.ownerId !== capsule.ownerId ||
+        resource.capsuleId !== capsule.id ||
         resource.createdByOperationId !== operationId ||
         resource.lastOperationId !== operationId ||
         resource.provider !== 'incus'
@@ -99,7 +99,7 @@ export class CapsuleCreateInventoryPolicy<TTables extends CapsuleTables = Capsul
       kind: 'complete',
       untouched: resources.every(
         resource =>
-          resource.status === CapsuleBranchResourceStatus.PLANNED &&
+          resource.status === CapsuleResourceStatus.PLANNED &&
           resource.failureCode === null &&
           resource.failureMessage === null &&
           resource.failureDetails === null,
@@ -110,15 +110,15 @@ export class CapsuleCreateInventoryPolicy<TTables extends CapsuleTables = Capsul
 
   public assertComplete(
     operationId: string,
-    lineage: ValidatedCapsuleCreateLineage<TTables>,
-    resources: readonly ResourceRow<TTables>[],
+    capsule: CapsuleRow,
+    resources: readonly ResourceRow[],
     requireUntouched = false,
   ): void {
-    const inspection = this.inspect(operationId, lineage, resources)
+    const inspection = this.inspect(operationId, capsule, resources)
     if (inspection.kind !== 'complete' || (requireUntouched && !inspection.untouched)) {
       throw new IncusError('Capsule create inventory does not satisfy its required durable evidence.', 'CONFLICT', {
         operationId,
-        rootBranchId: lineage.rootBranch.id,
+        capsuleId: capsule.id,
         inventoryState: inspection.kind,
         untouched: inspection.untouched,
         requireUntouched,

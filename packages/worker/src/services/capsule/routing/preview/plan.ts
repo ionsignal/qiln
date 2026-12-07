@@ -1,8 +1,4 @@
-import {
-  CapsuleRouteConfigurationKeySchema,
-  digestCapsuleRouteConfiguration,
-  verifyCapsuleRouteApplicationPin,
-} from '@qiln/core/server'
+import { digestCapsuleRouteConfiguration, verifyCapsuleRouteApplicationPin } from '@qiln/core/server'
 import { CaddyPreviewRouteSchema } from '../../../../caddy'
 import { IncusError } from '../../../../errors'
 import type { PreviewPlan, PreviewRecord } from './types'
@@ -33,18 +29,15 @@ export class PreviewPlanner {
     if (!route.success) {
       throw new IncusError('Preview route cannot produce a safe private Caddy configuration.', 'CONFLICT', {
         previewId: preview.id,
-        branchId: preview.branchId,
+        capsuleId: preview.capsuleId,
         applicationName: preview.applicationName,
         runtimeIp,
       })
     }
     const configuration = route.data as Record<string, unknown>
-    const configurationKey = CapsuleRouteConfigurationKeySchema.parse(preview.providerRouteId)
     return {
       previewId: preview.id,
-      ownerId: preview.ownerId,
       capsuleId: preview.capsuleId,
-      branchId: preview.branchId,
       applicationName: preview.applicationName,
       application,
       host: preview.host,
@@ -55,7 +48,6 @@ export class PreviewPlanner {
       verificationPath: application.application.verification.path,
       expectedStatuses: application.application.verification.expected_statuses,
       route: route.data,
-      configurationKey,
       configurationDigest: digestCapsuleRouteConfiguration(configuration),
       configuration,
     }

@@ -1,7 +1,7 @@
 import {
   CapsuleOperationType,
   CapsuleSshAccessCommandName,
-  SshBranchAccessBlockReason,
+  SshAccessBlockReason,
   TargetType,
   type CapsuleChannel,
   type CapsuleTables,
@@ -17,8 +17,7 @@ import type { CapsuleCreateRepository } from './persistence/repository'
 import type { CapsuleCreateCompensation } from './resource/compensate'
 import type { CapsuleCreateResourcePlanner } from './resource/plan'
 import type { CapsuleCreateProvisioner } from './resource/provision'
-import type { CapsuleBranchEventPublisher } from '../../events/branch'
-import type { CapsuleLifecycleEventPublisher, CapsuleOperationEventPublisher } from '../../events'
+import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { ProjectService } from '../../../project'
 import type {
   CapsuleCreateCompensationResult,
@@ -38,8 +37,7 @@ export interface CapsuleCreateExecutorDependencies<
   project: ProjectService
   channel: CapsuleChannel
   operationEvents: CapsuleOperationEventPublisher
-  lifecycleEvents: CapsuleLifecycleEventPublisher
-  branchEvents: CapsuleBranchEventPublisher
+  stateEvents: CapsuleStateEventPublisher
 }
 
 /**
@@ -79,8 +77,7 @@ export class CapsuleCreateExecutor<
         operationId: input.operationId,
         capsuleId: input.capsuleId,
         ownerId: input.ownerId,
-        rootBranchId: input.rootBranchId,
-        rootBranchName: input.rootBranchName,
+        name: input.name,
         namespace: this.dependencies.project.getNamespace(input.ownerId),
       }
       context = executionContext
@@ -96,8 +93,6 @@ export class CapsuleCreateExecutor<
             operationId: executionContext.operationId,
             capsuleId: executionContext.capsuleId,
             ownerId: executionContext.ownerId,
-            branchId: executionContext.rootBranchId,
-            branchName: executionContext.rootBranchName,
             stepKey,
             metadata,
             failureContext: {
@@ -116,17 +111,16 @@ export class CapsuleCreateExecutor<
       await runStep(
         CapsuleCreateStepKey.INITIALIZE_SSH_ACCESS_FENCE,
         {
-          reason: SshBranchAccessBlockReason.BRANCH_CREATED,
+          reason: SshAccessBlockReason.CAPSULE_CREATED,
         },
         async () => {
-          await this.dependencies.channel.command(CapsuleSshAccessCommandName.BRANCH_ACCESS_INITIALIZE, {
+          await this.dependencies.channel.command(CapsuleSshAccessCommandName.ACCESS_INITIALIZE, {
             target: {
               type: TargetType.OWNER,
               id: executionContext.ownerId,
             },
             capsuleId: executionContext.capsuleId,
-            branchId: executionContext.rootBranchId,
-            reason: SshBranchAccessBlockReason.BRANCH_CREATED,
+            reason: SshAccessBlockReason.CAPSULE_CREATED,
           })
         },
       )
@@ -141,8 +135,8 @@ export class CapsuleCreateExecutor<
         () =>
           this.dependencies.planner.plan({
             namespace: executionContext.namespace,
-            rootBranchId: executionContext.rootBranchId,
-            rootBranchName: executionContext.rootBranchName,
+            capsuleId: executionContext.capsuleId,
+            name: executionContext.name,
             cpu: input.cpu,
             memory: input.memory,
             blueprintPin: input.blueprintPin,
@@ -226,8 +220,8 @@ export class CapsuleCreateExecutor<
       await runStep(
         CapsuleCreateStepKey.COMPLETE_CREATE,
         {
-          capsuleStatus: 'active',
-          rootBranchStatus: 'offline',
+          lifecycleStatus: 'active',
+          runtimeStatus: 'offline',
         },
         async () => {
           const completed = await this.dependencies.repository.complete(operationId)
@@ -265,14 +259,6 @@ export class CapsuleCreateExecutor<
 
   private publishTerminalResult(result: CapsuleCreateTerminalResult): void {
     this.dependencies.operationEvents.publishChanged(result.operation)
-    this.dependencies.lifecycleEvents.publishChanged(result.operation.ownerId, result.capsule)
-    if (result.branch) {
-      this.dependencies.branchEvents.publishStateChanged(
-        result.operation.ownerId,
-        result.branch.capsuleId,
-        result.branch.name,
-        result.branch.status,
-      )
-    }
+    this.dependencies.stateEvents.publishChanged(result.operation.ownerId, result.capsule)
   }
 }

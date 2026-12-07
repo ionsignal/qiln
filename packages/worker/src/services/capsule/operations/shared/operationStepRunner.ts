@@ -7,8 +7,6 @@ export interface CapsuleOperationStepRunInput<TStepKey extends string = string> 
   operationId: string
   capsuleId: string
   ownerId: string
-  branchId: string | null
-  branchName: string | null
   stepKey: TStepKey
   metadata: Record<string, unknown>
   failureContext: Record<string, unknown>
@@ -42,8 +40,6 @@ export class CapsuleOperationStepRunner<
       operationId: input.operationId,
       capsuleId: input.capsuleId,
       ownerId: input.ownerId,
-      branchId: input.branchId,
-      branchName: input.branchName,
       stepKey: input.stepKey,
       metadata: input.metadata,
     })
@@ -64,7 +60,6 @@ export class CapsuleOperationStepRunner<
         {
           operationId: input.operationId,
           capsuleId: input.capsuleId,
-          branchId: input.branchId,
           stepId,
           stepKey: input.stepKey,
           cause: error instanceof Error ? error.message : 'Unknown operation-step persistence failure',
@@ -83,8 +78,6 @@ export class CapsuleOperationStepRunner<
       await this.steps.markStepFailed(stepId, error, {
         operationId: input.operationId,
         capsuleId: input.capsuleId,
-        branchId: input.branchId,
-        branchName: input.branchName,
         stepKey: input.stepKey,
         ...input.failureContext,
       })

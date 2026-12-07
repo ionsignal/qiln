@@ -7,8 +7,7 @@ import type { CapsuleEventDefinition } from '../definitions'
 /**
  * Generic durable-operation ledger invalidation.
  *
- * This event applies to every capsule operation type, including lifecycle,
- * branch, snapshot, route, create, and fork operations. Consumers must refetch
+ * This event applies to every capsule operation type. Consumers must refetch
  * authoritative operation and domain state after receiving it.
  */
 export const CapsuleOperationEventName = {

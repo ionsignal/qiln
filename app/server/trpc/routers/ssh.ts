@@ -3,9 +3,9 @@ import { TRPCError } from '@trpc/server'
 import {
   GlobalError,
   GlobalErrorCode,
-  SshBranchGrantBindInputSchema,
-  SshBranchGrantRevokeInputSchema,
-  SshBranchGrantSummarySchema,
+  SshGrantBindInputSchema,
+  SshGrantRevokeInputSchema,
+  SshGrantSummarySchema,
   SshOpenSshConfigInputSchema,
   SshOpenSshConfigOutputSchema,
   SshPublicKeyRegistrationInputSchema,
@@ -51,7 +51,7 @@ function rethrowSshPolicyError(error: unknown): never {
  * Authenticated Host SSH administration.
  *
  * Users own key registration and generated configuration. Only administrators
- * may create or revoke branch grants.
+ * may create or revoke capsule grants.
  */
 export const sshRouter = router({
   keys: router({
@@ -88,19 +88,19 @@ export const sshRouter = router({
 
   grants: router({
     bind: adminProcedure
-      .input(SshBranchGrantBindInputSchema)
-      .output(SshBranchGrantSummarySchema)
+      .input(SshGrantBindInputSchema)
+      .output(SshGrantSummarySchema)
       .mutation(async ({ ctx, input }) => {
         try {
-          return await ctx.ssh.bindGrant(ctx.user.id, input.publicKeyId, input.branchId)
+          return await ctx.ssh.bindGrant(ctx.user.id, input.publicKeyId, input.capsuleId)
         } catch (error: unknown) {
           rethrowSshPolicyError(error)
         }
       }),
 
     revoke: adminProcedure
-      .input(SshBranchGrantRevokeInputSchema)
-      .output(SshBranchGrantSummarySchema)
+      .input(SshGrantRevokeInputSchema)
+      .output(SshGrantSummarySchema)
       .mutation(async ({ ctx, input }) => {
         try {
           return await ctx.ssh.revokeGrant(ctx.user.id, input.grantId)
@@ -109,7 +109,7 @@ export const sshRouter = router({
         }
       }),
 
-    list: adminProcedure.output(z.array(SshBranchGrantSummarySchema)).query(async ({ ctx }) => {
+    list: adminProcedure.output(z.array(SshGrantSummarySchema)).query(async ({ ctx }) => {
       try {
         return await ctx.ssh.listGrants(ctx.user.id)
       } catch (error: unknown) {

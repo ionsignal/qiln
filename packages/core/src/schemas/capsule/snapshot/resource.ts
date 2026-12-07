@@ -63,18 +63,18 @@ export const CapsuleSnapshotResourceKindSchema = z.enum(CapsuleSnapshotResourceK
 /**
  * Immutable physical Incus snapshot identity for one managed Blueprint volume.
  *
- * `sourceBranchResourceId` links this evidence to Qiln's durable branch
- * resource ledger. `createResourceId` identifies the exact successful Create
- * Snapshot provider mutation copied into committed snapshot history.
- * Restoration must use this committed identity rather than rediscovering a
- * source snapshot from live provider inventory.
+ * `sourceResourceId` links this evidence to Qiln's durable capsule resource
+ * ledger. `createResourceId` identifies the exact successful Create Snapshot
+ * provider mutation copied into committed history. Restoration must use this
+ * committed identity rather than rediscovering a source snapshot from live
+ * provider inventory.
  */
 export const CapsuleSnapshotIncusVolumeReferenceSchema = z
   .object({
     provider: z.literal(CapsuleSnapshotResourceProvider.INCUS),
     kind: z.literal(CapsuleSnapshotResourceKind.CUSTOM_VOLUME_SNAPSHOT),
     blueprintVolumeName: CapsuleBlueprintIdentifierSchema,
-    sourceBranchResourceId: z.uuid(),
+    sourceResourceId: z.uuid(),
     createResourceId: z.uuid(),
     project: IncusResourceIdentitySchema,
     pool: IncusResourceIdentitySchema,

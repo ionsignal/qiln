@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { detailsFromUnknown } from '../../utils/value'
 import { CapsuleCommandDefinitions, CapsuleEventDefinitions } from './messages'
 import type { input, output } from 'zod'
 import type { CapsuleCommandName, CapsuleEvent, CapsuleEventName } from './messages'
@@ -109,28 +110,6 @@ export interface CapsuleChannel {
   ): void
   publish<TName extends CapsuleEventName>(name: TName, eventValue: CapsuleEventInput<TName>): Promise<void>
   subscribe(filter?: CapsuleEventFilter): AsyncIterable<CapsuleEventEnvelope>
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-export function detailsFromUnknown(value: unknown): Record<string, unknown> | undefined {
-  if (value instanceof Error) {
-    return {
-      name: value.name,
-      message: value.message,
-    }
-  }
-  if (isRecord(value)) {
-    return value
-  }
-  if (value === undefined || value === null) {
-    return undefined
-  }
-  return {
-    value,
-  }
 }
 
 export function toCapsuleCommandFailure(

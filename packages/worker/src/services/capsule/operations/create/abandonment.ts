@@ -7,14 +7,9 @@ import {
   type CapsuleOperationAbandonmentClassificationResult,
   type CapsuleOperationAbandonmentHandler,
 } from '../abandonment'
-import type {
-  CapsuleBranchEventPublisher,
-  CapsuleLifecycleEventPublisher,
-  CapsuleOperationEventPublisher,
-} from '../../events'
+import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { PersistedCapsuleOperation } from '../shared'
 import type { CapsuleCreateRepository } from './persistence/repository'
-import type { CapsuleCreateTerminalResult } from './types'
 
 export interface CapsuleCreateAbandonmentHandlerDependencies<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -22,24 +17,7 @@ export interface CapsuleCreateAbandonmentHandlerDependencies<
 > {
   repository: CapsuleCreateRepository<TDatabase, TTables>
   operationEvents: CapsuleOperationEventPublisher
-  lifecycleEvents: CapsuleLifecycleEventPublisher
-  branchEvents: CapsuleBranchEventPublisher
-}
-
-function assertCapsuleCreateAbandonmentRelationships(result: CapsuleCreateTerminalResult): void {
-  if (result.capsule.capsuleId !== result.operation.capsuleId) {
-    throw new Error(
-      `[CapsuleCreateAbandonmentHandler] Lifecycle result belongs to capsule '${result.capsule.capsuleId}', but operation '${result.operation.operationId}' belongs to capsule '${result.operation.capsuleId}'.`,
-    )
-  }
-  if (!result.branch) {
-    return
-  }
-  if (result.branch.capsuleId !== result.operation.capsuleId) {
-    throw new Error(
-      `[CapsuleCreateAbandonmentHandler] Branch '${result.branch.id}' belongs to capsule '${result.branch.capsuleId}', but operation '${result.operation.operationId}' belongs to capsule '${result.operation.capsuleId}'.`,
-    )
-  }
+  stateEvents: CapsuleStateEventPublisher
 }
 
 /**
@@ -47,9 +25,9 @@ function assertCapsuleCreateAbandonmentRelationships(result: CapsuleCreateTermin
  * facade.
  *
  * The classification capability owns the transaction and decides whether the
- * durable base operation, create extension, root branch, and provider fence
- * prove a safe pre-provider failure or require manual cleanup. This adapter
- * publishes invalidations only from the committed classification result.
+ * durable operation, capsule, and provider fence prove a safe pre-provider
+ * failure or require manual cleanup. This adapter publishes invalidations only
+ * from the committed classification result.
  */
 export class CapsuleCreateAbandonmentHandler<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -73,18 +51,14 @@ export class CapsuleCreateAbandonmentHandler<
 
     assertAbandonedOperationTransitionIdentity(operation, result.operation)
     assertAbandonedOperationTransitionTerminal(result.operation)
-    assertCapsuleCreateAbandonmentRelationships(result)
-
-    this.dependencies.operationEvents.publishChanged(result.operation)
-    this.dependencies.lifecycleEvents.publishChanged(result.operation.ownerId, result.capsule)
-    if (result.branch) {
-      this.dependencies.branchEvents.publishStateChanged(
-        result.operation.ownerId,
-        result.branch.capsuleId,
-        result.branch.name,
-        result.branch.status,
+    if (result.capsule.capsuleId !== result.operation.capsuleId) {
+      throw new Error(
+        `[CapsuleCreateAbandonmentHandler] State result belongs to capsule '${result.capsule.capsuleId}', but operation '${result.operation.operationId}' belongs to capsule '${result.operation.capsuleId}'.`,
       )
     }
+
+    this.dependencies.operationEvents.publishChanged(result.operation)
+    this.dependencies.stateEvents.publishChanged(result.operation.ownerId, result.capsule)
     return {
       classified: true,
       operation: result.operation,

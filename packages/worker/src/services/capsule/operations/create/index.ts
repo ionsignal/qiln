@@ -9,7 +9,6 @@ export * from './execution/state'
 export * from './execution/steps'
 
 export * from './persistence/completion'
-export * from './persistence/locks'
 export * from './persistence/repository'
 
 export * from './policy/failure'

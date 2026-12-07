@@ -1,23 +1,23 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import {
   CapsuleDestroyReceiptSchema,
-  SshCapsuleAccessRevocationOutputSchema,
-  digestCanonicalJsonValue,
+  CapsuleOperationType,
   type CapsulePersistence,
   type CapsuleTables,
+  type CapsuleTransaction,
 } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError, isUniqueConstraintViolation } from '../../../../../errors'
 import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../../../failures'
+import { lockCapsule, lockOperation } from '../../../locks'
 import { toJsonObject } from '../../../persistence/json'
-import { assertOperationReplayIdentity, toCapsuleLifecycleState, toCapsuleOperationTransition } from '../../shared'
-import { lockBranches, lockCapsule, lockOperation, type DestroyTransaction } from './locks'
+import { assertOperationReplayIdentity, toCapsuleOperationTransition, toCapsuleState } from '../../shared'
+import { targetDigest } from './targets'
 import type { PreviewGate } from '../../../routing/preview/gate'
 import type { DestroyPlanner } from '../plan'
-import type { DestroyTargets, DestroyTargetState } from './targets'
+import type { DestroyTargetState, DestroyTargets } from './targets'
 import type {
   AcceptDestroyCapsuleOperationInput,
-  DestroyBranch,
   DestroyCapsule,
   DestroyCapsuleRepositoryResult,
   DestroyCapsuleTerminalResult,
@@ -25,10 +25,9 @@ import type {
   DestroyOperation,
 } from '../types'
 
-interface LockedDestroy {
+interface Locked {
   operation: DestroyOperation
   capsule: DestroyCapsule
-  branches: DestroyBranch[]
 }
 
 /**
@@ -74,18 +73,11 @@ export class DestroyCapsuleOperationRepository<
         if (capsule.lifecycleStatus === 'destroyed' || capsule.destroyedAt !== null) {
           throw new IncusError('Destroyed capsules cannot be destroyed again.', 'CONFLICT')
         }
-        const branches = await lockBranches<TDatabase>(tx, t, capsule.id)
-        this.assertBranches(branches, input.ownerId, capsule.id)
         if (!input.force) {
-          if (capsule.lifecycleStatus !== 'active' || branches.some(branch => branch.status !== 'offline')) {
-            throw new IncusError('Normal destroy requires an active capsule with every branch offline.', 'CONFLICT')
+          if (capsule.lifecycleStatus !== 'active' || capsule.runtimeStatus !== 'offline') {
+            throw new IncusError('Normal destroy requires an active, offline capsule.', 'CONFLICT')
           }
-          await this.previews.assertBranchesWithdrawn(
-            tx,
-            input.ownerId,
-            capsule.id,
-            branches.map(branch => branch.id),
-          )
+          await this.previews.assertWithdrawn(tx, input.ownerId, capsule.id)
         }
         const now = new Date()
         const [operation] = await tx
@@ -113,32 +105,13 @@ export class DestroyCapsuleOperationRepository<
         this.assertForce(operation)
         const [destroying] = await tx
           .update(t.capsules)
-          .set({ lifecycleStatus: 'destroying', updatedAt: now })
+          .set({ lifecycleStatus: 'destroying', runtimeStatus: null, runtimeIp: null, updatedAt: now })
           .where(eq(t.capsules.id, capsule.id))
           .returning()
         if (!destroying) {
           throw new IncusError('Failed to fence the capsule for destroy.', 'CONFLICT')
         }
-        await tx
-          .update(t.capsuleBranches)
-          .set({ status: 'destroying', runtimeIp: null, updatedAt: now })
-          .where(
-            and(
-              eq(t.capsuleBranches.capsuleId, capsule.id),
-              inArray(
-                t.capsuleBranches.id,
-                branches.filter(branch => branch.status !== 'destroyed').map(branch => branch.id),
-              ),
-            ),
-          )
-        return this.result(
-          {
-            operation,
-            capsule: destroying,
-            branches: await lockBranches<TDatabase>(tx, t, capsule.id),
-          },
-          true,
-        )
+        return this.result({ operation, capsule: destroying }, true)
       })
     }
     try {
@@ -187,7 +160,7 @@ export class DestroyCapsuleOperationRepository<
       if (locked.operation.providerMutationStartedAt !== null) {
         throw new IncusError('Destroy planning cannot resume after provider intent.', 'CONFLICT')
       }
-      return await this.planner.build(tx, locked.operation, locked.branches)
+      return await this.planner.build(tx, locked.operation, locked.capsule)
     })
     await this.targets.plan(operationId, plan.document)
     const state = await this.persistence.db.transaction(async tx => {
@@ -207,22 +180,17 @@ export class DestroyCapsuleOperationRepository<
         })
         .where(and(eq(t.capsuleSnapshots.capsuleId, locked.capsule.id), isNull(t.capsuleSnapshots.retiredAt)))
       await tx
-        .update(t.capsuleBranchPreviews)
+        .update(t.capsulePreviews)
         .set({
           withdrawalRequestedAt: now,
           updatedAt: now,
         })
-        .where(
-          and(
-            eq(t.capsuleBranchPreviews.capsuleId, locked.capsule.id),
-            isNull(t.capsuleBranchPreviews.withdrawalRequestedAt),
-          ),
-        )
+        .where(and(eq(t.capsulePreviews.capsuleId, locked.capsule.id), isNull(t.capsulePreviews.withdrawalRequestedAt)))
       return state
     })
     const byDigest = new Map(state.targets.map(target => [target.targetDigest, target]))
     const ordered = plan.ordered.map(resource => {
-      const target = byDigest.get(digestCanonicalJsonValue(resource.target))
+      const target = byDigest.get(targetDigest(resource.target))
       if (!target) {
         throw new IncusError('Destroy execution order does not match its persisted target plan.', 'CONFLICT')
       }
@@ -241,8 +209,7 @@ export class DestroyCapsuleOperationRepository<
     await this.persistence.db.transaction(async tx => {
       const locked = await this.lock(tx, operationId)
       this.assertExecution(locked, 'running')
-      const state = await this.targets.load(tx, locked.operation, locked.capsule)
-      this.assertAccess(state)
+      this.assertAccessRevoked(await this.targets.load(tx, locked.operation, locked.capsule))
       const operations = this.persistence.tables.capsuleOperations
       const now = new Date()
       const [updated] = await tx
@@ -265,7 +232,7 @@ export class DestroyCapsuleOperationRepository<
       const locked = await this.lock(tx, operationId)
       this.assertExecution(locked, 'running')
       const state = await this.targets.load(tx, locked.operation, locked.capsule)
-      this.assertAccess(state)
+      this.assertAccessRevoked(state)
       if (
         state.targets.some(
           target => target.target.kind === 'route' && target.status !== 'absent' && target.status !== 'deleted',
@@ -273,19 +240,17 @@ export class DestroyCapsuleOperationRepository<
       ) {
         throw new IncusError('Destroy ingress withdrawal remains unresolved.', 'CONFLICT')
       }
-      const t = this.persistence.tables
+      const previews = this.persistence.tables.capsulePreviews
       const now = new Date()
       await tx
-        .update(t.capsuleBranchPreviews)
+        .update(previews)
         .set({
           status: 'inactive',
           withdrawalRequestedAt: now,
           currentRuntimeIp: null,
-          currentConfigurationKey: null,
           currentConfigurationDigest: null,
           currentConfiguration: null,
           pendingRuntimeIp: null,
-          pendingConfigurationKey: null,
           pendingConfigurationDigest: null,
           pendingConfiguration: null,
           applyIntentAt: null,
@@ -300,7 +265,7 @@ export class DestroyCapsuleOperationRepository<
           failureAt: null,
           updatedAt: now,
         })
-        .where(eq(t.capsuleBranchPreviews.capsuleId, locked.capsule.id))
+        .where(eq(previews.capsuleId, locked.capsule.id))
     })
   }
 
@@ -309,7 +274,7 @@ export class DestroyCapsuleOperationRepository<
       const locked = await this.lock(tx, operationId)
       this.assertExecution(locked, 'running')
       const state = await this.targets.load(tx, locked.operation, locked.capsule)
-      this.assertAccess(state)
+      this.assertAccessRevoked(state)
       if (state.targets.some(target => target.status !== 'absent' && target.status !== 'deleted')) {
         throw new IncusError('Destroy has unresolved provider obligations.', 'CONFLICT')
       }
@@ -322,8 +287,8 @@ export class DestroyCapsuleOperationRepository<
       const t = this.persistence.tables
       const previews = await tx
         .select()
-        .from(t.capsuleBranchPreviews)
-        .where(eq(t.capsuleBranchPreviews.capsuleId, locked.capsule.id))
+        .from(t.capsulePreviews)
+        .where(eq(t.capsulePreviews.capsuleId, locked.capsule.id))
         .for('update')
       const [usableSnapshot] = await tx
         .select({ id: t.capsuleSnapshots.id })
@@ -331,7 +296,7 @@ export class DestroyCapsuleOperationRepository<
         .where(and(eq(t.capsuleSnapshots.capsuleId, locked.capsule.id), isNull(t.capsuleSnapshots.retiredAt)))
         .limit(1)
       if (previews.some(preview => preview.status !== 'inactive') || usableSnapshot) {
-        throw new IncusError('Destroy access, ingress, or snapshot retirement is incomplete.', 'CONFLICT')
+        throw new IncusError('Destroy ingress or snapshot retirement is incomplete.', 'CONFLICT')
       }
       const now = new Date()
       const [operation] = await tx
@@ -344,15 +309,10 @@ export class DestroyCapsuleOperationRepository<
         .set({ lifecycleStatus: 'destroyed', destroyedAt: now, updatedAt: now })
         .where(eq(t.capsules.id, locked.capsule.id))
         .returning()
-      const branches = await tx
-        .update(t.capsuleBranches)
-        .set({ status: 'destroyed', runtimeIp: null, updatedAt: now })
-        .where(eq(t.capsuleBranches.capsuleId, locked.capsule.id))
-        .returning()
-      if (!operation || !capsule || branches.length !== locked.branches.length) {
+      if (!operation || !capsule) {
         throw new IncusError('Destroy completion did not update its complete aggregate.', 'CONFLICT')
       }
-      return this.terminal({ operation, capsule, branches })
+      return this.terminal({ operation, capsule })
     })
   }
 
@@ -372,6 +332,10 @@ export class DestroyCapsuleOperationRepository<
     )
   }
 
+  /**
+   * A destroy that never planned or reached a provider restores the offline
+   * capsule it fenced. Every other nonterminal outcome requires cleanup.
+   */
   private async classify(
     operationId: string,
     error: unknown,
@@ -392,8 +356,7 @@ export class DestroyCapsuleOperationRepository<
         !locked.operation.destroyForce &&
         locked.operation.providerMutationStartedAt === null &&
         plan === undefined &&
-        locked.capsule.lifecycleStatus === 'destroying' &&
-        locked.branches.every(branch => branch.status === 'destroying')
+        locked.capsule.lifecycleStatus === 'destroying'
       const now = new Date()
       const details =
         createFailureDetails(error, {
@@ -424,11 +387,18 @@ export class DestroyCapsuleOperationRepository<
         })
         .where(eq(t.capsuleOperations.id, operationId))
         .returning()
+      if (!operation) {
+        throw new IncusError('Destroy failure could not be persisted.', 'CONFLICT')
+      }
       let capsule = locked.capsule
       if (capsule.lifecycleStatus !== 'destroyed') {
         const [updated] = await tx
           .update(t.capsules)
-          .set({ lifecycleStatus: restore ? 'active' : 'cleanup_required', updatedAt: now })
+          .set(
+            restore
+              ? { lifecycleStatus: 'active' as const, runtimeStatus: 'offline' as const, runtimeIp: null, updatedAt: now }
+              : { lifecycleStatus: 'cleanup_required' as const, runtimeStatus: null, runtimeIp: null, updatedAt: now },
+          )
           .where(eq(t.capsules.id, capsule.id))
           .returning()
         if (!updated) {
@@ -436,57 +406,18 @@ export class DestroyCapsuleOperationRepository<
         }
         capsule = updated
       }
-      const mutable = locked.branches.filter(
-        branch => branch.ownerId === locked.operation.ownerId && branch.status !== 'destroyed',
-      )
-      if (mutable.length > 0) {
-        await tx
-          .update(t.capsuleBranches)
-          .set({ status: restore ? 'offline' : 'cleanup_required', runtimeIp: null, updatedAt: now })
-          .where(
-            inArray(
-              t.capsuleBranches.id,
-              mutable.map(branch => branch.id),
-            ),
-          )
-      }
-      if (!operation) {
-        throw new IncusError('Destroy failure could not be persisted.', 'CONFLICT')
-      }
-      return this.terminal({
-        operation,
-        capsule,
-        branches: await lockBranches<TDatabase>(tx, t, capsule.id),
-      })
+      return this.terminal({ operation, capsule })
     })
   }
 
-  private assertAccess(state: DestroyTargetState): void {
-    const report = SshCapsuleAccessRevocationOutputSchema.safeParse(state.plan.sshRevocation)
-    if (
-      !report.success ||
-      state.plan.sshRevokedAt === null ||
-      report.data.capsuleId !== state.operation.capsuleId ||
-      report.data.branchAccess.length !== state.plan.branchIds.length ||
-      new Set(report.data.branchAccess.map(access => access.branchId)).size !== state.plan.branchIds.length ||
-      report.data.branchAccess.some(
-        access =>
-          access.capsuleId !== state.operation.capsuleId ||
-          access.state !== 'blocked' ||
-          !state.plan.branchIds.includes(access.branchId),
-      )
-    ) {
-      throw new IncusError(
-        'Destroy requires this attempt’s complete SSH revocation and relay closure evidence.',
-        'CONFLICT',
-      )
+  private assertAccessRevoked({ plan }: DestroyTargetState): void {
+    if (plan.sshRevocation === null || plan.sshRevokedAt === null) {
+      throw new IncusError('Destroy requires this attempt’s SSH revocation evidence.', 'CONFLICT')
     }
   }
 
-  private assertExecution(locked: LockedDestroy, status: 'accepted' | 'running'): void {
-    const { operation, capsule, branches } = locked
+  private assertExecution({ operation, capsule }: Locked, status: 'accepted' | 'running'): void {
     this.assertForce(operation)
-    this.assertBranches(branches, operation.ownerId, operation.capsuleId)
     if (
       operation.status !== status ||
       operation.completedAt !== null ||
@@ -498,20 +429,9 @@ export class DestroyCapsuleOperationRepository<
         (operation.executionStartedAt !== null || operation.providerMutationStartedAt !== null)) ||
       (status === 'running' && operation.executionStartedAt === null) ||
       capsule.lifecycleStatus !== 'destroying' ||
-      capsule.destroyedAt !== null ||
-      branches.some(branch => branch.status !== 'destroying' && branch.status !== 'destroyed')
+      capsule.destroyedAt !== null
     ) {
       throw new IncusError('Destroy does not match its current execution fence.', 'CONFLICT')
-    }
-  }
-
-  private assertBranches(branches: readonly DestroyBranch[], ownerId: string, capsuleId: string): void {
-    if (
-      branches.length === 0 ||
-      branches.filter(branch => branch.isRootBranch).length !== 1 ||
-      branches.some(branch => branch.ownerId !== ownerId || branch.capsuleId !== capsuleId)
-    ) {
-      throw new IncusError('Destroy requires complete owner-consistent branch lineage.', 'CONFLICT')
     }
   }
 
@@ -535,16 +455,12 @@ export class DestroyCapsuleOperationRepository<
     }
   }
 
-  private async lock(tx: DestroyTransaction<TDatabase>, operationId: string): Promise<LockedDestroy> {
-    const locked = await lockOperation<TDatabase>(tx, this.persistence.tables, operationId)
-    return {
-      ...locked,
-      branches: await lockBranches<TDatabase>(tx, this.persistence.tables, locked.operation.capsuleId),
-    }
+  private lock(tx: CapsuleTransaction<TDatabase>, operationId: string): Promise<Locked> {
+    return lockOperation<TDatabase>(tx, this.persistence.tables, operationId, CapsuleOperationType.DESTROY)
   }
 
   private async replay(
-    tx: DestroyTransaction<TDatabase>,
+    tx: CapsuleTransaction<TDatabase>,
     input: AcceptDestroyCapsuleOperationInput,
     capsule: DestroyCapsule,
   ): Promise<DestroyCapsuleRepositoryResult | null> {
@@ -574,17 +490,10 @@ export class DestroyCapsuleOperationRepository<
     if (operation.capsuleId !== capsule.id) {
       throw new IncusError('Destroy replay belongs to another capsule.', 'CONFLICT')
     }
-    return this.result(
-      {
-        operation,
-        capsule,
-        branches: await lockBranches<TDatabase>(tx, this.persistence.tables, capsule.id),
-      },
-      false,
-    )
+    return this.result({ operation, capsule }, false)
   }
 
-  private result(locked: LockedDestroy, newlyAccepted: boolean): DestroyCapsuleRepositoryResult {
+  private result(locked: Locked, newlyAccepted: boolean): DestroyCapsuleRepositoryResult {
     return {
       ...this.terminal(locked),
       newlyAccepted,
@@ -598,28 +507,16 @@ export class DestroyCapsuleOperationRepository<
     }
   }
 
-  private terminal(locked: LockedDestroy): DestroyCapsuleTerminalResult {
+  private terminal({ operation, capsule }: Locked): DestroyCapsuleTerminalResult {
     return {
       operation: toCapsuleOperationTransition({
-        ownerId: locked.operation.ownerId,
-        operationId: locked.operation.id,
+        ownerId: operation.ownerId,
+        operationId: operation.id,
         operationType: 'destroy',
-        operationStatus: locked.operation.status,
-        capsuleId: locked.operation.capsuleId,
+        operationStatus: operation.status,
+        capsuleId: operation.capsuleId,
       }),
-      capsule: toCapsuleLifecycleState({
-        capsuleId: locked.capsule.id,
-        lifecycleStatus: locked.capsule.lifecycleStatus,
-        destroyedAt: locked.capsule.destroyedAt,
-      }),
-      branches: locked.branches
-        .filter(branch => branch.ownerId === locked.operation.ownerId)
-        .map(branch => ({
-          id: branch.id,
-          capsuleId: branch.capsuleId,
-          name: branch.name,
-          status: branch.status,
-        })),
+      capsule: toCapsuleState(capsule),
     }
   }
 }

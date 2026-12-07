@@ -12,9 +12,6 @@ export interface SshSchemaBindings {
   capsules: {
     id: PgColumn
   }
-  capsuleBranches: {
-    id: PgColumn
-  }
 }
 
 /**
@@ -26,33 +23,29 @@ export interface SshSchemaBindings {
 export function createSshSchema(bindings: SshSchemaBindings) {
   const userId = bindings.users.id
   const capsuleId = bindings.capsules.id
-  const branchId = bindings.capsuleBranches.id
   const sshPublicKeys = createKeysTable(userId)
-  const sshBranchAccess = createAccessTable(branchId)
-  const sshBranchGrants = createGrantsTable({
+  const sshCapsuleAccess = createAccessTable(capsuleId)
+  const sshCapsuleGrants = createGrantsTable({
     userId,
     capsuleId,
-    branchId,
     publicKeyId: sshPublicKeys.id,
   })
   const sshTickets = createTicketsTable({
     userId,
     capsuleId,
-    branchId,
     publicKeyId: sshPublicKeys.id,
-    grantId: sshBranchGrants.id,
+    grantId: sshCapsuleGrants.id,
   })
   const sshRelays = createRelaysTable({
     userId,
     capsuleId,
-    branchId,
     publicKeyId: sshPublicKeys.id,
     ticketId: sshTickets.id,
   })
   return {
     sshPublicKeys,
-    sshBranchAccess,
-    sshBranchGrants,
+    sshCapsuleAccess,
+    sshCapsuleGrants,
     sshTickets,
     sshRelays,
   }

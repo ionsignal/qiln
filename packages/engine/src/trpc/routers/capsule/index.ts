@@ -1,47 +1,28 @@
 import { z } from 'zod'
 import {
-  CapsuleBlueprintDigestSchema,
-  CapsuleBranchNameSchema,
+  CapsuleCreateInputSchema,
   CapsuleCreateOutputSchema,
+  CapsuleDestroyOperationInputSchema,
   CapsuleDestroyOperationOutputSchema,
-  CapsuleDestroyOptionsSchema,
-  CapsuleOperationIdempotencyKeySchema,
-  DEFAULT_CAPSULE_BLUEPRINT_NAME,
 } from '@qiln/core/server'
 import { protectedProcedure, router, t } from '../../init'
 import { createUserMutationIdentity } from '../../identity'
 import { handleEngineError } from '../../utils'
-import { capsuleBranchesRouter } from './branches'
 import { capsuleOperationsRouter } from './operations'
 import { capsuleReadRouter } from './read'
+import { capsuleRuntimeRouter } from './runtime'
 import { capsuleSnapshotsRouter } from './snapshots'
 
-const CapsuleLifecycleRequestSchema = z
-  .object({
-    capsuleId: z.uuid(),
-    idempotencyKey: CapsuleOperationIdempotencyKeySchema,
-  })
-  .strict()
+// Owner and actor are derived from authenticated context, never browser input.
+const serverFields = { target: true, actor: true } as const
 
+const CapsuleCreateMutationInputSchema = CapsuleCreateInputSchema.omit(serverFields)
+
+const [normalDestroy, forceDestroy] = CapsuleDestroyOperationInputSchema.options
 const CapsuleDestroyMutationInputSchema = z.discriminatedUnion('force', [
-  CapsuleLifecycleRequestSchema.extend(CapsuleDestroyOptionsSchema.options[0].shape).strict(),
-  CapsuleLifecycleRequestSchema.extend(CapsuleDestroyOptionsSchema.options[1].shape).strict(),
+  normalDestroy.omit(serverFields),
+  forceDestroy.omit(serverFields),
 ])
-
-const CapsuleCreateMutationInputSchema = z
-  .object({
-    rootBranchName: CapsuleBranchNameSchema,
-    idempotencyKey: CapsuleOperationIdempotencyKeySchema,
-    blueprintName: z
-      .string()
-      .trim()
-      .min(1, 'Capsule blueprint name cannot be empty.')
-      .default(DEFAULT_CAPSULE_BLUEPRINT_NAME),
-    blueprintDigest: CapsuleBlueprintDigestSchema,
-    cpu: z.string().trim().min(1, 'CPU limit cannot be empty.').default('4'),
-    memory: z.string().trim().min(1, 'Memory limit cannot be empty.').default('4GB'),
-  })
-  .strict()
 
 const capsuleLifecycleRouter = router({
   create: protectedProcedure
@@ -68,8 +49,8 @@ const capsuleLifecycleRouter = router({
       }
     }),
 
-  branches: capsuleBranchesRouter,
   operations: capsuleOperationsRouter,
   snapshots: capsuleSnapshotsRouter,
 })
-export const capsuleRouter = t.mergeRouters(capsuleReadRouter, capsuleLifecycleRouter)
+
+export const capsuleRouter = t.mergeRouters(capsuleReadRouter, capsuleRuntimeRouter, capsuleLifecycleRouter)

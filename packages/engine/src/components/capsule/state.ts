@@ -1,9 +1,4 @@
-import type {
-  CapsuleBranchStatus,
-  CapsuleLifecycleState,
-  CapsuleOperationSummary,
-  CapsulePreview,
-} from '@qiln/core/client'
+import type { CapsuleOperationSummary, CapsulePreview, CapsuleRuntimeStatus, CapsuleState } from '@qiln/core/client'
 import type { TagProps } from 'naive-ui'
 
 interface StatePresentation {
@@ -18,20 +13,16 @@ export const lifecycleStates = {
   destroyed: { label: 'Destroyed', tone: 'default' },
   creation_failed: { label: 'Creation failed', tone: 'error' },
   cleanup_required: { label: 'Cleanup required', tone: 'error' },
-} satisfies Record<CapsuleLifecycleState['lifecycleStatus'], StatePresentation>
+} satisfies Record<CapsuleState['lifecycleStatus'], StatePresentation>
 
-export const branchStates = {
-  provisioning: { label: 'Provisioning', tone: 'info' },
+export const runtimeStates = {
   offline: { label: 'Offline', tone: 'default' },
-  snapshotting: { label: 'Creating snapshot', tone: 'info' },
   starting: { label: 'Starting', tone: 'info' },
   online: { label: 'Online', tone: 'success' },
   stopping: { label: 'Stopping', tone: 'warning' },
-  destroying: { label: 'Destroying', tone: 'warning' },
-  destroyed: { label: 'Destroyed', tone: 'default' },
+  snapshotting: { label: 'Creating snapshot', tone: 'info' },
   error: { label: 'Runtime error', tone: 'error' },
-  cleanup_required: { label: 'Cleanup required', tone: 'error' },
-} satisfies Record<CapsuleBranchStatus, StatePresentation>
+} satisfies Record<CapsuleRuntimeStatus, StatePresentation>
 
 export const previewStates = {
   inactive: { label: 'Inactive', tone: 'default' },
@@ -65,14 +56,24 @@ export const operationLabels = {
   create: 'Create capsule',
   destroy: 'Destroy capsule',
   snapshot_create: 'Create snapshot',
-  branch_start: 'Start branch',
-  branch_stop: 'Stop branch',
+  start: 'Start capsule',
+  stop: 'Stop capsule',
 } satisfies Record<CapsuleOperationSummary['type'], string>
+
+/**
+ * Runtime state exists only while a capsule is active. Every other capsule
+ * shows its lifecycle state instead.
+ */
+export function runtimeState(capsule: CapsuleState): StatePresentation {
+  return capsule.runtimeStatus === null
+    ? lifecycleStates[capsule.lifecycleStatus]
+    : runtimeStates[capsule.runtimeStatus]
+}
 
 /**
  * Routine active lifecycle state adds no attention signal to the overview.
  */
-export function lifecycleExceptions(capsule: CapsuleLifecycleState): StatePresentation[] {
+export function lifecycleExceptions(capsule: CapsuleState): StatePresentation[] {
   return capsule.lifecycleStatus === 'active' ? [] : [lifecycleStates[capsule.lifecycleStatus]]
 }
 
@@ -83,10 +84,6 @@ export function formatTimestamp(value: string): string {
   return `${new Date(value).toISOString().slice(0, 19).replace('T', ' ')} UTC`
 }
 
-export function shortId(value: string): string {
-  return `${value.slice(0, 8)}…${value.slice(-4)}`
-}
-
 export function applicationLabel(name: string): string {
   return name.toLowerCase() === 'comfyui' ? 'ComfyUI' : name
 }
@@ -95,17 +92,14 @@ export function applicationLabel(name: string): string {
  * Browser links use only Worker-issued URLs. Callers additionally gate opening
  * on their refresh state without rewriting persisted preview status.
  */
-export function openablePreviews(previews: CapsulePreview[] | null): Array<CapsulePreview & { previewUrl: string }> {
-  return (previews ?? []).filter(
+export function openablePreviews(previews: CapsulePreview[]): Array<CapsulePreview & { previewUrl: string }> {
+  return previews.filter(
     (preview): preview is CapsulePreview & { previewUrl: string } =>
       preview.status === 'active' && preview.previewUrl !== null,
   )
 }
 
-export function previewSummary(previews: CapsulePreview[] | null): StatePresentation {
-  if (previews === null) {
-    return { label: 'Evidence unavailable', tone: 'default' }
-  }
+export function previewSummary(previews: CapsulePreview[]): StatePresentation {
   if (previews.length === 0) {
     return { label: 'No preview records', tone: 'default' }
   }

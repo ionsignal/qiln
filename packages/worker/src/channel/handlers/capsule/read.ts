@@ -12,16 +12,12 @@ export function registerCapsuleReadHandlers(worker: QilnWorkerRuntime): void {
   }
   worker.channel.handle(
     CapsuleReadCommandName.CAPSULE_LIST,
-    async input => {
-      return await worker.capsule.read.list(input.target.id)
-    },
+    async input => await worker.capsule.read.list(input.target.id),
     options,
   )
   worker.channel.handle(
     CapsuleReadCommandName.CAPSULE_DETAIL,
-    async input => {
-      return await worker.capsule.read.detail(input.target.id, input.capsuleId, input.branchId)
-    },
+    async input => await worker.capsule.read.detail(input.target.id, input.capsuleId),
     options,
   )
 }

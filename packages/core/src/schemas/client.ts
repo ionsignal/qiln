@@ -1,6 +1,5 @@
 export * from './capsule/actor'
-export * from './capsule/branch'
-export * from './capsule/lifecycle'
+export * from './capsule/state'
 export * from './capsule/read'
 export * from './capsule/operations'
 export * from './capsule/snapshot/record'

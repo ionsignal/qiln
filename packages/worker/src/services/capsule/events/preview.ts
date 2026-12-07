@@ -14,7 +14,6 @@ export class CapsulePreviewEventPublisher {
         },
         previewId: preview.id,
         capsuleId: preview.capsuleId,
-        branchId: preview.branchId,
         applicationName: preview.applicationName,
         status: preview.status,
       })

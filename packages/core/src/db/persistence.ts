@@ -1,3 +1,4 @@
+import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { CapsuleTables } from './capsule/schema'
 
 /**
@@ -14,3 +15,10 @@ export interface CapsulePersistence<TDatabase, TTables extends CapsuleTables = C
   readonly db: TDatabase
   readonly tables: TTables
 }
+
+/**
+ * Transaction handle of an injected host database.
+ */
+export type CapsuleTransaction<TDatabase extends PostgresJsDatabase> = Parameters<
+  Parameters<TDatabase['transaction']>[0]
+>[0]

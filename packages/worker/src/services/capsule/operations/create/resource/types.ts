@@ -1,8 +1,8 @@
 import type {
   CapsuleBlueprintIdentifier,
   CapsuleBlueprintPin,
-  CapsuleBranchResourceCleanupPolicyValue,
-  CapsuleBranchResourceTypeValue,
+  CapsuleResourceCleanupPolicyValue,
+  CapsuleResourceTypeValue,
   CapsuleRootfsImagePin,
 } from '@qiln/core/server'
 import type { IncusDeviceMap } from '../../../../../incus/client'
@@ -13,20 +13,18 @@ export interface CapsuleCreateResourceInput {
   operationId: string
   capsuleId: string
   ownerId: string
-  branchId: string
-  branchName: string
-  resourceType: CapsuleBranchResourceTypeValue
+  resourceType: CapsuleResourceTypeValue
   resourceKey: string
   blueprintVolumeName: CapsuleBlueprintIdentifier | null
-  cleanupPolicy: CapsuleBranchResourceCleanupPolicyValue
+  cleanupPolicy: CapsuleResourceCleanupPolicyValue
   metadata: Record<string, unknown>
 }
 
 export interface CapsuleCreatePlannedResource {
   resourceKey: string
-  resourceType: CapsuleBranchResourceTypeValue
+  resourceType: CapsuleResourceTypeValue
   blueprintVolumeName: CapsuleBlueprintIdentifier | null
-  cleanupPolicy: CapsuleBranchResourceCleanupPolicyValue
+  cleanupPolicy: CapsuleResourceCleanupPolicyValue
   metadata: Record<string, unknown>
 }
 
@@ -86,8 +84,8 @@ export interface CapsuleCreateResourcePlan {
 
 export interface CapsuleCreateResourcePlanInput {
   namespace: string
-  rootBranchId: string
-  rootBranchName: string
+  capsuleId: string
+  name: string
   cpu: string
   memory: string
   blueprintPin: CapsuleBlueprintPin

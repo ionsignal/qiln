@@ -25,7 +25,7 @@ async function reset() {
     await sql`CREATE SCHEMA public`
     // Restore Standard Permissions
     // Matches the PostgreSQL 15+ default: PUBLIC can use the schema but not create objects in it.
-    // Table grants for other roles are lost with the dropped schema; `npm run db:grant` re-applies them.
+    // Table grants for other roles are lost with the dropped schema and must be re-applied.
     console.log('[Reset] Restoring permissions...')
     await sql`GRANT USAGE ON SCHEMA public TO public`
     await sql`COMMENT ON SCHEMA public IS 'standard public schema'`

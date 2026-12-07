@@ -12,10 +12,9 @@ export const relations = defineRelations(webSchema, helpers =>
       users: {
         sessions: helpers.many.sessions(),
         capsules: helpers.many.capsules(),
-        capsuleBranches: helpers.many.capsuleBranches(),
         capsuleOperations: helpers.many.capsuleOperations(),
         capsuleOperationSteps: helpers.many.capsuleOperationSteps(),
-        capsuleBranchResources: helpers.many.capsuleBranchResources(),
+        capsuleResources: helpers.many.capsuleResources(),
       },
       sessions: {
         user: helpers.one.users({

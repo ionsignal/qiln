@@ -1,4 +1,3 @@
-// packages/core/src/db/capsule/snapshot/resource.ts
 import { sql } from 'drizzle-orm'
 import { check, index, pgEnum, pgTable, text, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
 import {
@@ -23,12 +22,12 @@ export const capsuleSnapshotResourceKindEnum = pgEnum(
  *
  * Each reference retains the exact successful Create Snapshot resource whose
  * provider identity was copied into committed history. Atomic commit must prove
- * agreement with the source inventory, historical Blueprint, and base
+ * agreement with the source inventory, the capsule's Blueprint, and the base
  * operation.
  *
- * Every managed clone or empty Blueprint volume requires exactly one reference.
- * Bind mounts never receive references. Restoration must not infer or
- * rediscover alternative provider snapshots.
+ * Every versioned managed Blueprint volume requires exactly one reference. Bind
+ * mounts never receive references. Restoration must not infer or rediscover
+ * alternative provider snapshots.
  */
 export function createCapsuleSnapshotResourceReferencesTable(
   snapshotIdColumn: PgColumn,
@@ -42,7 +41,7 @@ export function createCapsuleSnapshotResourceReferencesTable(
         .primaryKey()
         .default(sql`uuidv7()`),
       snapshotId: foreign.required('snapshot_id', snapshotIdColumn, 'cascade'),
-      sourceBranchResourceId: foreign.required('source_branch_resource_id', sourceResourceIdColumn, 'restrict'),
+      sourceResourceId: foreign.required('source_resource_id', sourceResourceIdColumn, 'restrict'),
       createResourceId: foreign.required('create_resource_id', snapshotCreateResourceIdColumn, 'restrict'),
       provider: capsuleSnapshotResourceProviderEnum('provider').notNull(),
       kind: capsuleSnapshotResourceKindEnum('kind').notNull(),
@@ -54,12 +53,9 @@ export function createCapsuleSnapshotResourceReferencesTable(
     },
     table => [
       index('capsule_snap_resource_ref_snapshot_idx').on(table.snapshotId),
-      index('capsule_snap_resource_ref_source_resource_idx').on(table.sourceBranchResourceId),
+      index('capsule_snap_resource_ref_source_resource_idx').on(table.sourceResourceId),
       uniqueIndex('capsule_snap_resource_ref_create_resource_unique_idx').on(table.createResourceId),
-      uniqueIndex('capsule_snap_resource_ref_snapshot_source_unique_idx').on(
-        table.snapshotId,
-        table.sourceBranchResourceId,
-      ),
+      uniqueIndex('capsule_snap_resource_ref_snapshot_source_unique_idx').on(table.snapshotId, table.sourceResourceId),
       uniqueIndex('capsule_snap_resource_ref_snapshot_volume_unique_idx').on(
         table.snapshotId,
         table.blueprintVolumeName,

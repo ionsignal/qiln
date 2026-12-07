@@ -3,11 +3,7 @@
     <header>
       <h1 class="page-title">Capsule details</h1>
       <n-text depth="3">
-        {{ detail.branch.isRootBranch ? 'Root branch' : 'Selected branch' }}:
-        <strong>{{ detail.branch.name }}</strong>
-      </n-text>
-      <n-text v-if="!detail.branch.isRootBranch" depth="3" class="root-identity">
-        Root branch: {{ detail.rootBranch.name }}
+        <strong>{{ detail.capsule.name }}</strong>
       </n-text>
     </header>
     <n-alert v-if="refreshError !== null" type="warning" title="Displayed state may be out of date">
@@ -34,9 +30,7 @@
           {{ operationLabels[detail.currentOperation.type] }} ·
           {{ operationStates[detail.currentOperation.status].label }}
         </strong>
-        <n-text depth="3">
-          Capsule-wide operation; it may target a different branch. Runtime and preview state are shown separately.
-        </n-text>
+        <n-text depth="3">Runtime and preview state are shown separately.</n-text>
         <n-text depth="3">
           Accepted {{ formatTimestamp(detail.currentOperation.acceptedAt) }}
           <template v-if="detail.currentOperation.executionStartedAt !== null">
@@ -68,34 +62,23 @@
           </template>
           <n-flex vertical :size="12">
             <n-descriptions :column="1" label-placement="left" size="small">
-              <n-descriptions-item label="Selected branch">{{ detail.branch.name }}</n-descriptions-item>
               <n-descriptions-item label="Recorded runtime IP">
-                <code v-if="detail.branch.runtimeIp !== null">{{ detail.branch.runtimeIp }}</code>
+                <code v-if="detail.capsule.runtimeIp !== null">{{ detail.capsule.runtimeIp }}</code>
                 <n-text v-else depth="3">Not recorded</n-text>
               </n-descriptions-item>
-              <template v-if="detail.manifest.available">
-                <n-descriptions-item label="CPU limit">{{ detail.manifest.manifest.cpu }}</n-descriptions-item>
-                <n-descriptions-item label="Memory limit">{{ detail.manifest.manifest.memory }}</n-descriptions-item>
-                <n-descriptions-item label="Configured GPU runtime">
-                  <template v-if="detail.manifest.manifest.gpu.configured">
-                    {{ detail.manifest.manifest.gpu.deviceCount }}
-                    {{
-                      detail.manifest.manifest.gpu.deviceCount === 1
-                        ? 'GPU device entry declared'
-                        : 'GPU device entries declared'
-                    }}
-                  </template>
-                  <template v-else>No GPU devices declared</template>
-                </n-descriptions-item>
-              </template>
+              <n-descriptions-item label="CPU limit">{{ detail.manifest.cpu }}</n-descriptions-item>
+              <n-descriptions-item label="Memory limit">{{ detail.manifest.memory }}</n-descriptions-item>
+              <n-descriptions-item label="Configured GPU runtime">
+                <template v-if="detail.manifest.gpu.configured">
+                  {{ detail.manifest.gpu.deviceCount }}
+                  {{
+                    detail.manifest.gpu.deviceCount === 1 ? 'GPU device entry declared' : 'GPU device entries declared'
+                  }}
+                </template>
+                <template v-else>No GPU devices declared</template>
+              </n-descriptions-item>
             </n-descriptions>
-            <n-text v-if="!detail.manifest.available" depth="3">
-              CPU, memory, and GPU declarations are unavailable. {{ manifestUnavailableMessage }}
-            </n-text>
-            <capsule-controls
-              :capsule="detail.capsule"
-              :branch="detail.branch"
-              :current-operation="detail.currentOperation" />
+            <capsule-controls :capsule="detail.capsule" :current-operation="detail.currentOperation" />
             <n-text depth="3">
               Recorded runtime state and pinned configuration do not prove application, GPU, or storage health. GPU
               declarations do not prove allocation, exclusivity, or availability.
@@ -113,10 +96,7 @@
           <template #header-extra>
             <n-text depth="3">{{ applicationsSummary }}</n-text>
           </template>
-          <n-alert v-if="detail.previews === null" type="warning" :show-icon="false">
-            Historical application evidence is unavailable. Preview state cannot be presented from this evidence.
-          </n-alert>
-          <n-empty v-else-if="detail.previews.length === 0" description="No preview records for this branch." />
+          <n-empty v-if="detail.previews.length === 0" description="No preview records for this capsule." />
           <n-data-table
             v-else
             size="small"
@@ -133,18 +113,9 @@
             </button>
           </template>
           <template #header-extra>
-            <n-text depth="3">
-              {{
-                detail.manifest.available
-                  ? `${detail.manifest.manifest.storageBoundaries.length} declared`
-                  : 'Unavailable'
-              }}
-            </n-text>
+            <n-text depth="3">{{ detail.manifest.storageBoundaries.length }} declared</n-text>
           </template>
-          <n-alert v-if="!detail.manifest.available" type="info" :show-icon="false">
-            Storage declarations are unavailable because the selected branch’s historical manifest is unavailable.
-          </n-alert>
-          <n-flex v-else vertical :size="12">
+          <n-flex vertical :size="12">
             <n-text depth="3">
               Paths are inside the capsule. These declarations describe storage and versioning boundaries, not live
               mount health.
@@ -153,7 +124,7 @@
               size="small"
               :bordered="false"
               :columns="storageColumns"
-              :data="detail.manifest.manifest.storageBoundaries"
+              :data="detail.manifest.storageBoundaries"
               :row-key="storageKey">
               <template #empty>
                 <n-empty description="No storage boundaries declared in the pinned manifest." />
@@ -173,25 +144,16 @@
             </button>
           </template>
           <template #header-extra>
-            <n-text depth="3">
-              {{ detail.manifest.available ? 'Pinned manifest' : 'Unavailable' }}
-            </n-text>
+            <n-text depth="3">Pinned manifest</n-text>
           </template>
-          <n-alert v-if="!detail.manifest.available" type="info" :show-icon="false">
-            {{ manifestUnavailableMessage }}
-          </n-alert>
-          <n-flex v-else vertical :size="12">
+          <n-flex vertical :size="12">
             <n-descriptions :column="1" label-placement="left" size="small">
-              <n-descriptions-item label="Blueprint">
-                {{ detail.manifest.manifest.blueprint.name }}
-              </n-descriptions-item>
+              <n-descriptions-item label="Blueprint">{{ detail.manifest.blueprint.name }}</n-descriptions-item>
               <n-descriptions-item label="Declared applications">
-                {{ detail.manifest.manifest.applicationCount }}
+                {{ detail.manifest.applicationCount }}
               </n-descriptions-item>
             </n-descriptions>
-            <n-text depth="3">
-              Historical configuration pinned to the selected branch—not a live infrastructure inventory.
-            </n-text>
+            <n-text depth="3">Configuration pinned to this capsule—not a live infrastructure inventory.</n-text>
           </n-flex>
         </n-collapse-item>
       </n-collapse>
@@ -222,10 +184,9 @@
   import type { CapsuleDetail, CapsulePreview, CapsuleStorageBoundary } from '@qiln/core/client'
   import { useCapsuleContext } from '../../composables/useCapsules'
   import { Icon } from '../Icon'
-  import CapsuleControls from './CapsuleBranchControls.vue'
+  import CapsuleControls from './CapsuleControls.vue'
   import {
     applicationLabel,
-    branchStates,
     formatTimestamp,
     lifecycleStates,
     operationLabels,
@@ -233,6 +194,7 @@
     previewDescriptions,
     previewStates,
     previewSummary,
+    runtimeState,
   } from './state'
 
   defineOptions({
@@ -248,18 +210,8 @@
   const { refreshing, refreshError } = capsules
 
   const lifecycle = computed(() => lifecycleStates[props.detail.capsule.lifecycleStatus])
-  const runtime = computed(() => branchStates[props.detail.branch.status])
+  const runtime = computed(() => runtimeState(props.detail.capsule))
   const applicationsSummary = computed(() => previewSummary(props.detail.previews).label)
-
-  const manifestUnavailableMessage = computed(() => {
-    const { manifest } = props.detail
-    if (manifest.available) {
-      return ''
-    }
-    return manifest.reason === 'creation_not_completed'
-      ? 'Capsule creation has not completed. The historical manifest is not yet available.'
-      : 'Historical branch evidence is unavailable. Qiln cannot present a verified manifest for this branch.'
-  })
 
   const applicationColumns = computed<DataTableColumns<CapsulePreview>>(() => [
     {
@@ -392,11 +344,6 @@
     margin: 0 0 4px;
     font-size: 24px;
     font-weight: 600;
-  }
-
-  .root-identity {
-    display: block;
-    margin-top: 4px;
   }
 
   .inspection {

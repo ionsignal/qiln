@@ -1,30 +1,18 @@
 import { CapsuleCreateReceiptSchema, CapsuleOperationType, type CapsuleTables } from '@qiln/core/server'
-import { toCapsuleLifecycleState, toCapsuleOperationTransition } from '../../shared'
-import type { CapsuleOperationTransitionOutput } from '../../shared'
-import type { CapsuleCreateBranchState, CapsuleCreateAcceptanceResult, CapsuleCreateTerminalResult } from '../types'
+import { toCapsuleOperationTransition, toCapsuleState } from '../../shared'
+import type { CapsuleOperationTransitionOutput, CapsuleStateSource } from '../../shared'
+import type { CapsuleCreateAcceptanceResult, CapsuleCreateTerminalResult } from '../types'
 
-type OperationResultRow<TTables extends CapsuleTables> = Pick<
-  TTables['capsuleOperations']['$inferSelect'],
+type OperationResultRow = Pick<
+  CapsuleTables['capsuleOperations']['$inferSelect'],
   'id' | 'ownerId' | 'capsuleId' | 'status'
->
-
-type CapsuleResultRow<TTables extends CapsuleTables> = Pick<
-  TTables['capsules']['$inferSelect'],
-  'id' | 'lifecycleStatus' | 'destroyedAt'
->
-
-type BranchResultRow<TTables extends CapsuleTables> = Pick<
-  TTables['capsuleBranches']['$inferSelect'],
-  'id' | 'capsuleId' | 'name' | 'status'
 >
 
 /**
  * Maps already-validated durable create rows without deciding eligibility,
  * opening transactions, or reconstructing state from executor assumptions.
  */
-export function toCreateOperationTransition<TTables extends CapsuleTables>(
-  operation: OperationResultRow<TTables>,
-): CapsuleOperationTransitionOutput {
+export function toCreateOperationTransition(operation: OperationResultRow): CapsuleOperationTransitionOutput {
   return toCapsuleOperationTransition({
     ownerId: operation.ownerId,
     operationId: operation.id,
@@ -34,54 +22,31 @@ export function toCreateOperationTransition<TTables extends CapsuleTables>(
   })
 }
 
-export function toCreateBranchResult<TTables extends CapsuleTables>(
-  branch: BranchResultRow<TTables>,
-): CapsuleCreateBranchState {
-  return {
-    id: branch.id,
-    capsuleId: branch.capsuleId,
-    name: branch.name,
-    status: branch.status,
-  }
-}
-
-export function toCreateTerminalResult<TTables extends CapsuleTables>(
-  operation: OperationResultRow<TTables>,
-  capsule: CapsuleResultRow<TTables>,
-  branch: BranchResultRow<TTables> | null,
+export function toCreateTerminalResult(
+  operation: OperationResultRow,
+  capsule: CapsuleStateSource,
 ): CapsuleCreateTerminalResult {
   return {
-    operation: toCreateOperationTransition<TTables>(operation),
-    capsule: toCapsuleLifecycleState({
-      capsuleId: capsule.id,
-      lifecycleStatus: capsule.lifecycleStatus,
-      destroyedAt: capsule.destroyedAt,
-    }),
-    branch: branch === null ? null : toCreateBranchResult<TTables>(branch),
+    operation: toCreateOperationTransition(operation),
+    capsule: toCapsuleState(capsule),
   }
 }
 
-export function toCreateRepositoryResult<TTables extends CapsuleTables>(
-  operation: OperationResultRow<TTables>,
-  capsule: CapsuleResultRow<TTables>,
-  branch: BranchResultRow<TTables>,
-  options: {
-    newlyAccepted: boolean
-    replayed: boolean
-  },
+export function toCreateAcceptanceResult(
+  operation: OperationResultRow,
+  capsule: CapsuleStateSource,
+  newlyAccepted: boolean,
 ): CapsuleCreateAcceptanceResult {
   return {
-    ...toCreateTerminalResult<TTables>(operation, capsule, branch),
-    branch: toCreateBranchResult<TTables>(branch),
-    newlyAccepted: options.newlyAccepted,
+    ...toCreateTerminalResult(operation, capsule),
+    newlyAccepted,
     receipt: CapsuleCreateReceiptSchema.parse({
       operationId: operation.id,
       operationType: CapsuleOperationType.CREATE,
       operationStatus: operation.status,
       capsuleId: operation.capsuleId,
-      rootBranchId: branch.id,
-      rootBranchName: branch.name,
-      replayed: options.replayed,
+      name: capsule.name,
+      replayed: !newlyAccepted,
     }),
   }
 }

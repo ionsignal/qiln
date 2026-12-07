@@ -1,39 +1,24 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import {
-  SshBranchAccessState,
-  SshBranchAccessSummarySchema,
-  SshBranchGrantStatus,
-  SshCapsuleAccessRevokeInputSchema,
+  SshAccessBlockReason,
+  SshAccessState,
+  SshCapsuleAccessSummarySchema,
+  SshGrantStatus,
   SshTicketStatus,
-  type SshBranchAccessInitializationReason,
-  type SshBranchAccessMutationOutput,
-  type SshBranchAccessRevokeInput,
-  type SshBranchAccessRevocationReason,
-  type SshBranchAccessSummary,
-  type SshCapsuleAccessRevokeInput,
-  type SshCapsuleAccessRevocationOutput,
+  type SshAccessInitializationReason,
+  type SshAccessMutationOutput,
+  type SshAccessRevokeInput,
+  type SshCapsuleAccessSummary,
 } from '@qiln/core/server'
 import { sshConflict, sshNotFound, toIsoTimestamp, toNullableIsoTimestamp } from './errors'
 import type { SshDatabaseTransaction, SshPersistence } from '../db/persistence'
 import type { SshRelayCoordinator } from './relays'
 import type { SshAuthorizedKeysSyncDispatcher } from './sync'
 
-type AccessRow = SshPersistence['tables']['sshBranchAccess']['$inferSelect']
-type BranchRow = SshPersistence['tables']['capsuleBranches']['$inferSelect']
+type AccessRow = SshPersistence['tables']['sshCapsuleAccess']['$inferSelect']
 type CapsuleRow = SshPersistence['tables']['capsules']['$inferSelect']
 
-interface AccessRevocationTransactionResult {
-  accesses: Array<{
-    access: AccessRow
-    branch: Pick<BranchRow, 'id' | 'capsuleId' | 'name'>
-  }>
-  changed: boolean
-  revokedGrantCount: number
-  revokedTicketCount: number
-  relayIds: string[]
-}
-
-export class SshBranchAccessService {
+export class SshAccessService {
   private readonly db: SshPersistence['db']
   private readonly tables: SshPersistence['tables']
 
@@ -49,306 +34,123 @@ export class SshBranchAccessService {
   public async initializeBlocked(
     ownerUserId: string,
     capsuleId: string,
-    branchId: string,
-    reason: SshBranchAccessInitializationReason,
-  ): Promise<SshBranchAccessMutationOutput> {
-    const { sshBranchAccess } = this.tables
+    reason: SshAccessInitializationReason,
+  ): Promise<SshAccessMutationOutput> {
     return await this.db.transaction(async tx => {
-      const branch = await this.lockOwnedBranch(tx, ownerUserId, capsuleId, branchId)
-      const [existing] = await tx
-        .select()
-        .from(sshBranchAccess)
-        .where(eq(sshBranchAccess.branchId, branch.id))
-        .for('update')
-        .limit(1)
+      const capsule = await this.lockOwnedCapsule(tx, ownerUserId, capsuleId)
+      const existing = await this.lockAccess(tx, capsuleId)
       if (existing) {
-        if (existing.state !== SshBranchAccessState.BLOCKED || existing.blockReason !== reason) {
-          throw sshConflict('The branch SSH access fence has already been initialized with different state.', {
-            branchId,
+        if (existing.state !== SshAccessState.BLOCKED || existing.blockReason !== reason) {
+          throw sshConflict('The capsule SSH access fence has already been initialized with different state.', {
+            capsuleId,
             state: existing.state,
             blockReason: existing.blockReason,
           })
         }
         return {
-          access: this.summary(existing, branch),
+          access: this.summary(existing, capsule),
           changed: false,
           revocation: null,
         }
       }
-      const now = new Date()
-      const [created] = await tx
-        .insert(sshBranchAccess)
-        .values({
-          branchId: branch.id,
-          state: SshBranchAccessState.BLOCKED,
-          blockReason: reason,
-          enabledAt: null,
-          blockedAt: now,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning()
-
-      if (!created) {
-        throw sshConflict('Failed to initialize the blocked branch SSH access fence.', {
-          branchId,
-        })
-      }
+      const created = await this.block(tx, capsuleId, reason)
       return {
-        access: this.summary(created, branch),
+        access: this.summary(created, capsule),
         changed: true,
         revocation: null,
       }
     })
   }
 
-  public async enable(
-    ownerUserId: string,
-    capsuleId: string,
-    branchId: string,
-  ): Promise<SshBranchAccessMutationOutput> {
-    const { sshBranchAccess } = this.tables
-    return await this.db.transaction(async tx => {
+  public async enable(ownerUserId: string, capsuleId: string): Promise<SshAccessMutationOutput> {
+    const { sshCapsuleAccess } = this.tables
+    const output = await this.db.transaction(async tx => {
       const capsule = await this.lockOwnedCapsule(tx, ownerUserId, capsuleId)
-      const branch = await this.lockOwnedBranch(tx, ownerUserId, capsuleId, branchId)
-      const [access] = await tx
-        .select()
-        .from(sshBranchAccess)
-        .where(eq(sshBranchAccess.branchId, branch.id))
-        .for('update')
-        .limit(1)
+      const access = await this.lockAccess(tx, capsuleId)
       if (!access) {
-        throw sshConflict('The branch SSH access fence has not been initialized.', {
-          branchId,
+        throw sshConflict('The capsule SSH access fence has not been initialized.', {
+          capsuleId,
         })
       }
-      if (branch.status !== 'online' || capsule.lifecycleStatus !== 'active') {
-        throw sshConflict('SSH access can be enabled only after the editable branch is confirmed online.', {
-          branchId,
-          branchStatus: branch.status,
-          capsuleLifecycleStatus: capsule.lifecycleStatus,
+      if (capsule.lifecycleStatus !== 'active' || capsule.runtimeStatus !== 'online') {
+        throw sshConflict('SSH access can be enabled only after the capsule is confirmed online.', {
+          capsuleId,
+          lifecycleStatus: capsule.lifecycleStatus,
+          runtimeStatus: capsule.runtimeStatus,
         })
       }
-      if (access.state === SshBranchAccessState.ENABLED) {
+      if (access.state === SshAccessState.ENABLED) {
         return {
-          access: this.summary(access, branch),
+          access: this.summary(access, capsule),
           changed: false,
           revocation: null,
         }
       }
       const now = new Date()
       const [enabled] = await tx
-        .update(sshBranchAccess)
+        .update(sshCapsuleAccess)
         .set({
-          state: SshBranchAccessState.ENABLED,
+          state: SshAccessState.ENABLED,
           blockReason: null,
           enabledAt: now,
           updatedAt: now,
         })
-        .where(and(eq(sshBranchAccess.branchId, branch.id), eq(sshBranchAccess.state, SshBranchAccessState.BLOCKED)))
+        .where(eq(sshCapsuleAccess.capsuleId, capsuleId))
         .returning()
       if (!enabled) {
-        throw sshConflict('Branch SSH access enablement conflicted with another state transition.', {
-          branchId,
+        throw sshConflict('Capsule SSH access enablement conflicted with another state transition.', {
+          capsuleId,
         })
       }
       return {
-        access: this.summary(enabled, branch),
+        access: this.summary(enabled, capsule),
         changed: true,
         revocation: null,
       }
     })
+    // Keys are published only while the fence is enabled, so enabling must
+    // deliver them. Synchronization is idempotent and never authorizes access.
+    this.authorizedKeysSync.scheduleCapsule(ownerUserId, capsuleId)
+    return output
   }
 
-  public async revokeBranch(
-    ownerUserId: string,
-    capsuleId: string,
-    branchId: string,
-    reason: SshBranchAccessRevocationReason,
-  ): Promise<SshBranchAccessMutationOutput> {
-    const transaction = await this.revokeAccess(ownerUserId, { capsuleId, branchId, reason })
-    const closedRelayCount = await this.relays.confirmRelayClosures(transaction.relayIds)
-    const record = transaction.accesses[0]
-    if (!record) {
-      throw sshConflict('Branch SSH access revocation returned no branch access state.', {
-        branchId,
-      })
-    }
-    return {
-      access: this.summary(record.access, record.branch),
-      changed: transaction.changed,
-      revocation: {
-        revokedGrantCount: transaction.revokedGrantCount,
-        revokedTicketCount: transaction.revokedTicketCount,
-        closedRelayCount,
-        relayClosureConfirmed: true,
-      },
-    }
-  }
-
-  public async revokeCapsule(
-    ownerUserId: string,
-    input: SshCapsuleAccessRevokeInput,
-  ): Promise<SshCapsuleAccessRevocationOutput> {
-    const request = SshCapsuleAccessRevokeInputSchema.parse(input)
-    const transaction = await this.revokeAccess(ownerUserId, request)
-    for (const record of transaction.accesses) {
-      this.authorizedKeysSync.scheduleBranch(ownerUserId, record.branch.capsuleId, record.branch.id)
-    }
-    const closedRelayCount = await this.relays.confirmRelayClosures(transaction.relayIds)
-    return {
-      capsuleId: request.capsuleId,
-      branchAccess: transaction.accesses.map(record => this.summary(record.access, record.branch)),
-      changed: transaction.changed,
-      revocation: {
-        revokedGrantCount: transaction.revokedGrantCount,
-        revokedTicketCount: transaction.revokedTicketCount,
-        closedRelayCount,
-        relayClosureConfirmed: true,
-      },
-    }
-  }
-
-  private async revokeAccess(
-    ownerUserId: string,
-    input: SshBranchAccessRevokeInput | SshCapsuleAccessRevokeInput,
-  ): Promise<AccessRevocationTransactionResult> {
+  /**
+   * Blocks access and closes tickets and relays. Capsule destruction also
+   * retires grants. A missing fence is inserted blocked so the lifecycle safety
+   * path always fails closed.
+   */
+  public async revoke(ownerUserId: string, input: SshAccessRevokeInput): Promise<SshAccessMutationOutput> {
     const { capsuleId, reason } = input
-    const { capsuleBranches, sshBranchAccess, sshBranchGrants, sshTickets } = this.tables
-    return await this.db.transaction(async tx => {
+    const { sshCapsuleGrants, sshTickets } = this.tables
+    const committed = await this.db.transaction(async tx => {
       const capsule = await this.lockOwnedCapsule(tx, ownerUserId, capsuleId)
-      const destroying = input.reason === 'capsule_destroy'
-      const force = destroying ? await this.authorizeDestroy(tx, capsule, input.operationId) : false
-      // Discover the complete lineage under the capsule lock rather than
-      // revoking a branch list collected before operation authorization.
-      const branches = await tx
-        .select({
-          id: capsuleBranches.id,
-          capsuleId: capsuleBranches.capsuleId,
-          name: capsuleBranches.name,
-          ownerId: capsuleBranches.ownerId,
-        })
-        .from(capsuleBranches)
-        .where(
-          and(
-            eq(capsuleBranches.capsuleId, capsuleId),
-            'branchId' in input ? eq(capsuleBranches.id, input.branchId) : undefined,
-          ),
-        )
-        .orderBy(asc(capsuleBranches.id))
-        .for('update')
-      if (branches.length === 0) {
-        throw sshNotFound('Capsule branches were not found for SSH access revocation.', {
-          capsuleId,
-        })
+      if (input.reason === SshAccessBlockReason.CAPSULE_DESTROY) {
+        await this.assertRunningDestroy(tx, capsule, input.operationId)
       }
-      if (branches.some(branch => branch.ownerId !== ownerUserId)) {
-        throw sshConflict('Capsule branch ownership is inconsistent during SSH access revocation.', {
-          capsuleId,
-        })
-      }
-      const branchIds = branches.map(branch => branch.id)
-      const accessRows = await tx
-        .select()
-        .from(sshBranchAccess)
-        .where(inArray(sshBranchAccess.branchId, branchIds))
-        .orderBy(asc(sshBranchAccess.branchId))
-        .for('update')
-      const existingIds = new Set(accessRows.map(access => access.branchId))
-      const missingIds = branchIds.filter(branchId => !existingIds.has(branchId))
-      if (missingIds.length > 0 && !force) {
-        throw sshConflict('One or more branch SSH access fences have not been initialized.', {
-          capsuleId,
-          expectedAccessCount: branchIds.length,
-          actualAccessCount: accessRows.length,
-        })
-      }
+      const existing = await this.lockAccess(tx, capsuleId)
+      const access =
+        existing?.state === SshAccessState.BLOCKED && existing.blockReason === reason
+          ? existing
+          : await this.block(tx, capsuleId, reason)
       const now = new Date()
-      if (missingIds.length > 0) {
-        // Only persisted force policy may repair missing fences. The new rows
-        // are blocked in the same transaction that revokes grants and tickets.
-        const created = await tx
-          .insert(sshBranchAccess)
-          .values(
-            missingIds.map(branchId => ({
-              branchId,
-              state: SshBranchAccessState.BLOCKED,
-              blockReason: reason,
-              enabledAt: null,
-              blockedAt: now,
-              createdAt: now,
-              updatedAt: now,
-            })),
-          )
-          .returning({
-            branchId: sshBranchAccess.branchId,
-          })
-        if (created.length !== missingIds.length) {
-          throw sshConflict('Failed to initialize every missing branch SSH access fence.', {
-            capsuleId,
-          })
-        }
-      }
-      const enabledIds = accessRows
-        .filter(access => access.state === SshBranchAccessState.ENABLED)
-        .map(access => access.branchId)
-      if (enabledIds.length > 0) {
-        const blocked = await tx
-          .update(sshBranchAccess)
-          .set({
-            state: SshBranchAccessState.BLOCKED,
-            blockReason: reason,
-            blockedAt: now,
-            updatedAt: now,
-          })
-          .where(
-            and(inArray(sshBranchAccess.branchId, enabledIds), eq(sshBranchAccess.state, SshBranchAccessState.ENABLED)),
-          )
-          .returning({
-            branchId: sshBranchAccess.branchId,
-          })
-
-        if (blocked.length !== enabledIds.length) {
-          throw sshConflict('Branch SSH access blocking conflicted with another state transition.')
-        }
-      }
-      const differentlyBlockedIds = accessRows
-        .filter(
-          access =>
-            access.state === SshBranchAccessState.BLOCKED &&
-            (access.blockReason !== reason || access.blockedAt === null),
-        )
-        .map(access => access.branchId)
-      if (differentlyBlockedIds.length > 0) {
-        await tx
-          .update(sshBranchAccess)
-          .set({
-            blockReason: reason,
-            blockedAt: now,
-            updatedAt: now,
-          })
-          .where(inArray(sshBranchAccess.branchId, differentlyBlockedIds))
-      }
       // Grants are administrator authorization and survive a stop or snapshot,
-      // which only block access. Capsule destruction is the sole retirement.
-      const revokedGrants = destroying
-        ? await tx
-            .update(sshBranchGrants)
-            .set({
-              status: SshBranchGrantStatus.REVOKED,
-              revokedByUserId: null,
-              revokedAt: now,
-            })
-            .where(
-              and(
-                inArray(sshBranchGrants.branchId, branchIds),
-                eq(sshBranchGrants.status, SshBranchGrantStatus.ACTIVE),
-              ),
-            )
-            .returning({
-              id: sshBranchGrants.id,
-            })
-        : []
+      // which only block access. Only capsule destruction retires them here.
+      const revokedGrants =
+        reason === SshAccessBlockReason.CAPSULE_DESTROY
+          ? await tx
+              .update(sshCapsuleGrants)
+              .set({
+                status: SshGrantStatus.REVOKED,
+                revokedByUserId: null,
+                revokedAt: now,
+              })
+              .where(
+                and(eq(sshCapsuleGrants.capsuleId, capsuleId), eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE)),
+              )
+              .returning({
+                id: sshCapsuleGrants.id,
+              })
+          : []
       const revokedTickets = await tx
         .update(sshTickets)
         .set({
@@ -357,7 +159,7 @@ export class SshBranchAccessService {
         })
         .where(
           and(
-            inArray(sshTickets.branchId, branchIds),
+            eq(sshTickets.capsuleId, capsuleId),
             inArray(sshTickets.status, [SshTicketStatus.ISSUED, SshTicketStatus.REDEEMED]),
           ),
         )
@@ -366,50 +168,43 @@ export class SshBranchAccessService {
         })
       // A prior attempt may have committed blocking but failed to confirm
       // closure. Repeated revocation must still select outstanding relays.
-      const relayIds = await this.relays.markBranchRelaysClosing(tx, branchIds, reason)
-      const committedAccess = await tx
-        .select()
-        .from(sshBranchAccess)
-        .where(inArray(sshBranchAccess.branchId, branchIds))
-        .orderBy(asc(sshBranchAccess.branchId))
-      const branchesById = new Map(branches.map(branch => [branch.id, branch] as const))
+      const relayIds = await this.relays.markCapsuleRelaysClosing(tx, capsuleId, reason)
       return {
-        accesses: committedAccess.map(access => {
-          const branch = branchesById.get(access.branchId)
-          if (!branch) {
-            throw sshConflict('Committed SSH access state cannot resolve its branch.', {
-              branchId: access.branchId,
-            })
-          }
-          return {
-            access,
-            branch,
-          }
-        }),
-        changed:
-          missingIds.length > 0 ||
-          enabledIds.length > 0 ||
-          differentlyBlockedIds.length > 0 ||
-          revokedGrants.length > 0 ||
-          revokedTickets.length > 0 ||
-          relayIds.length > 0,
+        capsule,
+        access,
+        relayIds,
         revokedGrantCount: revokedGrants.length,
         revokedTicketCount: revokedTickets.length,
-        relayIds,
+        changed: access !== existing || revokedGrants.length > 0 || revokedTickets.length > 0 || relayIds.length > 0,
       }
     })
+    const closedRelayCount = await this.relays.confirmRelayClosures(committed.relayIds)
+    if (reason === SshAccessBlockReason.CAPSULE_STOP) {
+      // The still-running capsule would otherwise keep every bound key. A
+      // failure here leaves access blocked and fails the stop before provider work.
+      await this.authorizedKeysSync.syncCapsule(ownerUserId, capsuleId)
+    }
+    return {
+      access: this.summary(committed.access, committed.capsule),
+      changed: committed.changed,
+      revocation: {
+        revokedGrantCount: committed.revokedGrantCount,
+        revokedTicketCount: committed.revokedTicketCount,
+        closedRelayCount,
+        relayClosureConfirmed: true,
+      },
+    }
   }
 
   /**
-   * The caller already holds the capsule lock. Force authorization comes from
-   * the running operation's persisted audit fields, never a request flag. Host
-   * administrator authorization remains the destroy acceptance boundary.
+   * The caller already holds the capsule lock. Destruction revocation is
+   * authorized only by the persisted running destroy operation of that capsule.
    */
-  private async authorizeDestroy(
+  private async assertRunningDestroy(
     tx: SshDatabaseTransaction,
     capsule: CapsuleRow,
     operationId: string,
-  ): Promise<boolean> {
+  ): Promise<void> {
     const { capsuleOperations } = this.tables
     const [operation] = await tx
       .select()
@@ -441,53 +236,48 @@ export class SshBranchAccessService {
         operationId,
       })
     }
-    if (!operation.destroyForce) {
-      if (operation.destroyForceReason !== null || operation.destroyForceAcknowledged) {
-        throw sshConflict('Normal destroy contains inconsistent force audit evidence.', {
-          capsuleId: capsule.id,
-          operationId,
-        })
-      }
-      return false
-    }
-    const reason = operation.destroyForceReason
-    if (
-      operation.actorType !== 'user' ||
-      !operation.destroyForceAcknowledged ||
-      reason === null ||
-      reason.length < 1 ||
-      reason.length > 2000 ||
-      reason !== reason.trim()
-    ) {
-      throw sshConflict('Force destroy lacks valid user-authored audit evidence.', {
-        capsuleId: capsule.id,
-        operationId,
-      })
-    }
-    return true
   }
 
-  private async lockOwnedBranch(tx: SshDatabaseTransaction, ownerUserId: string, capsuleId: string, branchId: string) {
-    const { capsuleBranches } = this.tables
-    const [branch] = await tx
-      .select()
-      .from(capsuleBranches)
-      .where(
-        and(
-          eq(capsuleBranches.id, branchId),
-          eq(capsuleBranches.ownerId, ownerUserId),
-          eq(capsuleBranches.capsuleId, capsuleId),
-        ),
-      )
-      .for('update')
-      .limit(1)
-    if (!branch) {
-      throw sshNotFound('Capsule branch not found or access denied.', {
+  private async block(tx: SshDatabaseTransaction, capsuleId: string, reason: SshAccessBlockReason): Promise<AccessRow> {
+    const { sshCapsuleAccess } = this.tables
+    const now = new Date()
+    const [access] = await tx
+      .insert(sshCapsuleAccess)
+      .values({
         capsuleId,
-        branchId,
+        state: SshAccessState.BLOCKED,
+        blockReason: reason,
+        blockedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: sshCapsuleAccess.capsuleId,
+        set: {
+          state: SshAccessState.BLOCKED,
+          blockReason: reason,
+          blockedAt: now,
+          updatedAt: now,
+        },
+      })
+      .returning()
+    if (!access) {
+      throw sshConflict('Failed to block the capsule SSH access fence.', {
+        capsuleId,
       })
     }
-    return branch
+    return access
+  }
+
+  private async lockAccess(tx: SshDatabaseTransaction, capsuleId: string): Promise<AccessRow | undefined> {
+    const { sshCapsuleAccess } = this.tables
+    const [access] = await tx
+      .select()
+      .from(sshCapsuleAccess)
+      .where(eq(sshCapsuleAccess.capsuleId, capsuleId))
+      .for('update')
+      .limit(1)
+    return access
   }
 
   private async lockOwnedCapsule(tx: SshDatabaseTransaction, ownerUserId: string, capsuleId: string) {
@@ -506,17 +296,16 @@ export class SshBranchAccessService {
     return capsule
   }
 
-  private summary(access: AccessRow, branch: Pick<BranchRow, 'id' | 'capsuleId' | 'name'>): SshBranchAccessSummary {
-    return SshBranchAccessSummarySchema.parse({
-      branchId: branch.id,
-      capsuleId: branch.capsuleId,
-      branchName: branch.name,
+  private summary(access: AccessRow, capsule: Pick<CapsuleRow, 'id' | 'name'>): SshCapsuleAccessSummary {
+    return SshCapsuleAccessSummarySchema.parse({
+      capsuleId: capsule.id,
+      capsuleName: capsule.name,
       state: access.state,
       blockReason: access.blockReason,
-      enabledAt: toNullableIsoTimestamp(access.enabledAt, 'enabledAt', branch.id),
-      blockedAt: toNullableIsoTimestamp(access.blockedAt, 'blockedAt', branch.id),
-      createdAt: toIsoTimestamp(access.createdAt, 'createdAt', branch.id),
-      updatedAt: toIsoTimestamp(access.updatedAt, 'updatedAt', branch.id),
+      enabledAt: toNullableIsoTimestamp(access.enabledAt, 'enabledAt', capsule.id),
+      blockedAt: toNullableIsoTimestamp(access.blockedAt, 'blockedAt', capsule.id),
+      createdAt: toIsoTimestamp(access.createdAt, 'createdAt', capsule.id),
+      updatedAt: toIsoTimestamp(access.updatedAt, 'updatedAt', capsule.id),
     })
   }
 }

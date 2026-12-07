@@ -1,4 +1,5 @@
 import postgres from 'postgres'
+import { detailsFromUnknown } from '@qiln/core/server'
 
 const DEFAULT_LOGGER_PREFIX = '[WorkerAuthority]'
 const DEFAULT_VERIFICATION_INTERVAL_MS = 5_000
@@ -65,21 +66,6 @@ export class AuthorityLossError extends Error {
     super(message)
     this.name = 'AuthorityLossError'
     this.details = details
-  }
-}
-
-function detailsFromUnknown(value: unknown): Record<string, unknown> {
-  if (value instanceof Error) {
-    return {
-      name: value.name,
-      message: value.message,
-    }
-  }
-  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-    return value as Record<string, unknown>
-  }
-  return {
-    value,
   }
 }
 

@@ -32,7 +32,7 @@
           autosize
           size="small"
           style="min-width: 312px"
-          placeholder="Search root branches or capsule IDs">
+          placeholder="Search capsule names or IDs">
           <template #prefix>
             <icon :path="mdiMagnify" :size="16" aria-hidden="true" />
           </template>
@@ -115,9 +115,7 @@
       return capsules.value
     }
     return capsules.value.filter(
-      summary =>
-        summary.rootBranch.name.toLowerCase().includes(query) ||
-        summary.capsule.capsuleId.toLowerCase().includes(query),
+      ({ capsule }) => capsule.name.toLowerCase().includes(query) || capsule.capsuleId.toLowerCase().includes(query),
     )
   })
   const emptyDescription = computed(() =>

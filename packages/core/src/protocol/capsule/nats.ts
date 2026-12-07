@@ -9,6 +9,7 @@ import {
   requestJson,
   respondJson as respondNatsJson,
 } from '../../transport'
+import { detailsFromUnknown } from '../../utils/value'
 import {
   SSH_AUTHORIZED_KEYS_SYNC_QUEUE,
   SSH_AUTHORIZED_KEYS_SYNC_SUBJECT,
@@ -31,7 +32,6 @@ import {
 import {
   CapsuleChannelError,
   CapsuleChannelErrorCode,
-  detailsFromUnknown,
   toCapsuleCommandFailure,
   type CapsuleChannel,
   type CapsuleCommandHandler,
@@ -225,7 +225,7 @@ export class CapsuleNatsChannel implements CapsuleChannel {
   }
 
   /**
-   * Sends one private Host-to-Worker branch authorized-key synchronization
+   * Sends one private Host-to-Worker capsule authorized-key synchronization
    * request.
    *
    * This method intentionally exists only on the server-side concrete channel.
@@ -274,7 +274,7 @@ export class CapsuleNatsChannel implements CapsuleChannel {
 
   /**
    * Registers the one narrowly scoped private Worker responder used to
-   * synchronize branch authorized keys.
+   * synchronize capsule authorized keys.
    */
   handleSshAuthorizedKeysSync(
     handler: SshAuthorizedKeysSyncHandler,

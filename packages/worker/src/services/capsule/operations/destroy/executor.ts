@@ -1,14 +1,10 @@
-import { CapsuleSshAccessCommandName, TargetType, type CapsuleChannel } from '@qiln/core/server'
+import { CapsuleSshAccessCommandName, SshAccessBlockReason, TargetType, type CapsuleChannel } from '@qiln/core/server'
 import { CapsuleOperationStepRunner } from '../shared'
 import { DestroyExecutionState } from './execution/state'
 import { destroyDiagnostics } from './execution/diagnostics'
 import { DestroyStepKey } from './execution/steps'
 import type { CapsuleOperationStepStore } from '../shared'
-import type {
-  CapsuleBranchEventPublisher,
-  CapsuleLifecycleEventPublisher,
-  CapsuleOperationEventPublisher,
-} from '../../events'
+import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { DestroyCapsuleOperationRepository } from './persistence/repository'
 import type { DestroyTargets } from './persistence/targets'
 import type { DestroyCapsuleProvider } from './resource/provider'
@@ -23,8 +19,7 @@ export interface DestroyCapsuleExecutorDependencies {
   routes: DestroyRoutes
   channel: CapsuleChannel
   operationEvents: CapsuleOperationEventPublisher
-  lifecycleEvents: CapsuleLifecycleEventPublisher
-  branchEvents: CapsuleBranchEventPublisher
+  stateEvents: CapsuleStateEventPublisher
 }
 
 /**
@@ -54,8 +49,6 @@ export class DestroyCapsuleExecutor {
             operationId,
             ownerId: operation.ownerId,
             capsuleId: operation.capsuleId,
-            branchId: null,
-            branchName: null,
             stepKey: step,
             metadata: {},
             failureContext: { operationType: 'destroy' },
@@ -66,13 +59,13 @@ export class DestroyCapsuleExecutor {
       const prepared = await run(DestroyStepKey.PLAN_DESTROY, () => this.dependencies.repository.prepare(operationId))
       execution = prepared
       await run(DestroyStepKey.REVOKE_SSH_ACCESS, async () => {
-        const report = await this.dependencies.channel.command(CapsuleSshAccessCommandName.CAPSULE_ACCESS_REVOKE, {
+        const access = await this.dependencies.channel.command(CapsuleSshAccessCommandName.ACCESS_REVOKE, {
           target: { type: TargetType.OWNER, id: prepared.ownerId },
           capsuleId: prepared.capsuleId,
-          reason: 'capsule_destroy',
+          reason: SshAccessBlockReason.CAPSULE_DESTROY,
           operationId,
         })
-        await this.dependencies.targets.recordRevocation(operationId, report)
+        await this.dependencies.targets.recordRevocation(operationId, access)
       })
       if (prepared.targets.length > 0) {
         state.enter('commit_provider_intent_fence')
@@ -83,7 +76,7 @@ export class DestroyCapsuleExecutor {
         await this.dependencies.routes.withdraw(prepared)
         await this.dependencies.repository.withdrawn(operationId)
       })
-      await run(DestroyStepKey.DELETE_BRANCH_INSTANCES, () => this.dependencies.provider.instances(prepared))
+      await run(DestroyStepKey.DELETE_INSTANCE, () => this.dependencies.provider.instances(prepared))
       await run(DestroyStepKey.DELETE_MANAGED_STORAGE, () => this.dependencies.provider.storage(prepared))
       await run(DestroyStepKey.VERIFY_TERMINAL_RESOURCE_OUTCOMES, async () => {
         state.enter('complete_destroy')
@@ -106,21 +99,13 @@ export class DestroyCapsuleExecutor {
       )
       if (classified) {
         this.publish(classified)
-        throw error
       }
+      throw error
     }
   }
 
   private publish(result: DestroyCapsuleTerminalResult): void {
     this.dependencies.operationEvents.publishChanged(result.operation)
-    this.dependencies.lifecycleEvents.publishChanged(result.operation.ownerId, result.capsule)
-    for (const branch of result.branches) {
-      this.dependencies.branchEvents.publishStateChanged(
-        result.operation.ownerId,
-        branch.capsuleId,
-        branch.name,
-        branch.status,
-      )
-    }
+    this.dependencies.stateEvents.publishChanged(result.operation.ownerId, result.capsule)
   }
 }

@@ -85,16 +85,16 @@ export const CapsuleDestroyTargetSchema = z.discriminatedUnion('kind', [
 
 /**
  * References the durable evidence used by the operation-specific proof reader.
+ * Every source is scoped to the operation's own capsule.
  *
  * Parsing these references does not validate their database relationships,
- * historical Blueprint contents, provider markers, or restoration lineage. The
+ * pinned Blueprint contents, provider markers, or restoration lineage. The
  * destroy proof boundary must independently establish those facts.
  */
 export const CapsuleDestroyProofSchema = z.discriminatedUnion('source', [
   z
     .object({
-      source: z.literal('branch'),
-      branchId: z.uuid(),
+      source: z.literal('capsule'),
       originOperationId: z.uuid(),
       blueprintDigest: CapsuleBlueprintDigestSchema,
       inventoryDigest: CapsuleDestroyDigestSchema.nullable(),
@@ -104,7 +104,6 @@ export const CapsuleDestroyProofSchema = z.discriminatedUnion('source', [
   z
     .object({
       source: z.literal('snapshot'),
-      branchId: z.uuid(),
       operationId: z.uuid(),
       createResourceId: z.uuid(),
       snapshotId: z.uuid().nullable(),
@@ -115,7 +114,6 @@ export const CapsuleDestroyProofSchema = z.discriminatedUnion('source', [
     .object({
       source: z.literal('preview'),
       previewId: z.uuid(),
-      branchId: z.uuid(),
       applicationName: CapsuleBlueprintIdentifierSchema,
       applicationDigest: CapsuleRouteApplicationDigestSchema,
     })
@@ -131,8 +129,8 @@ export const CapsuleDestroyResourcePlanSchema = z
   .superRefine((resource, context) => {
     const { target, proof } = resource
     const valid =
-      (target.kind === 'instance' && proof.source === 'branch' && proof.blueprintVolumeName === null) ||
-      (target.kind === 'volume' && proof.source === 'branch' && proof.blueprintVolumeName !== null) ||
+      (target.kind === 'instance' && proof.source === 'capsule' && proof.blueprintVolumeName === null) ||
+      (target.kind === 'volume' && proof.source === 'capsule' && proof.blueprintVolumeName !== null) ||
       (target.kind === 'snapshot' && proof.source === 'snapshot') ||
       (target.kind === 'route' && proof.source === 'preview')
 
@@ -148,29 +146,9 @@ export const CapsuleDestroyResourcePlanSchema = z
 export const CapsuleDestroyPlanSchema = z
   .object({
     schemaVersion: z.literal(CAPSULE_DESTROY_PLAN_VERSION),
-    branchIds: z.array(z.uuid()).min(1),
     resources: z.array(CapsuleDestroyResourcePlanSchema),
   })
   .strict()
-  .superRefine((plan, context) => {
-    const branches = new Set(plan.branchIds)
-    if (branches.size !== plan.branchIds.length) {
-      context.addIssue({
-        code: 'custom',
-        path: ['branchIds'],
-        message: 'A destroy plan cannot contain duplicate branch identities.',
-      })
-    }
-    plan.resources.forEach((resource, index) => {
-      if ('branchId' in resource.proof && !branches.has(resource.proof.branchId)) {
-        context.addIssue({
-          code: 'custom',
-          path: ['resources', index, 'proof', 'branchId'],
-          message: 'Deletion proof references a branch outside the destroy plan.',
-        })
-      }
-    })
-  })
 
 export const CapsuleDestroyResourceStatusValues = ['planned', 'deleting', 'absent', 'deleted', 'unresolved'] as const
 

@@ -1,12 +1,9 @@
 import type {
   CapsuleActorReference,
-  CapsuleBlueprintPin,
-  CapsuleBranchResourceInventoryDigest,
-  CapsuleBranchStatus,
-  CapsuleLifecycleState,
   CapsuleOperationRequestHash,
   CapsuleRootfsImagePin,
   CapsuleSnapshotCreateReceipt,
+  CapsuleState,
   CapsuleTables,
 } from '@qiln/core/server'
 import type { CapsuleOperationTransitionOutput } from '../shared/types'
@@ -15,7 +12,6 @@ export interface SnapshotSubmissionInput {
   ownerId: string
   actor: CapsuleActorReference
   capsuleId: string
-  sourceBranchId: string
   idempotencyKey: string
 }
 
@@ -25,7 +21,7 @@ export interface SnapshotAcceptanceInput extends SnapshotSubmissionInput {
 
 export interface SnapshotVolume {
   blueprintVolumeName: string
-  sourceBranchResourceId: string
+  sourceResourceId: string
   provider: 'incus'
   kind: 'custom_volume_snapshot'
   project: string
@@ -37,7 +33,6 @@ export interface SnapshotVolume {
 export interface SnapshotPlan {
   project: string
   instanceName: string
-  inventoryDigest: CapsuleBranchResourceInventoryDigest
   versionedVolumes: SnapshotVolume[]
 }
 
@@ -45,9 +40,6 @@ export interface SnapshotExecution {
   operationId: string
   ownerId: string
   capsuleId: string
-  sourceBranchId: string
-  sourceBranchName: string
-  blueprint: CapsuleBlueprintPin
   rootfsImagePin: CapsuleRootfsImagePin
   plan: SnapshotPlan
 }
@@ -76,17 +68,9 @@ export type SnapshotFailureInput = {
     }
 )
 
-export interface SnapshotBranch {
-  id: string
-  capsuleId: string
-  name: string
-  status: CapsuleBranchStatus
-}
-
 export interface SnapshotTransition {
   operation: CapsuleOperationTransitionOutput
-  capsule: CapsuleLifecycleState
-  branches: SnapshotBranch[]
+  capsule: CapsuleState
 }
 
 export interface SnapshotAcceptance extends SnapshotTransition {

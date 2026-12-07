@@ -1,6 +1,7 @@
 import {
   digestCapsuleRouteConfiguration,
   digestCanonicalJsonValue,
+  isRecord,
   type CapsuleDestroyObservation,
   type CapsuleDestroyTarget,
 } from '@qiln/core/server'
@@ -14,10 +15,6 @@ type RouteTarget = Extract<CapsuleDestroyTarget, { kind: 'route' }>
 interface CaddyRecoveryOptions {
   server: string
   fallbackId: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /**

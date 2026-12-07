@@ -1,48 +1,34 @@
-import { ZodError } from 'zod'
 import {
   CapsuleDetailSchema,
   CapsuleListOutputSchema,
-  CapsuleManifestUnavailableReason,
   CapsuleRouteHostSchema,
   CapsuleRouteVerificationEvidenceSchema,
   createCapsuleBlueprintReference,
   createCapsuleRouteApplicationPin,
   digestCapsuleRouteConfiguration,
-  GlobalError,
-  GlobalErrorCode,
+  toNullableIsoTimestamp,
+  toOperationSummary,
   verifyCapsuleRouteApplicationPin,
   type CapsuleDetail,
   type CapsuleListOutput,
-  type CapsuleManifest,
+  type CapsulePinnedManifest,
   type CapsulePreview,
   type CapsuleStorageBoundary,
-  type CapsuleSummary,
+  type CapsuleTables,
 } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
-import type { CapsuleTables } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
-import type { CapsuleBranchProvenance, CapsuleBranchProvenancePins } from '../branch/provenance'
-import { toCapsuleLifecycleState } from '../operations/shared/capsuleLifecycleState'
-import { operationSummary } from '../operations/shared/summary'
-import { toIsoTimestamp, toNullableIsoTimestamp } from '../operations/shared/timestamps'
+import { toCapsuleState } from '../operations/shared'
+import { readPins, type CapsulePins } from '../pins'
 import { PreviewPlanner } from '../routing/preview/plan'
 import type { CapsuleReadStore } from './store'
-import type { BranchRow, CapsuleReadScope, PreviewRow, ReadTransaction } from './types'
+import type { CapsuleReadScope, CapsuleRow, PreviewRow } from './types'
 import type { PreviewUrl } from './url'
-
-type ProvenanceResult =
-  | {
-      available: true
-      pins: CapsuleBranchProvenancePins
-    }
-  | {
-      available: false
-      reason: CapsuleManifestUnavailableReason
-    }
 
 /**
  * Capsule projections use only durable, consistently read evidence. They do not
- * inspect provider health or infer anatomy from the mutable catalog.
+ * inspect provider health or infer anatomy from the mutable catalog. Runtime
+ * state and address are maintained by the runtime reconciler.
  */
 export class CapsuleReadService<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -52,121 +38,39 @@ export class CapsuleReadService<
 
   constructor(
     private readonly store: CapsuleReadStore<TDatabase, TTables>,
-    private readonly provenance: CapsuleBranchProvenance<TDatabase, TTables>,
     private readonly urls: PreviewUrl,
   ) {}
 
   public async list(ownerId: string): Promise<CapsuleListOutput> {
     return await this.store.read(async tx => {
       const scopes = await this.store.list(tx, ownerId)
-      const summaries: CapsuleSummary[] = []
-      for (const scope of scopes) {
-        const evidence = scope.previews.length === 0 ? null : await this.readProvenance(tx, scope.branch)
-        summaries.push({
-          capsule: this.lifecycle(scope),
-          rootBranch: {
-            ...this.runtime(scope.root),
-            isRootBranch: true,
-          },
-          previews: this.previews(scope, evidence?.available ? evidence.pins : null),
-          currentOperation: scope.operation === null ? null : this.current(scope),
-        })
-      }
-      return CapsuleListOutputSchema.parse(summaries)
+      return CapsuleListOutputSchema.parse(
+        scopes.map(scope => this.summarize(scope, scope.previews.length === 0 ? null : readPins(scope.capsule))),
+      )
     })
   }
 
-  public async detail(ownerId: string, capsuleId: string, branchId?: string): Promise<CapsuleDetail> {
+  public async detail(ownerId: string, capsuleId: string): Promise<CapsuleDetail> {
     return await this.store.read(async tx => {
-      const scope = await this.store.detail(tx, ownerId, capsuleId, branchId)
-      const evidence = await this.readProvenance(tx, scope.branch)
+      const scope = await this.store.detail(tx, ownerId, capsuleId)
+      const pins = readPins(scope.capsule)
       return CapsuleDetailSchema.parse({
-        capsule: this.lifecycle(scope),
-        rootBranch: {
-          id: scope.root.id,
-          name: scope.root.name,
-          isRootBranch: true,
-        },
-        branch: this.runtime(scope.branch),
-        manifest: this.manifest(scope.branch, evidence),
-        previews: this.previews(scope, evidence.available ? evidence.pins : null),
-        currentOperation: scope.operation === null ? null : this.current(scope),
+        ...this.summarize(scope, pins),
+        manifest: this.manifest(scope.capsule, pins),
       })
     })
   }
 
-  private lifecycle(scope: CapsuleReadScope) {
-    return toCapsuleLifecycleState({
-      capsuleId: scope.capsule.id,
-      lifecycleStatus: scope.capsule.lifecycleStatus,
-      destroyedAt: scope.capsule.destroyedAt,
-    })
-  }
-
-  private runtime(branch: BranchRow) {
+  private summarize(scope: CapsuleReadScope, pins: CapsulePins | null) {
     return {
-      id: branch.id,
-      name: branch.name,
-      isRootBranch: branch.isRootBranch,
-      status: branch.status,
-      runtimeIp: branch.runtimeIp,
+      capsule: toCapsuleState(scope.capsule),
+      previews: pins === null ? [] : this.previews(scope, pins),
+      currentOperation: scope.operation === null ? null : toOperationSummary(scope.operation),
     }
   }
 
-  private current(scope: CapsuleReadScope) {
-    const operation = scope.operation
-    if (!operation || (operation.status !== 'accepted' && operation.status !== 'running')) {
-      throw new IncusError('Current capsule operation must be nonterminal.', 'CONFLICT', {
-        capsuleId: scope.capsule.id,
-      })
-    }
-    return {
-      ...operationSummary(operation),
-      status: operation.status,
-    }
-  }
-
-  private async readProvenance(tx: ReadTransaction<TDatabase>, branch: BranchRow): Promise<ProvenanceResult> {
-    if (await this.store.creationPending(tx, branch)) {
-      return {
-        available: false,
-        reason: CapsuleManifestUnavailableReason.CREATION_NOT_COMPLETED,
-      }
-    }
-    try {
-      return {
-        available: true,
-        pins: await this.provenance.read(tx, branch),
-      }
-    } catch (error: unknown) {
-      if (!this.isHistoricalFailure(error)) {
-        throw error
-      }
-      return {
-        available: false,
-        reason: CapsuleManifestUnavailableReason.HISTORICAL_EVIDENCE_UNAVAILABLE,
-      }
-    }
-  }
-
-  private isHistoricalFailure(error: unknown): boolean {
-    if (error instanceof IncusError) {
-      return error.code === 'CONFLICT' || error.code === 'NOT_FOUND' || error.code === 'VALIDATION_ERROR'
-    }
-    if (error instanceof GlobalError) {
-      return error.code === GlobalErrorCode.BAD_REQUEST || error.code === GlobalErrorCode.CONFLICT
-    }
-    return error instanceof ZodError
-  }
-
-  private manifest(branch: BranchRow, evidence: ProvenanceResult): CapsuleManifest {
-    if (!evidence.available) {
-      return {
-        available: false,
-        reason: evidence.reason,
-      }
-    }
-    const blueprint = evidence.pins.blueprint.blueprint
+  private manifest(capsule: CapsuleRow, pins: CapsulePins): CapsulePinnedManifest {
+    const blueprint = pins.blueprint.blueprint
     const gpuCount = Object.values(blueprint.runtime.devices).filter(device => device.type === 'gpu').length
     const storageBoundaries = blueprint.provisioning.volumes.map<CapsuleStorageBoundary>(volume => {
       const boundary = {
@@ -195,29 +99,20 @@ export class CapsuleReadService<
       }
     })
     return {
-      available: true,
-      manifest: {
-        blueprint: createCapsuleBlueprintReference(evidence.pins.blueprint),
-        rootfsImageFingerprint: evidence.pins.rootfsImagePin.fingerprint,
-        cpu: branch.cpu,
-        memory: branch.memory,
-        gpu: {
-          configured: gpuCount > 0,
-          deviceCount: gpuCount,
-        },
-        applicationCount: blueprint.applications.length,
-        storageBoundaries,
+      blueprint: createCapsuleBlueprintReference(pins.blueprint),
+      rootfsImageFingerprint: pins.rootfsImagePin.fingerprint,
+      cpu: capsule.cpu,
+      memory: capsule.memory,
+      gpu: {
+        configured: gpuCount > 0,
+        deviceCount: gpuCount,
       },
+      applicationCount: blueprint.applications.length,
+      storageBoundaries,
     }
   }
 
-  private previews(scope: CapsuleReadScope, pins: CapsuleBranchProvenancePins | null): CapsulePreview[] | null {
-    if (scope.previews.length === 0) {
-      return []
-    }
-    if (pins === null) {
-      return null
-    }
+  private previews(scope: CapsuleReadScope, pins: CapsulePins): CapsulePreview[] {
     const blueprint = createCapsuleBlueprintReference(pins.blueprint)
     return scope.previews.map(preview => {
       const application = verifyCapsuleRouteApplicationPin(preview.applicationPin)
@@ -233,15 +128,11 @@ export class CapsuleReadService<
           application: historical,
         }).digest !== application.digest
       ) {
-        throw new IncusError('Preview application does not match historical branch provenance.', 'CONFLICT', {
+        throw new IncusError('Preview application does not match the capsule pins.', 'CONFLICT', {
           previewId: preview.id,
-          branchId: scope.branch.id,
+          capsuleId: scope.capsule.id,
         })
       }
-      const verifiedAt = toNullableIsoTimestamp(preview.verifiedAt, 'verifiedAt', {
-        entity: 'branch preview',
-        entityId: preview.id,
-      })
       let previewUrl: string | null = null
       if (preview.status === 'active') {
         this.assertActiveEvidence(preview)
@@ -253,7 +144,7 @@ export class CapsuleReadService<
         id: preview.id,
         applicationName: preview.applicationName,
         status: preview.status,
-        verifiedAt,
+        verifiedAt: toNullableIsoTimestamp(preview.verifiedAt, 'verifiedAt'),
         previewUrl,
       }
     })
@@ -261,16 +152,16 @@ export class CapsuleReadService<
 
   /**
    * Lifecycle and runtime transitions can precede preview withdrawal. Withhold
-   * the URL during that interval without treating valid historical routing
-   * evidence as corruption or changing the persisted preview status.
+   * the URL during that interval without treating valid routing evidence as
+   * corruption or changing the persisted preview status.
    */
-  private canOpenPreview(scope: CapsuleReadScope, preview: PreviewRow): boolean {
+  private canOpenPreview({ capsule }: CapsuleReadScope, preview: PreviewRow): boolean {
     return (
-      scope.capsule.lifecycleStatus === 'active' &&
-      scope.capsule.destroyedAt === null &&
-      scope.branch.status === 'online' &&
-      scope.branch.runtimeIp !== null &&
-      preview.currentRuntimeIp === scope.branch.runtimeIp &&
+      capsule.lifecycleStatus === 'active' &&
+      capsule.destroyedAt === null &&
+      capsule.runtimeStatus === 'online' &&
+      capsule.runtimeIp !== null &&
+      preview.currentRuntimeIp === capsule.runtimeIp &&
       preview.withdrawalRequestedAt === null
     )
   }
@@ -279,14 +170,12 @@ export class CapsuleReadService<
     if (
       preview.currentRuntimeIp === null ||
       preview.pendingRuntimeIp !== null ||
-      preview.pendingConfigurationKey !== null ||
       preview.pendingConfigurationDigest !== null ||
       preview.pendingConfiguration !== null ||
       preview.applyIntentAt !== null ||
       preview.removeIntentAt !== null ||
       preview.currentConfiguration === null ||
       preview.currentConfigurationDigest === null ||
-      preview.currentConfigurationKey !== preview.providerRouteId ||
       preview.appliedAt === null ||
       preview.verificationIntentAt === null ||
       preview.verifiedAt === null ||
@@ -297,25 +186,16 @@ export class CapsuleReadService<
     ) {
       throw new IncusError('Active preview does not have complete routing evidence.', 'CONFLICT', {
         previewId: preview.id,
-        branchId: preview.branchId,
+        capsuleId: preview.capsuleId,
       })
     }
     CapsuleRouteHostSchema.parse(preview.host)
     const evidence = CapsuleRouteVerificationEvidenceSchema.parse(preview.verificationEvidence)
     const plan = this.planner.create(preview, preview.currentRuntimeIp)
     const digest = digestCapsuleRouteConfiguration(preview.currentConfiguration)
-    const appliedAt = new Date(
-      toIsoTimestamp(preview.appliedAt, 'appliedAt', { entity: 'branch preview', entityId: preview.id }),
-    ).getTime()
-    const intentAt = new Date(
-      toIsoTimestamp(preview.verificationIntentAt, 'verificationIntentAt', {
-        entity: 'branch preview',
-        entityId: preview.id,
-      }),
-    ).getTime()
-    const verifiedAt = new Date(
-      toIsoTimestamp(preview.verifiedAt, 'verifiedAt', { entity: 'branch preview', entityId: preview.id }),
-    ).getTime()
+    const appliedAt = preview.appliedAt.getTime()
+    const intentAt = preview.verificationIntentAt.getTime()
+    const verifiedAt = preview.verifiedAt.getTime()
     if (
       digest !== preview.currentConfigurationDigest ||
       digest !== plan.configurationDigest ||
@@ -328,7 +208,7 @@ export class CapsuleReadService<
     ) {
       throw new IncusError('Active preview verification does not match its current route configuration.', 'CONFLICT', {
         previewId: preview.id,
-        branchId: preview.branchId,
+        capsuleId: preview.capsuleId,
       })
     }
   }

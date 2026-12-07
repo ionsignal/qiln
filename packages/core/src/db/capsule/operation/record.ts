@@ -22,11 +22,10 @@ export const capsuleOperationStatusEnum = pgEnum('capsule_operation_status', Cap
 /**
  * Durable control-plane operation ledger.
  *
- * Common mutation-control fields live here. Operation-specific immutable inputs
- * and committed-result references belong in one-to-one extension tables keyed
- * by `operation_id`. Destroy force policy and its audit evidence remain on this
- * row so execution and abandonment can reload them without a destroy
- * extension.
+ * Every operation targets exactly one capsule. Create's immutable input lives
+ * on the capsule row. Destroy's plan lives in a one-to-one extension keyed by
+ * `operation_id`; destroy force policy and its audit evidence remain on this
+ * row so execution and abandonment can reload them without that extension.
  *
  * Acceptance precedes execution. `providerMutationStartedAt` is the operation
  * fence written before the first provider mutation, allowing a restarted Worker
@@ -101,6 +100,9 @@ export function createCapsuleOperationsTable(ownerIdColumn: PgColumn, capsuleIdC
       uniqueIndex('capsule_operations_capsule_nonterminal_unique_idx')
         .on(table.capsuleId)
         .where(sql`${table.status} IN ('accepted', 'running')`),
+      uniqueIndex('capsule_operations_capsule_create_unique_idx')
+        .on(table.capsuleId)
+        .where(sql`${table.type} = 'create'`),
       check(
         'capsule_operations_destroy_force_check',
         sql`(

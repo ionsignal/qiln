@@ -8,8 +8,8 @@ import type { CapsuleCommandDefinition } from '../definitions'
 const CAPSULE_READ_TIMEOUT_MS = 15_000
 
 /**
- * Worker-authoritative capsule projections from durable lifecycle, branch,
- * operation, preview, and historical provenance evidence.
+ * Worker-authoritative capsule projections from durable lifecycle, runtime,
+ * operation, preview, and pinned provenance evidence.
  *
  * The authenticated publisher derives the owner target. Payload validation
  * checks contract shape, not publisher identity or resource authorization.
@@ -30,7 +30,7 @@ export const CapsuleReadCommandNameValues = [
  * Returns every owned capsule, including destroyed capsules.
  *
  * The demo contract is deliberately unpaginated and must not silently truncate
- * results or omit capsules based on root-branch runtime state.
+ * results.
  */
 export const CapsuleListInputSchema = z
   .object({
@@ -44,15 +44,10 @@ export type CapsuleListInput = input<typeof CapsuleListInputSchema>
 export type CapsuleList = output<typeof CapsuleListInputSchema>
 export type CapsuleListCommandOutput = output<typeof CapsuleListCommandOutputSchema>
 
-/**
- * Omitting branchId selects the capsule root branch. An explicit selector must
- * resolve within the owned capsule or fail; it never authorizes root fallback.
- */
 export const CapsuleDetailInputSchema = z
   .object({
     target: TargetOwnerSchema,
     capsuleId: z.uuid(),
-    branchId: z.uuid().optional(),
   })
   .strict()
 

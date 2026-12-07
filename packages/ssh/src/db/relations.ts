@@ -4,10 +4,9 @@ import type { RelationFragmentManyFn, RelationFragmentOneFn } from '@qiln/core/s
 interface RelationColumns {
   users: 'id'
   capsules: 'id'
-  capsuleBranches: 'id'
   sshPublicKeys: 'id' | 'ownerUserId'
-  sshBranchAccess: 'branchId'
-  sshBranchGrants:
+  sshCapsuleAccess: 'capsuleId'
+  sshCapsuleGrants:
     | 'id'
     | 'publicKeyId'
     | 'keyOwnerUserId'
@@ -15,9 +14,8 @@ interface RelationColumns {
     | 'boundByAdminUserId'
     | 'revokedByUserId'
     | 'capsuleId'
-    | 'branchId'
-  sshTickets: 'id' | 'publicKeyId' | 'grantId' | 'userId' | 'capsuleId' | 'branchId'
-  sshRelays: 'ticketId' | 'publicKeyId' | 'userId' | 'capsuleId' | 'branchId'
+  sshTickets: 'id' | 'publicKeyId' | 'grantId' | 'userId' | 'capsuleId'
+  sshRelays: 'ticketId' | 'publicKeyId' | 'userId' | 'capsuleId'
 }
 
 export type SshRelationHelpers = {
@@ -43,37 +41,32 @@ export function defineSshRelations(helpers: SshRelationHelpers) {
   return {
     users: {
       sshPublicKeys: helpers.many.sshPublicKeys(),
-      sshBranchGrantsAsKeyOwner: helpers.many.sshBranchGrants({
+      sshGrantsAsKeyOwner: helpers.many.sshCapsuleGrants({
         from: helpers.users.id,
-        to: helpers.sshBranchGrants.keyOwnerUserId,
+        to: helpers.sshCapsuleGrants.keyOwnerUserId,
       }),
-      sshBranchGrantsAsCapsuleOwner: helpers.many.sshBranchGrants({
+      sshGrantsAsCapsuleOwner: helpers.many.sshCapsuleGrants({
         from: helpers.users.id,
-        to: helpers.sshBranchGrants.capsuleOwnerUserId,
+        to: helpers.sshCapsuleGrants.capsuleOwnerUserId,
       }),
-      sshBranchGrantsBoundAsAdmin: helpers.many.sshBranchGrants({
+      sshGrantsBoundAsAdmin: helpers.many.sshCapsuleGrants({
         from: helpers.users.id,
-        to: helpers.sshBranchGrants.boundByAdminUserId,
+        to: helpers.sshCapsuleGrants.boundByAdminUserId,
       }),
-      sshBranchGrantsRevoked: helpers.many.sshBranchGrants({
+      sshGrantsRevoked: helpers.many.sshCapsuleGrants({
         from: helpers.users.id,
-        to: helpers.sshBranchGrants.revokedByUserId,
+        to: helpers.sshCapsuleGrants.revokedByUserId,
       }),
       sshTickets: helpers.many.sshTickets(),
       sshRelays: helpers.many.sshRelays(),
     },
     capsules: {
-      sshBranchGrants: helpers.many.sshBranchGrants(),
-      sshTickets: helpers.many.sshTickets(),
-      sshRelays: helpers.many.sshRelays(),
-    },
-    capsuleBranches: {
-      sshAccess: helpers.one.sshBranchAccess({
-        from: helpers.capsuleBranches.id,
-        to: helpers.sshBranchAccess.branchId,
+      sshAccess: helpers.one.sshCapsuleAccess({
+        from: helpers.capsules.id,
+        to: helpers.sshCapsuleAccess.capsuleId,
         optional: true,
       }),
-      sshGrants: helpers.many.sshBranchGrants(),
+      sshGrants: helpers.many.sshCapsuleGrants(),
       sshTickets: helpers.many.sshTickets(),
       sshRelays: helpers.many.sshRelays(),
     },
@@ -83,51 +76,46 @@ export function defineSshRelations(helpers: SshRelationHelpers) {
         to: helpers.users.id,
         optional: false,
       }),
-      grants: helpers.many.sshBranchGrants(),
+      grants: helpers.many.sshCapsuleGrants(),
       tickets: helpers.many.sshTickets(),
       relays: helpers.many.sshRelays(),
     },
-    sshBranchAccess: {
-      branch: helpers.one.capsuleBranches({
-        from: helpers.sshBranchAccess.branchId,
-        to: helpers.capsuleBranches.id,
+    sshCapsuleAccess: {
+      capsule: helpers.one.capsules({
+        from: helpers.sshCapsuleAccess.capsuleId,
+        to: helpers.capsules.id,
         optional: false,
       }),
     },
-    sshBranchGrants: {
+    sshCapsuleGrants: {
       publicKey: helpers.one.sshPublicKeys({
-        from: helpers.sshBranchGrants.publicKeyId,
+        from: helpers.sshCapsuleGrants.publicKeyId,
         to: helpers.sshPublicKeys.id,
         optional: false,
       }),
       keyOwner: helpers.one.users({
-        from: helpers.sshBranchGrants.keyOwnerUserId,
+        from: helpers.sshCapsuleGrants.keyOwnerUserId,
         to: helpers.users.id,
         optional: false,
       }),
       capsuleOwner: helpers.one.users({
-        from: helpers.sshBranchGrants.capsuleOwnerUserId,
+        from: helpers.sshCapsuleGrants.capsuleOwnerUserId,
         to: helpers.users.id,
         optional: false,
       }),
       boundByAdmin: helpers.one.users({
-        from: helpers.sshBranchGrants.boundByAdminUserId,
+        from: helpers.sshCapsuleGrants.boundByAdminUserId,
         to: helpers.users.id,
         optional: false,
       }),
       revokedByUser: helpers.one.users({
-        from: helpers.sshBranchGrants.revokedByUserId,
+        from: helpers.sshCapsuleGrants.revokedByUserId,
         to: helpers.users.id,
         optional: true,
       }),
       capsule: helpers.one.capsules({
-        from: helpers.sshBranchGrants.capsuleId,
+        from: helpers.sshCapsuleGrants.capsuleId,
         to: helpers.capsules.id,
-        optional: false,
-      }),
-      branch: helpers.one.capsuleBranches({
-        from: helpers.sshBranchGrants.branchId,
-        to: helpers.capsuleBranches.id,
         optional: false,
       }),
       tickets: helpers.many.sshTickets(),
@@ -138,9 +126,9 @@ export function defineSshRelations(helpers: SshRelationHelpers) {
         to: helpers.sshPublicKeys.id,
         optional: false,
       }),
-      grant: helpers.one.sshBranchGrants({
+      grant: helpers.one.sshCapsuleGrants({
         from: helpers.sshTickets.grantId,
-        to: helpers.sshBranchGrants.id,
+        to: helpers.sshCapsuleGrants.id,
         optional: false,
       }),
       user: helpers.one.users({
@@ -151,11 +139,6 @@ export function defineSshRelations(helpers: SshRelationHelpers) {
       capsule: helpers.one.capsules({
         from: helpers.sshTickets.capsuleId,
         to: helpers.capsules.id,
-        optional: false,
-      }),
-      branch: helpers.one.capsuleBranches({
-        from: helpers.sshTickets.branchId,
-        to: helpers.capsuleBranches.id,
         optional: false,
       }),
       relay: helpers.one.sshRelays({
@@ -183,11 +166,6 @@ export function defineSshRelations(helpers: SshRelationHelpers) {
       capsule: helpers.one.capsules({
         from: helpers.sshRelays.capsuleId,
         to: helpers.capsules.id,
-        optional: false,
-      }),
-      branch: helpers.one.capsuleBranches({
-        from: helpers.sshRelays.branchId,
-        to: helpers.capsuleBranches.id,
         optional: false,
       }),
     },

@@ -20,7 +20,7 @@ const SshConfigSchema = z
       publicHost: z.string().min(1),
       publicPort: PortSchema,
       gatewayHostAlias: z.string().min(1),
-      branchHostAliasPrefix: z.string().min(1),
+      capsuleHostAliasPrefix: z.string().min(1),
       defaultIdentityFile: z.string().min(1),
     }),
     gateway: z.object({
@@ -33,7 +33,7 @@ const SshConfigSchema = z
       maxRelays: z.int().min(1),
       authenticationTimeoutMs: TimerSchema,
       channelOpenTimeoutMs: TimerSchema,
-      branchDialTimeoutMs: TimerSchema,
+      capsuleDialTimeoutMs: TimerSchema,
     }),
   })
   .strict()
@@ -61,7 +61,7 @@ export async function loadSshConfig(): Promise<SshConfig> {
       publicHost: process.env.QILN_SSH_PUBLIC_HOST || 'ssh.qiln.example',
       publicPort: Number(process.env.QILN_SSH_PUBLIC_PORT ?? '2222'),
       gatewayHostAlias: process.env.QILN_SSH_GATEWAY_HOST_ALIAS || 'qiln-gateway',
-      branchHostAliasPrefix: process.env.QILN_SSH_BRANCH_HOST_ALIAS_PREFIX || 'qiln',
+      capsuleHostAliasPrefix: process.env.QILN_SSH_CAPSULE_HOST_ALIAS_PREFIX || 'qiln',
       defaultIdentityFile: process.env.QILN_SSH_DEFAULT_IDENTITY_FILE || '~/.ssh/id_ed25519_qiln',
     },
     gateway: {
@@ -74,7 +74,7 @@ export async function loadSshConfig(): Promise<SshConfig> {
       maxRelays: Number(process.env.QILN_SSH_GATEWAY_MAX_RELAYS ?? '128'),
       authenticationTimeoutMs: Number(process.env.QILN_SSH_GATEWAY_AUTHENTICATION_TIMEOUT_MS ?? '15000'),
       channelOpenTimeoutMs: Number(process.env.QILN_SSH_GATEWAY_CHANNEL_OPEN_TIMEOUT_MS ?? '10000'),
-      branchDialTimeoutMs: Number(process.env.QILN_SSH_GATEWAY_BRANCH_DIAL_TIMEOUT_MS ?? '10000'),
+      capsuleDialTimeoutMs: Number(process.env.QILN_SSH_GATEWAY_CAPSULE_DIAL_TIMEOUT_MS ?? '10000'),
     },
   })
 }

@@ -6,8 +6,6 @@ import type { CapsuleCreateCompensationFailure, CapsuleCreateCompensationResult 
 export interface CapsuleCreateFailureIdentity {
   operationId: string
   capsuleId: string
-  rootBranchId: string | null
-  rootBranchName: string | null
 }
 
 export interface CapsuleCreateFailureContextInput {

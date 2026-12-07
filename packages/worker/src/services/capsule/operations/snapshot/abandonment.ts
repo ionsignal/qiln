@@ -7,19 +7,14 @@ import {
   type CapsuleOperationAbandonmentClassificationResult,
   type CapsuleOperationAbandonmentHandler,
 } from '../abandonment'
-import type {
-  CapsuleBranchEventPublisher,
-  CapsuleLifecycleEventPublisher,
-  CapsuleOperationEventPublisher,
-} from '../../events'
+import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { PersistedCapsuleOperation } from '../shared/types'
 import type { SnapshotRepository } from './persistence'
 
 export interface SnapshotAbandonmentDependencies {
   repository: SnapshotRepository
   operationEvents: CapsuleOperationEventPublisher
-  lifecycleEvents: CapsuleLifecycleEventPublisher
-  branchEvents: CapsuleBranchEventPublisher
+  stateEvents: CapsuleStateEventPublisher
 }
 
 /**
@@ -55,21 +50,8 @@ export class SnapshotAbandonment implements CapsuleOperationAbandonmentHandler {
     if (result.capsule.capsuleId !== operation.capsuleId) {
       throw new IncusError('Snapshot abandonment returned another capsule identity.', 'CONFLICT')
     }
-    for (const branch of result.branches) {
-      if (branch.capsuleId !== operation.capsuleId) {
-        throw new IncusError('Snapshot abandonment returned a foreign branch identity.', 'CONFLICT')
-      }
-    }
     this.dependencies.operationEvents.publishChanged(result.operation)
-    this.dependencies.lifecycleEvents.publishChanged(result.operation.ownerId, result.capsule)
-    for (const branch of result.branches) {
-      this.dependencies.branchEvents.publishStateChanged(
-        result.operation.ownerId,
-        branch.capsuleId,
-        branch.name,
-        branch.status,
-      )
-    }
+    this.dependencies.stateEvents.publishChanged(result.operation.ownerId, result.capsule)
     return {
       classified: true,
       operation: result.operation,

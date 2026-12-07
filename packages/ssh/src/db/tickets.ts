@@ -7,7 +7,6 @@ export const sshTicketStatusEnum = pgEnum('ssh_ticket_status', SshTicketStatusVa
 interface TicketBindings {
   userId: PgColumn
   capsuleId: PgColumn
-  branchId: PgColumn
   publicKeyId: PgColumn
   grantId: PgColumn
 }
@@ -16,7 +15,7 @@ interface TicketBindings {
  * Short-lived, single-use SSH gateway tickets.
  *
  * Only a SHA-256 hash of the opaque bearer ticket is persisted. Raw ticket
- * material, branch runtime destinations, private keys, and client-supplied
+ * material, capsule runtime destinations, private keys, and client-supplied
  * routing data have no persistence field.
  */
 export function createTicketsTable(bindings: TicketBindings) {
@@ -39,11 +38,6 @@ export function createTicketsTable(bindings: TicketBindings) {
       capsuleId: uuid('capsule_id')
         .notNull()
         .references(() => bindings.capsuleId, { onDelete: 'restrict' }),
-      branchId: uuid('branch_id')
-        .notNull()
-        .references(() => bindings.branchId, {
-          onDelete: 'restrict',
-        }),
       status: sshTicketStatusEnum('status').notNull().default('issued'),
       expiresAt: timestamp('expires_at', {
         withTimezone: true,
@@ -73,8 +67,7 @@ export function createTicketsTable(bindings: TicketBindings) {
       index('ssh_tickets_key_idx').on(table.publicKeyId),
       index('ssh_tickets_grant_idx').on(table.grantId),
       index('ssh_tickets_user_idx').on(table.userId),
-      index('ssh_tickets_capsule_idx').on(table.capsuleId),
-      index('ssh_tickets_branch_status_idx').on(table.branchId, table.status),
+      index('ssh_tickets_capsule_status_idx').on(table.capsuleId, table.status),
       index('ssh_tickets_status_expiry_idx').on(table.status, table.expiresAt),
       check('ssh_tickets_hash_check', sql`${table.ticketHash} ~ '^sha256:[a-f0-9]{64}$'`),
       check('ssh_tickets_expiry_check', sql`${table.expiresAt} > ${table.issuedAt}`),

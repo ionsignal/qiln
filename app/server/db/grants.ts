@@ -1,143 +1,56 @@
-import { sql } from 'drizzle-orm'
-import { getTableConfig } from 'drizzle-orm/pg-core'
-import { createDatabase } from '@server/db'
+import postgres from 'postgres'
 import { loadEnvironmentConfig } from '@server/env'
-import { capsuleBranches, capsuleOperations, capsules } from '@/db/capsule'
-import { sshBranchAccess, sshBranchGrants, sshPublicKeys, sshRelays, sshTickets } from '@/db/ssh'
-import { users } from '@/db/users'
-import type { SQL } from 'drizzle-orm'
-import type { AnyPgTable } from 'drizzle-orm/pg-core'
 
-const schemaName = 'public'
-const database = sql.identifier('qiln')
-const role = sql.identifier('qiln-ssh')
-
-type TableColumn<TTable extends AnyPgTable> = TTable['_']['columns'][keyof TTable['_']['columns']]
-type ColumnList<TTable extends AnyPgTable> = readonly [TableColumn<TTable>, ...TableColumn<TTable>[]]
+const SSH_ROLE = 'qiln-ssh'
 
 /**
- * Privileges for one table. Columns are typed against the table itself, so a
- * column of a sibling table fails to compile instead of silently resolving to
- * the same physical name.
+ * Least-privilege table access for the SSH authority role, derived from the
+ * queries in @qiln/ssh. The role never deletes rows.
  *
- * Reads and inserts are table-wide because Drizzle names every column in an
- * INSERT. Updates are limited to lifecycle columns, which keeps identity and
- * audit columns immutable. DELETE is never granted.
- *
- * `lock` is not a write. PostgreSQL requires UPDATE on at least one column of
- * every table a locking read (`FOR UPDATE`, `FOR SHARE`) touches, so tables SSH
- * only locks receive one low-value column that SSH never writes.
+ * Row locks (SELECT ... FOR UPDATE) require UPDATE on at least one column, so
+ * tables SSH only locks expose their least sensitive column. Capsule and
+ * operation rows are read whole by SSH policy, hence table-level SELECT.
  */
-interface TablePrivileges<TTable extends AnyPgTable> {
-  table: TTable
-  select: 'all' | ColumnList<TTable>
-  insert?: true
-  update: { write: ColumnList<TTable> } | { lock: TableColumn<TTable> }
-}
-
-function columnList(columns: readonly { name: string }[]) {
-  return sql.join(
-    columns.map(column => sql.identifier(column.name)),
-    sql`, `,
-  )
-}
-
-function tableGrants<TTable extends AnyPgTable>({ table, select, insert, update }: TablePrivileges<TTable>): SQL[] {
-  const { name, schema } = getTableConfig(table)
-  const target = sql`${sql.identifier(schema ?? schemaName)}.${sql.identifier(name)}`
-  const grant = (privilege: SQL) => sql`GRANT ${privilege} ON ${target} TO ${role}`
-  const updateColumns = 'write' in update ? update.write : [update.lock]
-  return [
-    grant(select === 'all' ? sql`SELECT` : sql`SELECT (${columnList(select)})`),
-    ...(insert ? [grant(sql`INSERT`)] : []),
-    grant(sql`UPDATE (${columnList(updateColumns)})`),
-  ]
+const SSH_TABLE_PRIVILEGES = {
+  users: 'SELECT (id, is_admin), UPDATE (avatar)',
+  capsules: 'SELECT, UPDATE (updated_at)',
+  capsule_operations: 'SELECT, UPDATE (updated_at)',
+  ssh_public_keys: 'SELECT, INSERT, UPDATE (status, revoked_at)',
+  ssh_capsule_access: 'SELECT, INSERT, UPDATE (state, block_reason, enabled_at, blocked_at, updated_at)',
+  ssh_capsule_grants: 'SELECT, INSERT, UPDATE (status, revoked_by_user_id, revoked_at)',
+  ssh_tickets: 'SELECT, INSERT, UPDATE (status, redeemed_at, revoked_at)',
+  ssh_relays: 'SELECT, INSERT, UPDATE (status, activated_at, closing_at, closed_at, closure_reason)',
 }
 
 /**
- * This is the complete privilege set of the standalone SSH authority that must run
- * after every migration or schema reset. The REVOKE makes each run converge on 
- * exactly this set, and the single transaction rolls back if any statement fails.
- *
- * The matrix lives in the application because the role is deployment identity,
- * not package policy. The runner connects as the table owner "qiln" through the
- * Host configuration.
+ * Applies the SSH role grants after migration. Run as the table owner. The
+ * statements use constants only, and the revoke makes the result converge when
+ * a privilege is removed from the list above.
  */
-const statements = [
-  sql`REVOKE ALL ON ALL TABLES IN SCHEMA ${sql.identifier(schemaName)} FROM ${role}`,
-  sql`GRANT CONNECT ON DATABASE ${database} TO ${role}`,
-
-  // Host identity: SSH policy reads identity and administrator state only.
-  ...tableGrants({ table: users, select: [users.id, users.isAdmin], update: { lock: users.avatar } }),
-
-  // Capsule state is read and row-locked, never written.
-  ...tableGrants({ table: capsules, select: 'all', update: { lock: capsules.updatedAt } }),
-  ...tableGrants({ table: capsuleBranches, select: 'all', update: { lock: capsuleBranches.updatedAt } }),
-  ...tableGrants({ table: capsuleOperations, select: 'all', update: { lock: capsuleOperations.updatedAt } }),
-
-  // SSH-owned tables.
-  ...tableGrants({
-    table: sshPublicKeys,
-    select: 'all',
-    insert: true,
-    update: { write: [sshPublicKeys.status, sshPublicKeys.revokedAt] },
-  }),
-  ...tableGrants({
-    table: sshBranchAccess,
-    select: 'all',
-    insert: true,
-    update: {
-      write: [
-        sshBranchAccess.state,
-        sshBranchAccess.blockReason,
-        sshBranchAccess.enabledAt,
-        sshBranchAccess.blockedAt,
-        sshBranchAccess.updatedAt,
-      ],
-    },
-  }),
-  ...tableGrants({
-    table: sshBranchGrants,
-    select: 'all',
-    insert: true,
-    update: { write: [sshBranchGrants.status, sshBranchGrants.revokedByUserId, sshBranchGrants.revokedAt] },
-  }),
-  ...tableGrants({
-    table: sshTickets,
-    select: 'all',
-    insert: true,
-    update: { write: [sshTickets.status, sshTickets.redeemedAt, sshTickets.revokedAt] },
-  }),
-  ...tableGrants({
-    table: sshRelays,
-    select: 'all',
-    insert: true,
-    update: {
-      write: [
-        sshRelays.status,
-        sshRelays.activatedAt,
-        sshRelays.closingAt,
-        sshRelays.closedAt,
-        sshRelays.closureReason,
-      ],
-    },
-  }),
-]
-
-console.log('[Grants] Loading configuration...')
-const config = await loadEnvironmentConfig()
-const { db, close } = createDatabase(config.database.url, { queries: false })
-try {
-  console.log(`[Grants] Applying ${statements.length} statements in one transaction...`)
-  await db.transaction(async tx => {
-    for (const statement of statements) {
-      await tx.execute(statement)
-    }
+async function grant() {
+  console.log('[Grant] Loading configuration...')
+  const config = await loadEnvironmentConfig()
+  const sql = postgres(config.database.url, {
+    max: 1,
+    onnotice: () => {},
   })
-  console.log('[Grants] SSH role privileges applied.')
-} catch (error) {
-  console.error('[Grants] Failed to apply SSH role privileges:', error)
-  process.exitCode = 1
-} finally {
-  await close()
+  try {
+    console.log(`[Grant] Applying privileges for '${SSH_ROLE}'...`)
+    await sql.unsafe(`REVOKE ALL ON ALL TABLES IN SCHEMA public FROM "${SSH_ROLE}"`)
+    // The image bootstrap revokes CONNECT from PUBLIC.
+    await sql.unsafe(
+      `DO $$ BEGIN EXECUTE format('GRANT CONNECT ON DATABASE %I TO "${SSH_ROLE}"', current_database()); END $$`,
+    )
+    for (const [table, privileges] of Object.entries(SSH_TABLE_PRIVILEGES)) {
+      await sql.unsafe(`GRANT ${privileges} ON ${table} TO "${SSH_ROLE}"`)
+    }
+    console.log('[Grant] SSH role privileges applied.')
+  } catch (err) {
+    console.error('[Grant] Failed to apply SSH role privileges:', err)
+    process.exit(1)
+  } finally {
+    await sql.end()
+  }
 }
+
+grant()

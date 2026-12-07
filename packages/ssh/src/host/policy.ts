@@ -1,12 +1,10 @@
 import type {
-  SshBranchAccessInitializationReason,
-  SshBranchAccessMutationOutput,
-  SshBranchAccessRevocationReason,
-  SshBranchGrantSummary,
+  SshAccessInitializationReason,
+  SshAccessMutationOutput,
+  SshAccessRevokeInput,
   SshCanonicalPublicKey,
-  SshCapsuleAccessRevokeInput,
-  SshCapsuleAccessRevocationOutput,
   SshGatewayKeyEligibilityOutput,
+  SshGrantSummary,
   SshOpenSshConfigOutput,
   SshPublicKeyRegistration,
   SshPublicKeySummary,
@@ -15,9 +13,9 @@ import type {
   SshRelayOpening,
   SshTicketIssueOutput,
 } from '@qiln/core/server'
-import { SshBranchAccessService } from './access'
+import { SshAccessService } from './access'
 import { sshForbidden } from './errors'
-import { SshBranchGrantService } from './grants'
+import { SshGrantService } from './grants'
 import { SshPublicKeyService } from './keys'
 import { SshRelayCoordinator, type SshRelayCloser } from './relays'
 import { SshTicketService } from './tickets'
@@ -34,8 +32,8 @@ import type { SshPolicyConfig } from './types'
  */
 export class SshPolicy {
   private readonly keys: SshPublicKeyService
-  private readonly grants: SshBranchGrantService
-  private readonly access: SshBranchAccessService
+  private readonly grants: SshGrantService
+  private readonly access: SshAccessService
   private readonly tickets: SshTicketService
   private readonly pending = new Set<Promise<unknown>>()
 
@@ -49,8 +47,8 @@ export class SshPolicy {
   ) {
     this.relays = new SshRelayCoordinator(persistence, config.relayClosureTimeoutMs)
     this.keys = new SshPublicKeyService(persistence, this.relays, authorizedKeysSync)
-    this.grants = new SshBranchGrantService(persistence, this.relays, config, authorizedKeysSync)
-    this.access = new SshBranchAccessService(persistence, this.relays, authorizedKeysSync)
+    this.grants = new SshGrantService(persistence, this.relays, config, authorizedKeysSync)
+    this.access = new SshAccessService(persistence, this.relays, authorizedKeysSync)
     this.tickets = new SshTicketService(persistence, this.relays, config.ticketTtlMs)
   }
 
@@ -74,15 +72,15 @@ export class SshPolicy {
     return this.run(() => this.keys.revoke(userId, publicKeyId), true)
   }
 
-  public bindGrant(adminUserId: string, publicKeyId: string, branchId: string): Promise<SshBranchGrantSummary> {
-    return this.run(() => this.grants.bind(adminUserId, publicKeyId, branchId), true)
+  public bindGrant(adminUserId: string, publicKeyId: string, capsuleId: string): Promise<SshGrantSummary> {
+    return this.run(() => this.grants.bind(adminUserId, publicKeyId, capsuleId), true)
   }
 
-  public revokeGrant(adminUserId: string, grantId: string): Promise<SshBranchGrantSummary> {
+  public revokeGrant(adminUserId: string, grantId: string): Promise<SshGrantSummary> {
     return this.run(() => this.grants.revoke(adminUserId, grantId), true)
   }
 
-  public listGrants(adminUserId: string): Promise<SshBranchGrantSummary[]> {
+  public listGrants(adminUserId: string): Promise<SshGrantSummary[]> {
     return this.run(() => this.grants.listAll(adminUserId), true)
   }
 
@@ -92,48 +90,29 @@ export class SshPolicy {
 
   /**
    * Initializes the fail-closed fence even when interactive SSH access is
-   * disabled. Capsule creation and fork safety must not depend on the optional
-   * SSH access feature being enabled.
+   * disabled. Capsule creation must not depend on the optional SSH access
+   * feature being enabled.
    */
-  public initializeBranchAccess(
+  public initializeAccess(
     ownerUserId: string,
     capsuleId: string,
-    branchId: string,
-    reason: SshBranchAccessInitializationReason,
-  ): Promise<SshBranchAccessMutationOutput> {
-    return this.run(() => this.access.initializeBlocked(ownerUserId, capsuleId, branchId, reason))
+    reason: SshAccessInitializationReason,
+  ): Promise<SshAccessMutationOutput> {
+    return this.run(() => this.access.initializeBlocked(ownerUserId, capsuleId, reason))
   }
 
-  public enableBranchAccess(
-    ownerUserId: string,
-    capsuleId: string,
-    branchId: string,
-  ): Promise<SshBranchAccessMutationOutput> {
-    return this.run(() => this.access.enable(ownerUserId, capsuleId, branchId), true)
+  public enableAccess(ownerUserId: string, capsuleId: string): Promise<SshAccessMutationOutput> {
+    return this.run(() => this.access.enable(ownerUserId, capsuleId), true)
   }
 
   /**
-   * Revocation remains available while SSH access is disabled so lifecycle
-   * safety paths can continue closing grants, tickets, and relays.
+   * Revocation is a safety operation rather than an access-granting operation
+   * and therefore remains available while SSH is disabled. Lifecycle paths use
+   * it to block access and close tickets and relays; only destruction also
+   * retires grants.
    */
-  public revokeBranchAccess(
-    ownerUserId: string,
-    capsuleId: string,
-    branchId: string,
-    reason: SshBranchAccessRevocationReason,
-  ): Promise<SshBranchAccessMutationOutput> {
-    return this.run(() => this.access.revokeBranch(ownerUserId, capsuleId, branchId, reason))
-  }
-
-  /**
-   * Capsule-wide revocation is a safety operation rather than an access-
-   * granting operation and therefore remains available while SSH is disabled.
-   */
-  public revokeCapsuleAccess(
-    ownerUserId: string,
-    input: SshCapsuleAccessRevokeInput,
-  ): Promise<SshCapsuleAccessRevocationOutput> {
-    return this.run(() => this.access.revokeCapsule(ownerUserId, input))
+  public revokeAccess(ownerUserId: string, input: SshAccessRevokeInput): Promise<SshAccessMutationOutput> {
+    return this.run(() => this.access.revoke(ownerUserId, input))
   }
 
   public checkGatewayKeyEligibility(key: SshCanonicalPublicKey): Promise<SshGatewayKeyEligibilityOutput> {

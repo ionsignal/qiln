@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { CapsuleBlueprintRegistry, CapsuleNatsChannel } from '@qiln/core/server'
+import { CapsuleBlueprintRegistry, CapsuleNatsChannel, detailsFromUnknown } from '@qiln/core/server'
 import { registerCapsuleChannelHandlers } from './channel'
 import { OperationSupervisor, WorkerAuthority, type AuthorityLossError } from './coordination'
 import { CaddyClient } from './caddy'
@@ -33,21 +33,6 @@ class WorkerRuntimeFailStopError extends Error {
     super(message)
     this.name = 'WorkerRuntimeFailStopError'
     this.details = details
-  }
-}
-
-function detailsFromUnknown(value: unknown): Record<string, unknown> {
-  if (value instanceof Error) {
-    return {
-      name: value.name,
-      message: value.message,
-    }
-  }
-  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-    return value as Record<string, unknown>
-  }
-  return {
-    value,
   }
 }
 
@@ -225,7 +210,7 @@ export class QilnWorkerRuntime<
       this.throwIfFailStopped()
 
       /**
-       * Runtime reconciliation observes branches before reconciling preview
+       * Runtime reconciliation observes capsules before reconciling preview
        * ingress. Both passes run while exclusive mutation authority remains
        * proven and before command intake is registered.
        */

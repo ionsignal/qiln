@@ -38,8 +38,8 @@ export const SshTicketStatusSchema = z.enum(SshTicketStatusValues)
 /**
  * Gateway eligibility request derived from the actually offered key.
  *
- * No branch, capsule, grant, destination, username, or authorization decision
- * is accepted from the SSH client.
+ * No capsule, grant, destination, username, or authorization decision is
+ * accepted from the SSH client.
  */
 export const SshGatewayKeyEligibilityInputSchema = z
   .object({
@@ -97,7 +97,6 @@ export const SshTicketRecordSchema = z
     grantId: z.uuid(),
     userId: z.uuid(),
     capsuleId: z.uuid(),
-    branchId: z.uuid(),
     status: SshTicketStatusSchema,
     expiresAt: SshTimestampSchema,
     issuedAt: SshTimestampSchema,

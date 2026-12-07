@@ -8,8 +8,7 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { createOperationRequestHash } from '../shared'
 import type { OperationSupervisor } from '../../../../coordination'
 import type { IncusImagesClient } from '../../../../incus/client/images'
-import type { CapsuleBranchEventPublisher } from '../../events/branch'
-import type { CapsuleLifecycleEventPublisher, CapsuleOperationEventPublisher } from '../../events'
+import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { CapsuleCreateExecutor } from './executor'
 import type { CapsuleCreateRepository } from './persistence/repository'
 import type { CapsuleCreateSubmissionInput } from './types'
@@ -17,7 +16,7 @@ import type { CapsuleCreateSubmissionInput } from './types'
 interface CapsuleCreateRequestIdentity {
   operationType: typeof CapsuleOperationType.CREATE
   actor: CapsuleCreateSubmissionInput['actor']
-  rootBranchName: string
+  name: string
   blueprintName: string
   blueprintDigest: string
   cpu: string
@@ -29,7 +28,7 @@ interface CapsuleCreateRequestIdentity {
  *
  * Mutable blueprint catalog state is consulted only after the repository has
  * confirmed that no durable idempotent replay exists. Once accepted, the
- * executor reloads the immutable blueprint pin from PostgreSQL.
+ * executor reloads the immutable pins from the capsule row in PostgreSQL.
  */
 export class CapsuleCreateSubmissionService<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -42,8 +41,7 @@ export class CapsuleCreateSubmissionService<
     private readonly blueprints: CapsuleBlueprintRegistry,
     private readonly images: IncusImagesClient,
     private readonly operationEvents: CapsuleOperationEventPublisher,
-    private readonly lifecycleEvents: CapsuleLifecycleEventPublisher,
-    private readonly branchEvents: CapsuleBranchEventPublisher,
+    private readonly stateEvents: CapsuleStateEventPublisher,
   ) {}
 
   public async submit(input: CapsuleCreateSubmissionInput): Promise<CapsuleCreateReceipt> {
@@ -51,7 +49,7 @@ export class CapsuleCreateSubmissionService<
       {
         operationType: CapsuleOperationType.CREATE,
         actor: input.actor,
-        rootBranchName: input.rootBranchName,
+        name: input.name,
         blueprintName: input.blueprintName,
         blueprintDigest: input.blueprintDigest,
         cpu: input.cpu,
@@ -86,13 +84,7 @@ export class CapsuleCreateSubmissionService<
       return acceptance.receipt
     }
     this.operationEvents.publishChanged(acceptance.operation)
-    this.lifecycleEvents.publishChanged(acceptance.operation.ownerId, acceptance.capsule)
-    this.branchEvents.publishStateChanged(
-      acceptance.operation.ownerId,
-      acceptance.branch.capsuleId,
-      acceptance.branch.name,
-      acceptance.branch.status,
-    )
+    this.stateEvents.publishChanged(acceptance.operation.ownerId, acceptance.capsule)
     const operationId = acceptance.receipt.operationId
     const executor = this.executor
 

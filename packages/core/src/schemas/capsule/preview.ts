@@ -49,15 +49,6 @@ export const CapsuleRouteConfigurationDigestSchema = z.string().regex(/^sha256:[
   message: "Route provider configuration digests must use the format 'sha256:<64 lowercase hex characters>'.",
 })
 
-export const CapsuleRouteConfigurationKeySchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(512)
-  .refine(value => !/[\u0000-\u001f\u007f]/.test(value), {
-    message: 'Route provider configuration keys cannot contain control characters.',
-  })
-
 export const CapsuleRouteVerificationEvidenceSchema = z
   .object({
     configurationDigest: CapsuleRouteConfigurationDigestSchema,
@@ -67,7 +58,7 @@ export const CapsuleRouteVerificationEvidenceSchema = z
   })
   .strict()
 
-export const CapsuleBranchPreviewStatus = {
+export const CapsulePreviewStatus = {
   INACTIVE: 'inactive',
   APPLYING: 'applying',
   VERIFYING: 'verifying',
@@ -77,21 +68,21 @@ export const CapsuleBranchPreviewStatus = {
   CLEANUP_REQUIRED: 'cleanup_required',
 } as const
 
-export type CapsuleBranchPreviewStatus = (typeof CapsuleBranchPreviewStatus)[keyof typeof CapsuleBranchPreviewStatus]
+export type CapsulePreviewStatus = (typeof CapsulePreviewStatus)[keyof typeof CapsulePreviewStatus]
 
-export const CapsuleBranchPreviewStatusValues = [
-  CapsuleBranchPreviewStatus.INACTIVE,
-  CapsuleBranchPreviewStatus.APPLYING,
-  CapsuleBranchPreviewStatus.VERIFYING,
-  CapsuleBranchPreviewStatus.ACTIVE,
-  CapsuleBranchPreviewStatus.DEGRADED,
-  CapsuleBranchPreviewStatus.REMOVING,
-  CapsuleBranchPreviewStatus.CLEANUP_REQUIRED,
+export const CapsulePreviewStatusValues = [
+  CapsulePreviewStatus.INACTIVE,
+  CapsulePreviewStatus.APPLYING,
+  CapsulePreviewStatus.VERIFYING,
+  CapsulePreviewStatus.ACTIVE,
+  CapsulePreviewStatus.DEGRADED,
+  CapsulePreviewStatus.REMOVING,
+  CapsulePreviewStatus.CLEANUP_REQUIRED,
 ] as const
 
-export const CapsuleBranchPreviewStatusSchema = z.enum(CapsuleBranchPreviewStatusValues)
+export const CapsulePreviewStatusSchema = z.enum(CapsulePreviewStatusValues)
 
-export const CapsuleBranchPreviewRouteIdSchema = z
+export const CapsulePreviewRouteIdSchema = z
   .string()
   .min(14)
   .max(128)
@@ -105,6 +96,5 @@ export type CapsuleRouteApplicationDigest = z.infer<typeof CapsuleRouteApplicati
 export type CapsuleRouteApplicationPinBody = z.infer<typeof CapsuleRouteApplicationPinBodySchema>
 export type CapsuleRouteApplicationPin = z.infer<typeof CapsuleRouteApplicationPinSchema>
 export type CapsuleRouteConfigurationDigest = z.infer<typeof CapsuleRouteConfigurationDigestSchema>
-export type CapsuleRouteConfigurationKey = z.infer<typeof CapsuleRouteConfigurationKeySchema>
 export type CapsuleRouteVerificationEvidence = z.infer<typeof CapsuleRouteVerificationEvidenceSchema>
-export type CapsuleBranchPreviewRouteId = z.infer<typeof CapsuleBranchPreviewRouteIdSchema>
+export type CapsulePreviewRouteId = z.infer<typeof CapsulePreviewRouteIdSchema>

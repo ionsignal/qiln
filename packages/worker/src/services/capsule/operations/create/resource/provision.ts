@@ -136,12 +136,11 @@ export class CapsuleCreateProvisioner<
     const instanceResourceId = state.compensation.getCreatedInstanceResourceId()
     if (!instanceResourceId) {
       throw new IncusError(
-        'Capsule root instance ownership was not durably recorded before provisioning files.',
+        'Capsule instance ownership was not durably recorded before provisioning files.',
         'API_ERROR',
         {
           operationId: context.operationId,
           capsuleId: context.capsuleId,
-          rootBranchId: context.rootBranchId,
         },
       )
     }
@@ -173,8 +172,6 @@ export class CapsuleCreateProvisioner<
       operationId: context.operationId,
       capsuleId: context.capsuleId,
       ownerId: context.ownerId,
-      branchId: context.rootBranchId,
-      branchName: context.rootBranchName,
       resourceType: resource.resourceType,
       resourceKey: resource.resourceKey,
       blueprintVolumeName: resource.blueprintVolumeName,
@@ -216,7 +213,6 @@ export class CapsuleCreateProvisioner<
       await this.dependencies.resources.failed(resource, error, {
         operationId: resource.operationId,
         capsuleId: resource.capsuleId,
-        branchId: resource.branchId,
         resourceKey: resource.resourceKey,
         phase: state.phase,
         action,

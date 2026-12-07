@@ -4,25 +4,8 @@ import {
   CapsuleBlueprintCommandName,
   CapsuleBlueprintCommandNameValues,
 } from './blueprint'
-import {
-  CapsuleBranchCommandDefinitions,
-  CapsuleBranchCommandName,
-  CapsuleBranchCommandNameValues,
-  CapsuleBranchEventDefinitions,
-  CapsuleBranchEventName,
-  CapsuleBranchEventNameValues,
-  CapsuleBranchEventSchemas,
-} from './branch'
 import { CapsuleCreateCommandDefinitions, CapsuleCreateCommandName, CapsuleCreateCommandNameValues } from './create'
-import {
-  CapsuleLifecycleCommandDefinitions,
-  CapsuleLifecycleCommandName,
-  CapsuleLifecycleCommandNameValues,
-  CapsuleLifecycleEventDefinitions,
-  CapsuleLifecycleEventName,
-  CapsuleLifecycleEventNameValues,
-  CapsuleLifecycleEventSchemas,
-} from './lifecycle'
+import { CapsuleDestroyCommandDefinitions, CapsuleDestroyCommandName, CapsuleDestroyCommandNameValues } from './destroy'
 import {
   CapsuleOperationEventDefinitions,
   CapsuleOperationEventName,
@@ -37,10 +20,21 @@ import {
 } from './preview'
 import { CapsuleReadCommandDefinitions, CapsuleReadCommandName, CapsuleReadCommandNameValues } from './read'
 import {
+  CapsuleRuntimeCommandDefinitions,
+  CapsuleRuntimeCommandName,
+  CapsuleRuntimeCommandNameValues,
+} from './runtime'
+import {
   CapsuleSnapshotCommandDefinitions,
   CapsuleSnapshotCommandName,
   CapsuleSnapshotCommandNameValues,
 } from './snapshot'
+import {
+  CapsuleStateEventDefinitions,
+  CapsuleStateEventName,
+  CapsuleStateEventNameValues,
+  CapsuleStateEventSchemas,
+} from './state'
 import {
   CapsuleSshAccessCommandDefinitions,
   CapsuleSshAccessCommandName,
@@ -53,19 +47,20 @@ import type { CapsuleCommandDefinition, CapsuleEventDefinition } from '../defini
 
 export * from '../definitions'
 export * from './blueprint'
-export * from './branch'
 export * from './create'
-export * from './lifecycle'
+export * from './destroy'
 export * from './operation'
 export * from './preview'
 export * from './read'
+export * from './runtime'
 export * from './snapshot'
+export * from './state'
 export * from './ssh/index'
 
 export const CapsuleCommandName = {
   ...CapsuleCreateCommandName,
-  ...CapsuleBranchCommandName,
-  ...CapsuleLifecycleCommandName,
+  ...CapsuleRuntimeCommandName,
+  ...CapsuleDestroyCommandName,
   ...CapsuleReadCommandName,
   ...CapsuleSnapshotCommandName,
   ...CapsuleSshAccessCommandName,
@@ -77,8 +72,8 @@ export type CapsuleCommandName = (typeof CapsuleCommandName)[keyof typeof Capsul
 
 export const CapsuleCommandNameValues = [
   ...CapsuleCreateCommandNameValues,
-  ...CapsuleBranchCommandNameValues,
-  ...CapsuleLifecycleCommandNameValues,
+  ...CapsuleRuntimeCommandNameValues,
+  ...CapsuleDestroyCommandNameValues,
   ...CapsuleReadCommandNameValues,
   ...CapsuleSnapshotCommandNameValues,
   ...CapsuleSshAccessCommandNameValues,
@@ -89,8 +84,7 @@ export const CapsuleCommandNameValues = [
 export const CapsuleCommandNameSchema = z.enum(CapsuleCommandNameValues)
 
 export const CapsuleEventName = {
-  ...CapsuleBranchEventName,
-  ...CapsuleLifecycleEventName,
+  ...CapsuleStateEventName,
   ...CapsuleOperationEventName,
   ...CapsulePreviewEventName,
 } as const
@@ -98,8 +92,7 @@ export const CapsuleEventName = {
 export type CapsuleEventName = (typeof CapsuleEventName)[keyof typeof CapsuleEventName]
 
 export const CapsuleEventNameValues = [
-  ...CapsuleBranchEventNameValues,
-  ...CapsuleLifecycleEventNameValues,
+  ...CapsuleStateEventNameValues,
   ...CapsuleOperationEventNameValues,
   ...CapsulePreviewEventNameValues,
 ] as const
@@ -108,8 +101,8 @@ export const CapsuleEventNameSchema = z.enum(CapsuleEventNameValues)
 
 export const CapsuleCommandDefinitions = {
   ...CapsuleCreateCommandDefinitions,
-  ...CapsuleBranchCommandDefinitions,
-  ...CapsuleLifecycleCommandDefinitions,
+  ...CapsuleRuntimeCommandDefinitions,
+  ...CapsuleDestroyCommandDefinitions,
   ...CapsuleReadCommandDefinitions,
   ...CapsuleSnapshotCommandDefinitions,
   ...CapsuleSshAccessCommandDefinitions,
@@ -122,8 +115,7 @@ export type CapsuleCommandDefinitionFor<TName extends CapsuleCommandName> = Caps
 export type AnyCapsuleCommandDefinition = CapsuleCommandRegistry[keyof CapsuleCommandRegistry]
 
 export const CapsuleEventDefinitions = {
-  ...CapsuleBranchEventDefinitions,
-  ...CapsuleLifecycleEventDefinitions,
+  ...CapsuleStateEventDefinitions,
   ...CapsuleOperationEventDefinitions,
   ...CapsulePreviewEventDefinitions,
 } as const satisfies Record<CapsuleEventName, CapsuleEventDefinition>
@@ -133,8 +125,7 @@ export type CapsuleEventDefinitionFor<TName extends CapsuleEventName> = CapsuleE
 export type AnyCapsuleEventDefinition = CapsuleEventRegistry[keyof CapsuleEventRegistry]
 
 const CapsuleEventSchemas = [
-  ...CapsuleBranchEventSchemas,
-  ...CapsuleLifecycleEventSchemas,
+  ...CapsuleStateEventSchemas,
   ...CapsuleOperationEventSchemas,
   ...CapsulePreviewEventSchemas,
 ] as const

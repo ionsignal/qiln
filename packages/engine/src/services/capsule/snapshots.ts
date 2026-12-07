@@ -10,10 +10,7 @@ import type { EnginePersistence } from '../../persistence'
 import { assertOwnedCapsule } from './access'
 import type { CapsuleMutationIdentity } from './types'
 
-export type CapsuleSnapshotCreateRequest = Pick<
-  CapsuleSnapshotCreateInput,
-  'capsuleId' | 'sourceBranchId' | 'idempotencyKey'
->
+export type CapsuleSnapshotCreateRequest = Pick<CapsuleSnapshotCreateInput, 'capsuleId' | 'idempotencyKey'>
 
 /**
  * Public Engine boundary for committed capsule snapshot history and Create
@@ -22,8 +19,8 @@ export type CapsuleSnapshotCreateRequest = Pick<
  * Snapshot commands are owner-targeted at the protocol layer. The Engine
  * derives owner and actor authority from authenticated context and proves local
  * capsule visibility before dispatch. The Worker independently verifies durable
- * ownership, aggregate state, offline source-branch eligibility, restoration
- * evidence, and the capsule-wide nonterminal-operation fence.
+ * ownership, offline eligibility, restoration evidence, and the capsule-wide
+ * nonterminal-operation fence.
  *
  * Create returns only a durable acceptance or replay receipt. It does not wait
  * for managed-volume provider snapshots or the atomic commit of complete
@@ -49,9 +46,9 @@ export class CapsuleSnapshotsService {
   /**
    * Submits Create Snapshot using authenticated owner and actor authority.
    *
-   * Browser input supplies only domain identity and idempotency. Owner target,
-   * actor provenance, provider identities, restoration pins, and all mutation
-   * fences remain trusted server-side concerns.
+   * Browser input supplies only the capsule identity and idempotency key. Owner
+   * target, actor provenance, provider identities, restoration pins, and all
+   * mutation fences remain trusted server-side concerns.
    */
   public async create(
     identity: CapsuleMutationIdentity,
@@ -65,7 +62,6 @@ export class CapsuleSnapshotsService {
       },
       actor: identity.actor,
       capsuleId: input.capsuleId,
-      sourceBranchId: input.sourceBranchId,
       idempotencyKey: input.idempotencyKey,
     })
   }

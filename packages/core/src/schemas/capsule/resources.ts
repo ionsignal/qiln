@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { CapsuleBlueprintDigestSchema } from '../blueprint/catalog'
 
-export const CapsuleBranchResourceType = {
+export const CapsuleResourceType = {
   INCUS_PROJECT: 'incus_project',
   INCUS_INSTANCE: 'incus_instance',
   ZFS_VOLUME: 'zfs_volume',
@@ -9,19 +9,19 @@ export const CapsuleBranchResourceType = {
   PROVISIONING_FILE: 'provisioning_file',
 } as const
 
-export type CapsuleBranchResourceTypeValue = (typeof CapsuleBranchResourceType)[keyof typeof CapsuleBranchResourceType]
+export type CapsuleResourceTypeValue = (typeof CapsuleResourceType)[keyof typeof CapsuleResourceType]
 
-export const CapsuleBranchResourceTypeValues = [
-  CapsuleBranchResourceType.INCUS_PROJECT,
-  CapsuleBranchResourceType.INCUS_INSTANCE,
-  CapsuleBranchResourceType.ZFS_VOLUME,
-  CapsuleBranchResourceType.BIND_MOUNT,
-  CapsuleBranchResourceType.PROVISIONING_FILE,
+export const CapsuleResourceTypeValues = [
+  CapsuleResourceType.INCUS_PROJECT,
+  CapsuleResourceType.INCUS_INSTANCE,
+  CapsuleResourceType.ZFS_VOLUME,
+  CapsuleResourceType.BIND_MOUNT,
+  CapsuleResourceType.PROVISIONING_FILE,
 ] as const
 
-export const CapsuleBranchResourceTypeSchema = z.enum(CapsuleBranchResourceTypeValues)
+export const CapsuleResourceTypeSchema = z.enum(CapsuleResourceTypeValues)
 
-export const CapsuleBranchResourceStatus = {
+export const CapsuleResourceStatus = {
   PLANNED: 'planned',
   CREATING: 'creating',
   CREATED: 'created',
@@ -32,43 +32,42 @@ export const CapsuleBranchResourceStatus = {
   ERROR: 'error',
 } as const
 
-export type CapsuleBranchResourceStatusValue =
-  (typeof CapsuleBranchResourceStatus)[keyof typeof CapsuleBranchResourceStatus]
+export type CapsuleResourceStatusValue = (typeof CapsuleResourceStatus)[keyof typeof CapsuleResourceStatus]
 
-export const CapsuleBranchResourceStatusValues = [
-  CapsuleBranchResourceStatus.PLANNED,
-  CapsuleBranchResourceStatus.CREATING,
-  CapsuleBranchResourceStatus.CREATED,
-  CapsuleBranchResourceStatus.DELETING,
-  CapsuleBranchResourceStatus.DELETED,
-  CapsuleBranchResourceStatus.ADOPTED,
-  CapsuleBranchResourceStatus.MISSING,
-  CapsuleBranchResourceStatus.ERROR,
+export const CapsuleResourceStatusValues = [
+  CapsuleResourceStatus.PLANNED,
+  CapsuleResourceStatus.CREATING,
+  CapsuleResourceStatus.CREATED,
+  CapsuleResourceStatus.DELETING,
+  CapsuleResourceStatus.DELETED,
+  CapsuleResourceStatus.ADOPTED,
+  CapsuleResourceStatus.MISSING,
+  CapsuleResourceStatus.ERROR,
 ] as const
 
-export const CapsuleBranchResourceStatusSchema = z.enum(CapsuleBranchResourceStatusValues)
+export const CapsuleResourceStatusSchema = z.enum(CapsuleResourceStatusValues)
 
-export const CapsuleBranchResourceCleanupPolicy = {
-  DELETE_WITH_BRANCH: 'delete_with_branch',
+export const CapsuleResourceCleanupPolicy = {
+  DELETE_WITH_CAPSULE: 'delete_with_capsule',
   RETAIN: 'retain',
   EXTERNAL: 'external',
 } as const
 
-export type CapsuleBranchResourceCleanupPolicyValue =
-  (typeof CapsuleBranchResourceCleanupPolicy)[keyof typeof CapsuleBranchResourceCleanupPolicy]
+export type CapsuleResourceCleanupPolicyValue =
+  (typeof CapsuleResourceCleanupPolicy)[keyof typeof CapsuleResourceCleanupPolicy]
 
-export const CapsuleBranchResourceCleanupPolicyValues = [
-  CapsuleBranchResourceCleanupPolicy.DELETE_WITH_BRANCH,
-  CapsuleBranchResourceCleanupPolicy.RETAIN,
-  CapsuleBranchResourceCleanupPolicy.EXTERNAL,
+export const CapsuleResourceCleanupPolicyValues = [
+  CapsuleResourceCleanupPolicy.DELETE_WITH_CAPSULE,
+  CapsuleResourceCleanupPolicy.RETAIN,
+  CapsuleResourceCleanupPolicy.EXTERNAL,
 ] as const
 
-export const CapsuleBranchResourceCleanupPolicySchema = z.enum(CapsuleBranchResourceCleanupPolicyValues)
+export const CapsuleResourceCleanupPolicySchema = z.enum(CapsuleResourceCleanupPolicyValues)
 
 /**
- * Immutable digest of the complete branch resource identity planned before the
- * first provider mutation.
+ * Immutable digest of the complete resource identity planned before the first
+ * provider mutation.
  */
-export const CapsuleBranchResourceInventoryDigestSchema = CapsuleBlueprintDigestSchema
+export const CapsuleResourceInventoryDigestSchema = CapsuleBlueprintDigestSchema
 
-export type CapsuleBranchResourceInventoryDigest = z.infer<typeof CapsuleBranchResourceInventoryDigestSchema>
+export type CapsuleResourceInventoryDigest = z.infer<typeof CapsuleResourceInventoryDigestSchema>

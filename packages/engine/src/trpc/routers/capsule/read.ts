@@ -2,15 +2,9 @@ import { CapsuleDetailInputSchema, CapsuleDetailSchema, CapsuleListOutputSchema 
 import { protectedProcedure, router } from '../../init'
 import { handleEngineError } from '../../utils'
 
-const CapsuleDetailRequestSchema = CapsuleDetailInputSchema.pick({
-  capsuleId: true,
-  branchId: true,
-}).strict()
-
 /**
- * Capsule-first reads preserve Worker availability semantics without deriving
- * capsule state from operational branch lists. Browser input never supplies an
- * owner target, and an omitted branch selector remains omitted.
+ * Capsule reads are Worker projections of durable state. Browser input never
+ * supplies an owner target.
  */
 export const capsuleReadRouter = router({
   list: protectedProcedure.output(CapsuleListOutputSchema).query(async ({ ctx }) => {
@@ -22,11 +16,11 @@ export const capsuleReadRouter = router({
   }),
 
   detail: protectedProcedure
-    .input(CapsuleDetailRequestSchema)
+    .input(CapsuleDetailInputSchema.omit({ target: true }))
     .output(CapsuleDetailSchema)
     .query(async ({ ctx, input }) => {
       try {
-        return await ctx.engine.capsuleRead.detail(ctx.user.id, input)
+        return await ctx.engine.capsuleRead.detail(ctx.user.id, input.capsuleId)
       } catch (error: unknown) {
         handleEngineError(error)
       }

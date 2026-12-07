@@ -4,22 +4,23 @@ import {
   CapsuleOperationType,
   type CapsulePersistence,
   type CapsuleTables,
+  type CapsuleTransaction,
 } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
-import { createCapsuleBranchResourceInventoryDigest } from '../../../resource/inventory'
+import { lockOperation, lockResources } from '../../../locks'
+import { readPins } from '../../../pins'
+import { createCapsuleResourceInventoryDigest } from '../../../resource/inventory'
 import { createResourceInventoryEntries } from '../resource/plan'
 import { toCreateOperationTransition } from './result'
 import type { CapsuleOperationTransitionOutput } from '../../shared'
 import type { CapsuleCreateInventoryPolicy } from '../policy/inventory'
-import type { CapsuleCreateResourceLineage } from '../resource/lineage'
 import type { CapsuleCreateExecutionInput } from '../types'
-import type { CapsuleCreateLocks, CreateTransaction } from './locks'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
 /**
  * Owns durable execution input, claim, complete inventory, and provider intent.
  *
- * Each authority boundary validates its locked operation and lineage. Provider
+ * Each authority boundary validates its locked operation and capsule. Provider
  * execution cannot reuse a transport payload as immutable execution authority.
  */
 export class CapsuleCreateExecution<
@@ -28,24 +29,22 @@ export class CapsuleCreateExecution<
 > {
   constructor(
     private readonly persistence: CapsulePersistence<TDatabase, TTables>,
-    private readonly locks: CapsuleCreateLocks<TDatabase, TTables>,
-    private readonly lineage: CapsuleCreateResourceLineage<TTables>,
-    private readonly inventory: CapsuleCreateInventoryPolicy<TTables>,
+    private readonly inventory: CapsuleCreateInventoryPolicy,
   ) {}
 
   public async loadExecution(operationId: string): Promise<CapsuleCreateExecutionInput> {
     return await this.persistence.db.transaction(async tx => {
-      const { operation, lineage } = await this.lockInput(tx, operationId, CapsuleOperationStatus.ACCEPTED)
+      const { operation, capsule } = await this.lockInput(tx, operationId, CapsuleOperationStatus.ACCEPTED)
+      const pins = readPins(capsule)
       return {
         operationId: operation.id,
-        capsuleId: operation.capsuleId,
-        ownerId: operation.ownerId,
-        rootBranchId: lineage.rootBranch.id,
-        rootBranchName: lineage.extension.rootBranchName,
-        blueprintPin: lineage.blueprintPin,
-        rootfsImagePin: lineage.rootfsImagePin,
-        cpu: lineage.extension.cpu,
-        memory: lineage.extension.memory,
+        capsuleId: capsule.id,
+        ownerId: capsule.ownerId,
+        name: capsule.name,
+        blueprintPin: pins.blueprint,
+        rootfsImagePin: pins.rootfsImagePin,
+        cpu: capsule.cpu,
+        memory: capsule.memory,
       }
     })
   }
@@ -76,7 +75,7 @@ export class CapsuleCreateExecution<
           operationId,
         })
       }
-      return toCreateOperationTransition<TTables>(claimed)
+      return toCreateOperationTransition(claimed)
     })
   }
 
@@ -87,46 +86,43 @@ export class CapsuleCreateExecution<
    * evidence must remain visible for conservative failure classification.
    */
   public async materialize(operationId: string): Promise<void> {
-    const { capsuleBranches, capsuleBranchResources } = this.persistence.tables
+    const { capsules, capsuleResources } = this.persistence.tables
     await this.persistence.db.transaction(async tx => {
-      const { operation, lineage } = await this.lockInput(tx, operationId, CapsuleOperationStatus.RUNNING)
-      const existing = await this.locks.resources(tx, operation.id, [lineage.rootBranch.id])
-      if (lineage.rootBranch.resourceInventoryDigest !== null || existing.length > 0) {
+      const { operation, capsule } = await this.lockInput(tx, operationId, CapsuleOperationStatus.RUNNING)
+      const existing = await lockResources<TDatabase>(tx, this.persistence.tables, capsule.id)
+      if (capsule.resourceInventoryDigest !== null || existing.length > 0) {
         throw new IncusError('Capsule create inventory already contains durable evidence.', 'CONFLICT', {
           operationId,
-          rootBranchId: lineage.rootBranch.id,
+          capsuleId: capsule.id,
           resourceCount: existing.length,
         })
       }
-      const plan = this.inventory.plan(lineage)
-      const entries = createResourceInventoryEntries(plan)
-      const digest = createCapsuleBranchResourceInventoryDigest(entries, 'capsule create planned resource inventory')
-      const now = new Date()
-      const [branch] = await tx
-        .update(capsuleBranches)
+      const entries = createResourceInventoryEntries(this.inventory.plan(capsule))
+      const digest = createCapsuleResourceInventoryDigest(entries, 'capsule create planned resource inventory')
+      const [updated] = await tx
+        .update(capsules)
         .set({
           resourceInventoryDigest: digest,
-          updatedAt: now,
+          updatedAt: new Date(),
         })
         .where(
           and(
-            eq(capsuleBranches.id, lineage.rootBranch.id),
-            eq(capsuleBranches.status, 'provisioning'),
-            isNull(capsuleBranches.resourceInventoryDigest),
+            eq(capsules.id, capsule.id),
+            eq(capsules.lifecycleStatus, 'provisioning'),
+            isNull(capsules.resourceInventoryDigest),
           ),
         )
         .returning()
-      if (!branch) {
-        throw new IncusError('Failed to persist the root branch resource inventory proof.', 'CONFLICT', {
+      if (!updated) {
+        throw new IncusError('Failed to persist the capsule resource inventory proof.', 'CONFLICT', {
           operationId,
-          rootBranchId: lineage.rootBranch.id,
+          capsuleId: capsule.id,
         })
       }
-      await tx.insert(capsuleBranchResources).values(
+      await tx.insert(capsuleResources).values(
         entries.map(entry => ({
           ownerId: operation.ownerId,
-          branchId: branch.id,
-          branchName: branch.name,
+          capsuleId: capsule.id,
           createdByOperationId: operation.id,
           lastOperationId: operation.id,
           provider: entry.provider,
@@ -134,14 +130,11 @@ export class CapsuleCreateExecution<
           resourceKey: entry.resourceKey,
           blueprintVolumeName: entry.blueprintVolumeName,
           cleanupPolicy: entry.cleanupPolicy,
-          metadata: entry.metadata as Record<string, unknown>,
-          status: 'planned' as const,
-          createdAt: now,
-          updatedAt: now,
+          metadata: entry.metadata,
         })),
       )
-      const resources = await this.locks.resources(tx, operation.id, [branch.id])
-      this.inventory.assertComplete(operation.id, { ...lineage, rootBranch: branch }, resources, true)
+      const resources = await lockResources<TDatabase>(tx, this.persistence.tables, capsule.id)
+      this.inventory.assertComplete(operation.id, updated, resources, true)
     })
   }
 
@@ -155,9 +148,9 @@ export class CapsuleCreateExecution<
   public async commitProviderIntent(operationId: string): Promise<void> {
     const operations = this.persistence.tables.capsuleOperations
     await this.persistence.db.transaction(async tx => {
-      const { operation, lineage } = await this.lockInput(tx, operationId, CapsuleOperationStatus.RUNNING)
-      const resources = await this.locks.resources(tx, operation.id, [lineage.rootBranch.id])
-      this.inventory.assertComplete(operation.id, lineage, resources, true)
+      const { operation, capsule } = await this.lockInput(tx, operationId, CapsuleOperationStatus.RUNNING)
+      const resources = await lockResources<TDatabase>(tx, this.persistence.tables, capsule.id)
+      this.inventory.assertComplete(operation.id, capsule, resources, true)
       const now = new Date()
       const [updated] = await tx
         .update(operations)
@@ -185,11 +178,17 @@ export class CapsuleCreateExecution<
   }
 
   private async lockInput(
-    tx: CreateTransaction<TDatabase>,
+    tx: CapsuleTransaction<TDatabase>,
     operationId: string,
     requiredStatus: typeof CapsuleOperationStatus.ACCEPTED | typeof CapsuleOperationStatus.RUNNING,
   ) {
-    const operation = await this.locks.operation(tx, operationId)
+    const locked = await lockOperation<TDatabase>(
+      tx,
+      this.persistence.tables,
+      operationId,
+      CapsuleOperationType.CREATE,
+    )
+    const { operation, capsule } = locked
     if (
       operation.status !== requiredStatus ||
       operation.providerMutationStartedAt !== null ||
@@ -212,21 +211,13 @@ export class CapsuleCreateExecution<
         },
       )
     }
-    const extension = await this.locks.extension(tx, operation.id)
-    const capsule = await this.locks.capsule(tx, operation.ownerId, operation.capsuleId)
-    const branches = await this.locks.rootBranches(tx, operation.capsuleId, extension.rootBranchId)
-    const lineage = this.lineage.validate(operation, extension, branches)
-    if (capsule.lifecycleStatus !== 'provisioning' || lineage.rootBranch.status !== 'provisioning') {
-      throw new IncusError('Capsule create aggregate is not eligible for execution.', 'CONFLICT', {
+    if (capsule.lifecycleStatus !== 'provisioning') {
+      throw new IncusError('Capsule is not eligible for create execution.', 'CONFLICT', {
         operationId,
-        capsuleStatus: capsule.lifecycleStatus,
-        rootBranchId: lineage.rootBranch.id,
-        rootBranchStatus: lineage.rootBranch.status,
+        capsuleId: capsule.id,
+        lifecycleStatus: capsule.lifecycleStatus,
       })
     }
-    return {
-      operation,
-      lineage,
-    }
+    return locked
   }
 }

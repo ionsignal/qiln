@@ -6,35 +6,14 @@ import {
   type CapsuleOperationAbandonmentClassificationResult,
   type CapsuleOperationAbandonmentHandler,
 } from '../abandonment'
-import type {
-  CapsuleBranchEventPublisher,
-  CapsuleLifecycleEventPublisher,
-  CapsuleOperationEventPublisher,
-} from '../../events'
+import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { PersistedCapsuleOperation } from '../shared'
 import type { DestroyCapsuleOperationRepository } from './persistence/repository'
-import type { DestroyCapsuleTerminalResult } from './types'
 
 export interface DestroyCapsuleAbandonmentHandlerDependencies {
   repository: DestroyCapsuleOperationRepository
   operationEvents: CapsuleOperationEventPublisher
-  lifecycleEvents: CapsuleLifecycleEventPublisher
-  branchEvents: CapsuleBranchEventPublisher
-}
-
-function assertDestroyAbandonmentRelationships(result: DestroyCapsuleTerminalResult): void {
-  if (result.capsule.capsuleId !== result.operation.capsuleId) {
-    throw new Error(
-      `[DestroyCapsuleAbandonmentHandler] Lifecycle result belongs to capsule '${result.capsule.capsuleId}', but operation '${result.operation.operationId}' belongs to capsule '${result.operation.capsuleId}'.`,
-    )
-  }
-  for (const branch of result.branches) {
-    if (branch.capsuleId !== result.operation.capsuleId) {
-      throw new Error(
-        `[DestroyCapsuleAbandonmentHandler] Branch '${branch.id}' belongs to capsule '${branch.capsuleId}', but operation '${result.operation.operationId}' belongs to capsule '${result.operation.capsuleId}'.`,
-      )
-    }
-  }
+  stateEvents: CapsuleStateEventPublisher
 }
 
 /**
@@ -64,18 +43,14 @@ export class DestroyCapsuleAbandonmentHandler implements CapsuleOperationAbandon
 
     assertAbandonedOperationTransitionIdentity(operation, result.operation)
     assertAbandonedOperationTransitionTerminal(result.operation)
-    assertDestroyAbandonmentRelationships(result)
-
-    this.dependencies.operationEvents.publishChanged(result.operation)
-    this.dependencies.lifecycleEvents.publishChanged(result.operation.ownerId, result.capsule)
-    for (const branch of result.branches) {
-      this.dependencies.branchEvents.publishStateChanged(
-        result.operation.ownerId,
-        branch.capsuleId,
-        branch.name,
-        branch.status,
+    if (result.capsule.capsuleId !== result.operation.capsuleId) {
+      throw new Error(
+        `[DestroyCapsuleAbandonmentHandler] State result belongs to capsule '${result.capsule.capsuleId}', but operation '${result.operation.operationId}' belongs to capsule '${result.operation.capsuleId}'.`,
       )
     }
+
+    this.dependencies.operationEvents.publishChanged(result.operation)
+    this.dependencies.stateEvents.publishChanged(result.operation.ownerId, result.capsule)
     return {
       classified: true,
       operation: result.operation,

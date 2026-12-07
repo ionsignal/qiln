@@ -8,34 +8,34 @@ function encodeResourceKeySegment(value: string): string {
   return encodeURIComponent(value)
 }
 
-function branchProviderPrefix(branchId: string): string {
-  if (!UUID_PATTERN.test(branchId)) {
-    throw new IncusError('Capsule branch provider identity requires a valid branch UUID.', 'VALIDATION_ERROR', {
-      branchId,
+function capsuleProviderPrefix(capsuleId: string): string {
+  if (!UUID_PATTERN.test(capsuleId)) {
+    throw new IncusError('Capsule provider identity requires a valid capsule UUID.', 'VALIDATION_ERROR', {
+      capsuleId,
     })
   }
-  return `qiln-${branchId.toLowerCase()}`
+  return `qiln-${capsuleId.toLowerCase()}`
 }
 
 /**
- * Derives the Incus instance identity from the durable branch UUID.
+ * Derives the Incus instance identity from the durable capsule UUID.
  *
- * User-facing branch names are scoped to one capsule and therefore cannot be
- * reused as owner-wide Incus project identities.
+ * Capsule names are presentation only and can change without touching provider
+ * identities.
  */
-export function branchInstanceName(branchId: string): string {
-  return branchProviderPrefix(branchId)
+export function capsuleInstanceName(capsuleId: string): string {
+  return capsuleProviderPrefix(capsuleId)
 }
 
 /**
- * Derives one managed Incus volume identity from the durable branch UUID and
+ * Derives one managed Incus volume identity from the durable capsule UUID and
  * stable Blueprint volume identity.
  */
-export function branchVolumeName(branchId: string, volumeName: string): string {
-  const name = `${branchProviderPrefix(branchId)}-${volumeName}`
+export function capsuleVolumeName(capsuleId: string, volumeName: string): string {
+  const name = `${capsuleProviderPrefix(capsuleId)}-${volumeName}`
   if (name.length > MAX_INCUS_IDENTITY_LENGTH) {
-    throw new IncusError('Generated capsule branch volume identity is too long.', 'VALIDATION_ERROR', {
-      branchId,
+    throw new IncusError('Generated capsule volume identity is too long.', 'VALIDATION_ERROR', {
+      capsuleId,
       volumeName,
       length: name.length,
       maxLength: MAX_INCUS_IDENTITY_LENGTH,

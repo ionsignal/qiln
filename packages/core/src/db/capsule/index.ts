@@ -1,5 +1,5 @@
 export * from './record'
-export * from './branch'
+export * from './resource'
 export * from './operation'
 export * from './snapshot'
 export * from './preview'

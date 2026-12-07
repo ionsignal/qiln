@@ -11,7 +11,7 @@ export interface SshPolicyConfig {
   publicHost: string
   publicPort: number
   gatewayHostAlias: string
-  branchHostAliasPrefix: string
+  capsuleHostAliasPrefix: string
   defaultIdentityFile: string
 }
 

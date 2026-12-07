@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import {
-  SshBranchGrantStatus,
+  SshGrantStatus,
   SshPublicKeyStatus,
   SshPublicKeySummarySchema,
   SshTicketStatus,
@@ -17,16 +17,10 @@ const KEY_REVOCATION_RELAY_REASON = 'public_key_revoked'
 
 type PublicKeyRow = SshPersistence['tables']['sshPublicKeys']['$inferSelect']
 
-interface SshAuthorizedKeysSyncTarget {
-  ownerUserId: string
-  capsuleId: string
-  branchId: string
-}
-
 interface SshPublicKeyRevocation {
   key: PublicKeyRow
   relayIds: string[]
-  branchSyncTargets: SshAuthorizedKeysSyncTarget[]
+  capsuleTarget: { ownerUserId: string; capsuleId: string } | null
 }
 
 export class SshPublicKeyService {
@@ -100,7 +94,7 @@ export class SshPublicKeyService {
   }
 
   public async revoke(ownerUserId: string, publicKeyId: string): Promise<SshPublicKeySummary> {
-    const { sshPublicKeys, sshBranchGrants, sshTickets } = this.tables
+    const { sshPublicKeys, sshCapsuleGrants, sshTickets } = this.tables
     const revocation: SshPublicKeyRevocation = await this.db.transaction(async tx => {
       const [key] = await tx
         .select()
@@ -114,20 +108,20 @@ export class SshPublicKeyService {
       if (key.status === SshPublicKeyStatus.REVOKED) {
         return {
           key,
-          relayIds: [] as string[],
-          branchSyncTargets: [] as SshAuthorizedKeysSyncTarget[],
+          relayIds: [],
+          capsuleTarget: null,
         }
       }
-      const activeGrants = await tx
+      // A key has at most one active grant, enforced by a partial unique index.
+      const [activeGrant] = await tx
         .select({
-          capsuleOwnerUserId: sshBranchGrants.capsuleOwnerUserId,
-          capsuleId: sshBranchGrants.capsuleId,
-          branchId: sshBranchGrants.branchId,
+          ownerUserId: sshCapsuleGrants.capsuleOwnerUserId,
+          capsuleId: sshCapsuleGrants.capsuleId,
         })
-        .from(sshBranchGrants)
-        .where(and(eq(sshBranchGrants.publicKeyId, key.id), eq(sshBranchGrants.status, SshBranchGrantStatus.ACTIVE)))
-        .orderBy(asc(sshBranchGrants.capsuleOwnerUserId), asc(sshBranchGrants.capsuleId), asc(sshBranchGrants.branchId))
+        .from(sshCapsuleGrants)
+        .where(and(eq(sshCapsuleGrants.publicKeyId, key.id), eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE)))
         .for('update')
+        .limit(1)
       const now = new Date()
       const [revokedKey] = await tx
         .update(sshPublicKeys)
@@ -142,13 +136,13 @@ export class SshPublicKeyService {
         throw sshConflict('SSH public-key revocation conflicted with another state transition.')
       }
       await tx
-        .update(sshBranchGrants)
+        .update(sshCapsuleGrants)
         .set({
-          status: SshBranchGrantStatus.REVOKED,
+          status: SshGrantStatus.REVOKED,
           revokedByUserId: ownerUserId,
           revokedAt: now,
         })
-        .where(and(eq(sshBranchGrants.publicKeyId, key.id), eq(sshBranchGrants.status, SshBranchGrantStatus.ACTIVE)))
+        .where(and(eq(sshCapsuleGrants.publicKeyId, key.id), eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE)))
       await tx
         .update(sshTickets)
         .set({
@@ -162,24 +156,14 @@ export class SshPublicKeyService {
           ),
         )
       const relayIds = await this.relays.markPublicKeyRelaysClosing(tx, key.id, KEY_REVOCATION_RELAY_REASON)
-      const branchSyncTargets = new Map<string, SshAuthorizedKeysSyncTarget>()
-      for (const grant of activeGrants) {
-        const target = {
-          ownerUserId: grant.capsuleOwnerUserId,
-          capsuleId: grant.capsuleId,
-          branchId: grant.branchId,
-        }
-
-        branchSyncTargets.set(`${target.ownerUserId}:${target.capsuleId}:${target.branchId}`, target)
-      }
       return {
         key: revokedKey,
         relayIds,
-        branchSyncTargets: Array.from(branchSyncTargets.values()),
+        capsuleTarget: activeGrant ?? null,
       }
     })
-    for (const target of revocation.branchSyncTargets) {
-      this.authorizedKeysSync.scheduleBranch(target.ownerUserId, target.capsuleId, target.branchId)
+    if (revocation.capsuleTarget !== null) {
+      this.authorizedKeysSync.scheduleCapsule(revocation.capsuleTarget.ownerUserId, revocation.capsuleTarget.capsuleId)
     }
     await this.relays.confirmRelayClosures(revocation.relayIds)
     return this.summary(revocation.key)

@@ -7,7 +7,6 @@ export const sshRelayStatusEnum = pgEnum('ssh_relay_status', SshRelayStatusValue
 interface RelayBindings {
   userId: PgColumn
   capsuleId: PgColumn
-  branchId: PgColumn
   publicKeyId: PgColumn
   ticketId: PgColumn
 }
@@ -15,7 +14,7 @@ interface RelayBindings {
 /**
  * Durable SSH relay audit and revocation-coordination state.
  *
- * Relay rows deliberately contain no branch runtime IP or port. Ticket
+ * Relay rows deliberately contain no capsule runtime IP or port. Ticket
  * redemption and activation must derive the current exact private destination
  * through Host policy. One redeemed ticket can create at most one relay.
  */
@@ -38,11 +37,6 @@ export function createRelaysTable(bindings: RelayBindings) {
       capsuleId: uuid('capsule_id')
         .notNull()
         .references(() => bindings.capsuleId, { onDelete: 'restrict' }),
-      branchId: uuid('branch_id')
-        .notNull()
-        .references(() => bindings.branchId, {
-          onDelete: 'restrict',
-        }),
       gatewayInstanceId: text('gateway_instance_id').notNull(),
       status: sshRelayStatusEnum('status').notNull().default('opening'),
       openedAt: timestamp('opened_at', {
@@ -73,8 +67,7 @@ export function createRelaysTable(bindings: RelayBindings) {
       uniqueIndex('ssh_relays_ticket_unique_idx').on(table.ticketId),
       index('ssh_relays_key_idx').on(table.publicKeyId),
       index('ssh_relays_user_idx').on(table.userId),
-      index('ssh_relays_capsule_idx').on(table.capsuleId),
-      index('ssh_relays_branch_status_idx').on(table.branchId, table.status),
+      index('ssh_relays_capsule_status_idx').on(table.capsuleId, table.status),
       index('ssh_relays_gateway_status_idx').on(table.gatewayInstanceId, table.status),
       check(
         'ssh_relays_gateway_instance_check',

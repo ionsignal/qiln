@@ -1,18 +1,17 @@
 import { and, eq } from 'drizzle-orm'
 import {
-  CapsuleBranchResourceStatus,
-  CapsuleBranchResourceType,
   CapsuleOperationStatus,
   CapsuleOperationType,
+  CapsuleResourceStatus,
+  CapsuleResourceType,
   type CapsulePersistence,
   type CapsuleTables,
 } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
+import { lockOperation, lockResources } from '../../../locks'
 import { toCreateTerminalResult } from './result'
-import type { CapsuleCreateTerminalResult } from '../types'
 import type { CapsuleCreateInventoryPolicy } from '../policy/inventory'
-import type { CapsuleCreateResourceLineage } from '../resource/lineage'
-import type { CapsuleCreateLocks } from './locks'
+import type { CapsuleCreateTerminalResult } from '../types'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
 /**
@@ -29,15 +28,18 @@ export class CapsuleCreateCompletion<
 > {
   constructor(
     private readonly persistence: CapsulePersistence<TDatabase, TTables>,
-    private readonly locks: CapsuleCreateLocks<TDatabase, TTables>,
-    private readonly lineage: CapsuleCreateResourceLineage<TTables>,
-    private readonly inventory: CapsuleCreateInventoryPolicy<TTables>,
+    private readonly inventory: CapsuleCreateInventoryPolicy,
   ) {}
 
   public async complete(operationId: string): Promise<CapsuleCreateTerminalResult> {
-    const { capsuleOperations, capsules, capsuleBranches } = this.persistence.tables
+    const { capsuleOperations, capsules } = this.persistence.tables
     return await this.persistence.db.transaction(async tx => {
-      const operation = await this.locks.operation(tx, operationId)
+      const { operation, capsule } = await lockOperation<TDatabase>(
+        tx,
+        this.persistence.tables,
+        operationId,
+        CapsuleOperationType.CREATE,
+      )
       if (
         operation.status !== CapsuleOperationStatus.RUNNING ||
         operation.executionStartedAt === null ||
@@ -54,27 +56,21 @@ export class CapsuleCreateCompletion<
           hasProviderIntent: operation.providerMutationStartedAt !== null,
         })
       }
-      const extension = await this.locks.extension(tx, operation.id)
-      const capsule = await this.locks.capsule(tx, operation.ownerId, operation.capsuleId)
-      const branches = await this.locks.rootBranches(tx, operation.capsuleId, extension.rootBranchId)
-      const lineage = this.lineage.validate(operation, extension, branches)
-      const rootBranch = lineage.rootBranch
-      const resources = await this.locks.resources(tx, operation.id, [rootBranch.id])
-      if (capsule.lifecycleStatus !== 'provisioning' || rootBranch.status !== 'provisioning') {
-        throw new IncusError('Capsule create aggregate is not eligible for completion.', 'CONFLICT', {
+      if (capsule.lifecycleStatus !== 'provisioning') {
+        throw new IncusError('Capsule is not eligible for create completion.', 'CONFLICT', {
           operationId,
-          capsuleStatus: capsule.lifecycleStatus,
-          branchStatus: rootBranch.status,
-          rootBranchId: rootBranch.id,
+          capsuleId: capsule.id,
+          lifecycleStatus: capsule.lifecycleStatus,
         })
       }
-      this.inventory.assertComplete(operation.id, lineage, resources)
+      const resources = await lockResources<TDatabase>(tx, this.persistence.tables, capsule.id)
+      this.inventory.assertComplete(operation.id, capsule, resources)
       for (const resource of resources) {
         const expectedStatus =
-          resource.resourceType === CapsuleBranchResourceType.INCUS_PROJECT ||
-          resource.resourceType === CapsuleBranchResourceType.BIND_MOUNT
-            ? CapsuleBranchResourceStatus.ADOPTED
-            : CapsuleBranchResourceStatus.CREATED
+          resource.resourceType === CapsuleResourceType.INCUS_PROJECT ||
+          resource.resourceType === CapsuleResourceType.BIND_MOUNT
+            ? CapsuleResourceStatus.ADOPTED
+            : CapsuleResourceStatus.CREATED
         if (
           resource.status !== expectedStatus ||
           resource.failureCode !== null ||
@@ -110,43 +106,24 @@ export class CapsuleCreateCompletion<
         .update(capsules)
         .set({
           lifecycleStatus: 'active',
+          runtimeStatus: 'offline',
+          runtimeIp: null,
           updatedAt: now,
         })
         .where(
           and(
-            eq(capsules.id, operation.capsuleId),
+            eq(capsules.id, capsule.id),
             eq(capsules.ownerId, operation.ownerId),
             eq(capsules.lifecycleStatus, 'provisioning'),
           ),
         )
         .returning()
-      const [offlineBranch] = await tx
-        .update(capsuleBranches)
-        .set({
-          status: 'offline',
-          runtimeIp: null,
-          runtimeErrorCode: null,
-          runtimeErrorMessage: null,
-          runtimeErrorDetails: null,
-          runtimeErrorAt: null,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(capsuleBranches.id, rootBranch.id),
-            eq(capsuleBranches.ownerId, operation.ownerId),
-            eq(capsuleBranches.capsuleId, operation.capsuleId),
-            eq(capsuleBranches.status, 'provisioning'),
-            eq(capsuleBranches.isRootBranch, true),
-          ),
-        )
-        .returning()
-      if (!completedOperation || !activeCapsule || !offlineBranch) {
+      if (!completedOperation || !activeCapsule) {
         throw new IncusError('Failed to atomically finalize capsule creation.', 'CONFLICT', {
           operationId,
         })
       }
-      return toCreateTerminalResult<TTables>(completedOperation, activeCapsule, offlineBranch)
+      return toCreateTerminalResult(completedOperation, activeCapsule)
     })
   }
 }

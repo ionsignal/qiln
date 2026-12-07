@@ -45,10 +45,10 @@ export type CapsuleSnapshotsList = output<typeof CapsuleSnapshotsListInputSchema
 export type CapsuleSnapshotsListOutput = output<typeof CapsuleSnapshotsListOutputSchema>
 
 /**
- * Accepts Create Snapshot for one exact editable source branch.
+ * Accepts Create Snapshot for one exact capsule.
  *
  * The trusted authenticated publisher derives actor provenance. The Worker must
- * prove source ownership, offline state, inventory, and restoration pins before
+ * prove ownership, offline state, inventory, and restoration pins before
  * durable acceptance. The receipt does not imply snapshot completion.
  */
 export const CapsuleSnapshotCreateInputSchema = z
@@ -56,7 +56,6 @@ export const CapsuleSnapshotCreateInputSchema = z
     target: TargetOwnerSchema,
     actor: CapsuleActorReferenceSchema,
     capsuleId: z.uuid(),
-    sourceBranchId: z.uuid(),
     idempotencyKey: CapsuleOperationIdempotencyKeySchema,
   })
   .strict()

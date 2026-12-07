@@ -2,8 +2,8 @@
   <n-drawer :show="show" :width="400" placement="right" @update:show="handleUpdateShow">
     <n-drawer-content title="Create Capsule" closable>
       <n-form :model="form" @submit.prevent="handleSubmit">
-        <n-form-item label="Root Branch Name" path="rootBranchName">
-          <n-input v-model:value="form.rootBranchName" placeholder="e.g. sdxl-campaign" :disabled="isSubmitting" />
+        <n-form-item label="Capsule Name" path="name">
+          <n-input v-model:value="form.name" placeholder="e.g. sdxl-campaign" :disabled="isSubmitting" />
         </n-form-item>
         <n-form-item label="Capsule Blueprint" path="blueprintName">
           <n-select
@@ -12,7 +12,7 @@
             placeholder="Select a capsule blueprint"
             :disabled="isSubmitting" />
         </n-form-item>
-        <n-form-item label="Root Branch CPU Limit" path="cpu">
+        <n-form-item label="CPU Limit" path="cpu">
           <n-slider
             v-model:value="form.cpu"
             :min="1"
@@ -20,7 +20,7 @@
             :marks="{ 1: '1', 4: '4', 8: '8', 16: '16' }"
             :disabled="isSubmitting" />
         </n-form-item>
-        <n-form-item label="Root Branch Memory Limit (GB)" path="memory">
+        <n-form-item label="Memory Limit (GB)" path="memory">
           <n-slider
             v-model:value="form.memory"
             :min="1"
@@ -45,7 +45,7 @@
   import { createIdempotencyKey } from '../../utils/idempotency'
 
   interface CapsuleCreateForm {
-    rootBranchName: string
+    name: string
     blueprintName: string
     cpu: number
     memory: number
@@ -108,7 +108,7 @@
 
   function createInitialForm(): CapsuleCreateForm {
     return {
-      rootBranchName: '',
+      name: '',
       blueprintName: resolveInitialBlueprint(),
       cpu: 4,
       memory: 16,
@@ -148,9 +148,9 @@
     if (isSubmitting.value) {
       return
     }
-    const rootBranchName = form.value.rootBranchName.trim()
-    if (!rootBranchName || !form.value.blueprintName) {
-      message.warning('Please provide a root branch name and capsule blueprint.')
+    const name = form.value.name.trim()
+    if (!name || !form.value.blueprintName) {
+      message.warning('Please provide a capsule name and blueprint.')
       return
     }
     const blueprint = selectedBlueprint.value
@@ -159,7 +159,7 @@
       return
     }
     const request = {
-      rootBranchName,
+      name,
       blueprintName: blueprint.name,
       blueprintDigest: blueprint.digest,
       cpu: form.value.cpu.toString(),

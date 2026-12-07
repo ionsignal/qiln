@@ -66,7 +66,7 @@ export class PreviewProbe {
         'TRANSPORT_ERROR',
         {
           previewId: plan.previewId,
-          branchId: plan.branchId,
+          capsuleId: plan.capsuleId,
           applicationName: plan.applicationName,
           ingress,
           timedOut: signal.aborted,
@@ -82,7 +82,7 @@ export class PreviewProbe {
         'CONFLICT',
         {
           previewId: plan.previewId,
-          branchId: plan.branchId,
+          capsuleId: plan.capsuleId,
           applicationName: plan.applicationName,
           status,
           expectedStatuses: plan.expectedStatuses,

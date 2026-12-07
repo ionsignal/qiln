@@ -1,10 +1,13 @@
-import { CapsuleBranchResourceInventoryDigestSchema, type CapsuleTables } from '@qiln/core/server'
+import {
+  CapsuleResourceInventoryDigestSchema,
+  digestCanonicalJsonValue,
+  type CapsuleTables,
+} from '@qiln/core/server'
 import { IncusError } from '../../../../errors'
-import { sameRootfs } from '../shared/rootfs'
-import { assertCapsuleBranchResourceInventoryMatches } from '../../resource/inventory'
+import { assertCapsuleResourceInventoryMatches } from '../../resource/inventory'
 import {
   bindMountResourceKey,
-  branchInstanceName,
+  capsuleInstanceName,
   instanceResourceKey,
   projectResourceKey,
   volumeResourceKey,
@@ -15,14 +18,14 @@ import {
   parseProjectResourceMetadata,
   parseVolumeResourceMetadata,
 } from '../../resource/metadata'
-import type { CapsuleBranchProvenancePins } from '../../branch/provenance'
+import type { CapsulePins } from '../../pins'
 import type { SnapshotPlan, SnapshotResource, SnapshotVolume } from './types'
 
 export interface SnapshotPlanInput {
   operationId: string
-  branch: CapsuleTables['capsuleBranches']['$inferSelect']
-  provenance: CapsuleBranchProvenancePins
-  resources: readonly CapsuleTables['capsuleBranchResources']['$inferSelect'][]
+  capsule: CapsuleTables['capsules']['$inferSelect']
+  pins: CapsulePins
+  resources: readonly CapsuleTables['capsuleResources']['$inferSelect'][]
 }
 
 function conflict(operationId: string, message: string): never {
@@ -32,22 +35,17 @@ function conflict(operationId: string, message: string): never {
 }
 
 /**
- * Proves the complete source inventory and selects only versioned Blueprint
+ * Proves the complete capsule inventory and selects only versioned Blueprint
  * volumes without artifact roots or filesystem inspection.
  *
- * Non-versioned volumes and binds remain part of branch inventory validation,
- * but never become provider snapshot plans or committed snapshot references.
+ * Non-versioned volumes and binds remain part of inventory validation, but
+ * never become provider snapshot plans or committed snapshot references.
  */
 export class VersionedVolumeSnapshotPlanner {
-  public create(input: SnapshotPlanInput): SnapshotPlan {
-    const { operationId, branch, provenance, resources } = input
-    const blueprint = provenance.blueprint.blueprint
-    const inventoryDigest = CapsuleBranchResourceInventoryDigestSchema.parse(branch.resourceInventoryDigest)
-    if (branch.blueprintName !== provenance.blueprint.name || branch.blueprintDigest !== provenance.blueprint.digest) {
-      conflict(operationId, 'Source branch Blueprint identity disagrees with its reconstruction provenance.')
-    }
-    assertCapsuleBranchResourceInventoryMatches(
-      inventoryDigest,
+  public create({ operationId, capsule, pins, resources }: SnapshotPlanInput): SnapshotPlan {
+    const blueprint = pins.blueprint.blueprint
+    assertCapsuleResourceInventoryMatches(
+      CapsuleResourceInventoryDigestSchema.parse(capsule.resourceInventoryDigest),
       resources.map(resource => ({
         provider: resource.provider,
         resourceType: resource.resourceType,
@@ -58,34 +56,28 @@ export class VersionedVolumeSnapshotPlanner {
       })),
     )
     for (const resource of resources) {
-      if (
-        resource.ownerId !== branch.ownerId ||
-        resource.branchId !== branch.id ||
-        resource.branchName !== branch.name ||
-        resource.createdByOperationId !== provenance.operationId ||
-        resource.provider !== 'incus'
-      ) {
-        conflict(operationId, 'Source inventory contains foreign or unproven resources.')
-      }
       const adopted = resource.resourceType === 'incus_project' || resource.resourceType === 'bind_mount'
       if (
+        resource.ownerId !== capsule.ownerId ||
+        resource.capsuleId !== capsule.id ||
+        resource.provider !== 'incus' ||
         resource.status !== (adopted ? 'adopted' : 'created') ||
         resource.failureCode !== null ||
         resource.failureMessage !== null ||
         resource.failureDetails !== null
       ) {
-        conflict(operationId, 'Source inventory contains unconfirmed outcomes or contradictory failure evidence.')
+        conflict(operationId, 'Capsule inventory contains foreign, unconfirmed, or contradictory resources.')
       }
     }
-    const project = `user-${branch.ownerId}`
-    const instanceName = branchInstanceName(branch.id)
+    const project = `user-${capsule.ownerId}`
+    const instanceName = capsuleInstanceName(capsule.id)
     const projects = resources.filter(resource => resource.resourceType === 'incus_project')
     const instances = resources.filter(resource => resource.resourceType === 'incus_instance')
     if (projects.length !== 1 || instances.length !== 1) {
-      conflict(operationId, 'Source inventory must identify exactly one project and branch instance.')
+      conflict(operationId, 'Capsule inventory must identify exactly one project and instance.')
     }
-    const projectResource = projects[0]!
-    const instanceResource = instances[0]!
+    const projectResource = projects[0]
+    const instanceResource = instances[0]
     const projectMetadata = parseProjectResourceMetadata(projectResource.metadata)
     const instanceMetadata = parseInstanceResourceMetadata(instanceResource.metadata)
     if (
@@ -95,24 +87,24 @@ export class VersionedVolumeSnapshotPlanner {
       instanceMetadata.namespace !== project ||
       instanceMetadata.instanceName !== instanceName ||
       instanceResource.resourceKey !== instanceResourceKey(project, instanceName) ||
-      instanceResource.cleanupPolicy !== 'delete_with_branch' ||
-      !sameRootfs(instanceMetadata.rootfsImagePin, provenance.rootfsImagePin)
+      instanceResource.cleanupPolicy !== 'delete_with_capsule' ||
+      digestCanonicalJsonValue(instanceMetadata.rootfsImagePin) !== digestCanonicalJsonValue(pins.rootfsImagePin)
     ) {
-      conflict(operationId, 'Source runtime inventory disagrees with its pinned reconstruction identity.')
+      conflict(operationId, 'Capsule runtime inventory disagrees with its pinned reconstruction identity.')
     }
     const volumeResources = resources.filter(
       resource => resource.resourceType === 'zfs_volume' || resource.resourceType === 'bind_mount',
     )
     if (volumeResources.length !== blueprint.provisioning.volumes.length) {
-      conflict(operationId, 'Source volume inventory does not exactly cover the historical Blueprint.')
+      conflict(operationId, 'Capsule volume inventory does not exactly cover the pinned Blueprint.')
     }
     const versionedVolumes: SnapshotVolume[] = []
     for (const volume of blueprint.provisioning.volumes) {
       const matches = volumeResources.filter(resource => resource.blueprintVolumeName === volume.name)
       if (matches.length !== 1) {
-        conflict(operationId, 'A Blueprint volume does not resolve exactly one source resource.')
+        conflict(operationId, 'A Blueprint volume does not resolve exactly one capsule resource.')
       }
-      const resource = matches[0]!
+      const resource = matches[0]
       if (volume.type === 'bind') {
         const metadata = parseBindMountResourceMetadata(resource.metadata)
         if (
@@ -125,21 +117,21 @@ export class VersionedVolumeSnapshotPlanner {
           metadata.shifted !== volume.shifted ||
           resource.resourceKey !== bindMountResourceKey(project, volume.host_path, volume.mount_path)
         ) {
-          conflict(operationId, 'Source bind configuration disagrees with the historical Blueprint.')
+          conflict(operationId, 'Capsule bind configuration disagrees with the pinned Blueprint.')
         }
         continue
       }
       const metadata = parseVolumeResourceMetadata(resource.metadata)
       if (
         resource.resourceType !== 'zfs_volume' ||
-        resource.cleanupPolicy !== 'delete_with_branch' ||
+        resource.cleanupPolicy !== 'delete_with_capsule' ||
         metadata.namespace !== project ||
         metadata.pool !== volume.pool ||
         metadata.mountPath !== volume.mount_path ||
         metadata.versioned !== volume.versioned ||
         resource.resourceKey !== volumeResourceKey(project, metadata.pool, metadata.volumeName)
       ) {
-        conflict(operationId, 'Source managed-volume identity disagrees with the historical Blueprint.')
+        conflict(operationId, 'Capsule managed-volume identity disagrees with the pinned Blueprint.')
       }
       if (!volume.versioned) {
         if (metadata.volumeType !== 'empty' || metadata.sourceVolume !== null) {
@@ -149,7 +141,7 @@ export class VersionedVolumeSnapshotPlanner {
       }
       versionedVolumes.push({
         blueprintVolumeName: volume.name,
-        sourceBranchResourceId: resource.id,
+        sourceResourceId: resource.id,
         provider: 'incus',
         kind: 'custom_volume_snapshot',
         project,
@@ -168,7 +160,6 @@ export class VersionedVolumeSnapshotPlanner {
     return {
       project,
       instanceName,
-      inventoryDigest,
       versionedVolumes,
     }
   }
@@ -177,12 +168,12 @@ export class VersionedVolumeSnapshotPlanner {
    * Compares accepted accounting identities without interpreting progress as
    * committed restoration authority.
    */
-  public assertResources(operationId: string, plan: SnapshotPlan, resources: readonly SnapshotResource[]): void {
-    if (resources.length !== plan.versionedVolumes.length) {
+  public assertResources(operationId: string, plan: SnapshotPlan, accounting: readonly SnapshotResource[]): void {
+    if (accounting.length !== plan.versionedVolumes.length) {
       conflict(operationId, 'Snapshot accounting does not cover exactly the accepted versioned volumes.')
     }
     const seen = new Set<string>()
-    for (const resource of resources) {
+    for (const resource of accounting) {
       const volume = plan.versionedVolumes.find(
         candidate => candidate.blueprintVolumeName === resource.blueprintVolumeName,
       )
@@ -190,7 +181,7 @@ export class VersionedVolumeSnapshotPlanner {
         !volume ||
         seen.has(resource.blueprintVolumeName) ||
         resource.operationId !== operationId ||
-        resource.sourceBranchResourceId !== volume.sourceBranchResourceId ||
+        resource.sourceResourceId !== volume.sourceResourceId ||
         resource.provider !== volume.provider ||
         resource.kind !== volume.kind ||
         resource.project !== volume.project ||

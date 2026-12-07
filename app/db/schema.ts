@@ -10,10 +10,7 @@ export * from './ssh'
 /**
  * Complete physical schema for Drizzle tooling only.
  *
- * Runtime applications compose their own database dependencies without loading
- * the other application's implementation.
+ * Web and SSH are composed together here so one migration history covers both
+ * authorities. Runtime modules import their own composition instead.
  */
-export const schema = {
-  ...webSchema,
-  ...sshSchema,
-} as const
+export const schema = { ...webSchema, ...sshSchema } as const

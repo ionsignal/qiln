@@ -48,8 +48,7 @@ export class ProjectService {
 
   /**
    * Ensures the owner project exists before provisioning, enforcing strict
-   * feature flags to prevent storage bloat and preserve capsule branch
-   * isolation.
+   * feature flags to prevent storage bloat and preserve capsule isolation.
    */
   public async ensureNamespace(ownerId: string): Promise<void> {
     const namespace = this.getNamespace(ownerId)
