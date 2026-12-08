@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import {
+  SshAccessGetInputSchema,
+  SshCapsuleAccessSummarySchema,
   SshGrantBindInputSchema,
   SshGrantRevokeInputSchema,
   SshGrantSummarySchema,
@@ -35,6 +37,7 @@ export const CapsuleSshControlCommandName = {
   SSH_GRANTS_LIST: 'capsule.ssh.grants.list',
   SSH_GRANT_REVOKE: 'capsule.ssh.grants.revoke',
   SSH_CONFIG: 'capsule.ssh.config',
+  SSH_ACCESS_GET: 'capsule.ssh.access.get',
 } as const
 
 export type CapsuleSshControlCommandName =
@@ -48,6 +51,7 @@ export const CapsuleSshControlCommandNameValues = [
   CapsuleSshControlCommandName.SSH_GRANTS_LIST,
   CapsuleSshControlCommandName.SSH_GRANT_REVOKE,
   CapsuleSshControlCommandName.SSH_CONFIG,
+  CapsuleSshControlCommandName.SSH_ACCESS_GET,
 ] as const
 
 const CapsuleSshControlInputSchema = z
@@ -83,6 +87,9 @@ export const CapsuleSshGrantRevokeOutputSchema = SshGrantSummarySchema
 export const CapsuleSshConfigInputSchema = CapsuleSshControlInputSchema.extend(SshOpenSshConfigInputSchema.shape).strict()
 export const CapsuleSshConfigOutputSchema = SshOpenSshConfigOutputSchema
 
+export const CapsuleSshAccessGetInputSchema = CapsuleSshControlInputSchema.extend(SshAccessGetInputSchema.shape).strict()
+export const CapsuleSshAccessGetOutputSchema = SshCapsuleAccessSummarySchema
+
 export type CapsuleSshKeyRegisterInput = z.input<typeof CapsuleSshKeyRegisterInputSchema>
 export type CapsuleSshKeyRegister = z.output<typeof CapsuleSshKeyRegisterInputSchema>
 export type CapsuleSshKeyRegisterOutput = z.output<typeof CapsuleSshKeyRegisterOutputSchema>
@@ -110,6 +117,10 @@ export type CapsuleSshGrantRevokeOutput = z.output<typeof CapsuleSshGrantRevokeO
 export type CapsuleSshConfigInput = z.input<typeof CapsuleSshConfigInputSchema>
 export type CapsuleSshConfig = z.output<typeof CapsuleSshConfigInputSchema>
 export type CapsuleSshConfigOutput = z.output<typeof CapsuleSshConfigOutputSchema>
+
+export type CapsuleSshAccessGetInput = z.input<typeof CapsuleSshAccessGetInputSchema>
+export type CapsuleSshAccessGet = z.output<typeof CapsuleSshAccessGetInputSchema>
+export type CapsuleSshAccessGetOutput = z.output<typeof CapsuleSshAccessGetOutputSchema>
 
 export const CapsuleSshControlCommandDefinitions = {
   [CapsuleSshControlCommandName.SSH_KEY_REGISTER]: defineCapsuleCommand({
@@ -186,6 +197,19 @@ export const CapsuleSshControlCommandDefinitions = {
     target: {
       type: TargetType.OWNER,
       resolve(payload: CapsuleSshGrantRevoke) {
+        return payload.target
+      },
+    },
+  }),
+  [CapsuleSshControlCommandName.SSH_ACCESS_GET]: defineCapsuleCommand({
+    kind: 'capsule.command',
+    name: CapsuleSshControlCommandName.SSH_ACCESS_GET,
+    inputSchema: CapsuleSshAccessGetInputSchema,
+    outputSchema: CapsuleSshAccessGetOutputSchema,
+    timeoutMs: SSH_CONTROL_TIMEOUT_MS,
+    target: {
+      type: TargetType.OWNER,
+      resolve(payload: CapsuleSshAccessGet) {
         return payload.target
       },
     },

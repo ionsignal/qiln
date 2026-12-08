@@ -66,6 +66,14 @@ export function registerSshControlHandlers(channel: CapsuleChannel, policy: SshP
   )
 
   channel.handle(
+    CapsuleSshControlCommandName.SSH_ACCESS_GET,
+    async input => {
+      return await policy.getAccess(input.target.id, input.capsuleId)
+    },
+    options,
+  )
+
+  channel.handle(
     CapsuleSshControlCommandName.SSH_CONFIG,
     async input => {
       return await policy.generateOpenSshConfig(input.target.id, input.publicKeyId)

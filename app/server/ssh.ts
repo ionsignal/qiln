@@ -10,6 +10,7 @@ import type {
   CapsuleChannel,
   CapsuleCommandInput,
   CapsuleCommandOutput,
+  SshCapsuleAccessSummary,
   SshGrantSummary,
   SshOpenSshConfigOutput,
   SshPublicKeyRegistration,
@@ -86,6 +87,13 @@ export class SshControlClient {
   public listGrants(adminUserId: string): Promise<SshGrantSummary[]> {
     return this.request(CapsuleSshControlCommandName.SSH_GRANTS_LIST, {
       target: { type: TargetType.OWNER, id: adminUserId },
+    })
+  }
+
+  public getAccess(userId: string, capsuleId: string): Promise<SshCapsuleAccessSummary> {
+    return this.request(CapsuleSshControlCommandName.SSH_ACCESS_GET, {
+      target: { type: TargetType.OWNER, id: userId },
+      capsuleId,
     })
   }
 

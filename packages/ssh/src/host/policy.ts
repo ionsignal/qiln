@@ -3,6 +3,7 @@ import type {
   SshAccessMutationOutput,
   SshAccessRevokeInput,
   SshCanonicalPublicKey,
+  SshCapsuleAccessSummary,
   SshGatewayKeyEligibilityOutput,
   SshGrantSummary,
   SshOpenSshConfigOutput,
@@ -88,11 +89,10 @@ export class SshPolicy {
     return this.run(() => this.grants.generateOpenSshConfig(userId, publicKeyId), true)
   }
 
-  /**
-   * Initializes the fail-closed fence even when interactive SSH access is
-   * disabled. Capsule creation must not depend on the optional SSH access
-   * feature being enabled.
-   */
+  public getAccess(ownerUserId: string, capsuleId: string): Promise<SshCapsuleAccessSummary> {
+    return this.run(() => this.access.get(ownerUserId, capsuleId))
+  }
+
   public initializeAccess(
     ownerUserId: string,
     capsuleId: string,
@@ -105,12 +105,6 @@ export class SshPolicy {
     return this.run(() => this.access.enable(ownerUserId, capsuleId), true)
   }
 
-  /**
-   * Revocation is a safety operation rather than an access-granting operation
-   * and therefore remains available while SSH is disabled. Lifecycle paths use
-   * it to block access and close tickets and relays; only destruction also
-   * retires grants.
-   */
   public revokeAccess(ownerUserId: string, input: SshAccessRevokeInput): Promise<SshAccessMutationOutput> {
     return this.run(() => this.access.revoke(ownerUserId, input))
   }
@@ -135,19 +129,10 @@ export class SshPolicy {
     return this.run(() => this.tickets.activate(relayId, gatewayInstanceId), true)
   }
 
-  /**
-   * Relay closure remains available after SSH has been disabled or runtime
-   * admission has stopped. Cleanup of an already-opened relay must not depend
-   * on permission to admit new work.
-   */
   public closeRelay(relayId: string, gatewayInstanceId: string, reason: string): Promise<SshRelayCloseOutput> {
     return this.track(() => this.tickets.close(relayId, gatewayInstanceId, reason))
   }
 
-  /**
-   * Runtime admission must be stopped before draining. Gateway setup is drained
-   * first so late redemption results cannot create untracked closure work.
-   */
   public async drain(): Promise<void> {
     while (this.pending.size > 0) {
       await Promise.allSettled([...this.pending])

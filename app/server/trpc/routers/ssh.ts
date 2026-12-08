@@ -3,6 +3,8 @@ import { TRPCError } from '@trpc/server'
 import {
   GlobalError,
   GlobalErrorCode,
+  SshAccessGetInputSchema,
+  SshCapsuleAccessSummarySchema,
   SshGrantBindInputSchema,
   SshGrantRevokeInputSchema,
   SshGrantSummarySchema,
@@ -50,8 +52,8 @@ function rethrowSshPolicyError(error: unknown): never {
 /**
  * Authenticated Host SSH administration.
  *
- * Users own key registration and generated configuration. Only administrators
- * may create or revoke capsule grants.
+ * Users own key registration, generated configuration, and the access state of
+ * their own capsules. Only administrators may create or revoke capsule grants.
  */
 export const sshRouter = router({
   keys: router({
@@ -116,6 +118,19 @@ export const sshRouter = router({
         rethrowSshPolicyError(error)
       }
     }),
+  }),
+
+  access: router({
+    get: protectedProcedure
+      .input(SshAccessGetInputSchema)
+      .output(SshCapsuleAccessSummarySchema)
+      .query(async ({ ctx, input }) => {
+        try {
+          return await ctx.ssh.getAccess(ctx.user.id, input.capsuleId)
+        } catch (error: unknown) {
+          rethrowSshPolicyError(error)
+        }
+      }),
   }),
 
   config: protectedProcedure

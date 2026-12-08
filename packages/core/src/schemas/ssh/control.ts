@@ -14,6 +14,12 @@ export const SshAccessEnableInputSchema = z
   })
   .strict()
 
+export const SshAccessGetInputSchema = z
+  .object({
+    capsuleId: z.uuid(),
+  })
+  .strict()
+
 /**
  * Stop and snapshot revocations are authorized by their capsule alone.
  * Destroy revocation is authorized only by one durable destroy operation.
@@ -60,6 +66,7 @@ export const SshAccessMutationOutputSchema = z
 
 export type SshAccessInitializeInput = z.infer<typeof SshAccessInitializeInputSchema>
 export type SshAccessEnableInput = z.infer<typeof SshAccessEnableInputSchema>
+export type SshAccessGetInput = z.infer<typeof SshAccessGetInputSchema>
 export type SshAccessRevokeInput = z.infer<typeof SshAccessRevokeInputSchema>
 export type SshAccessRevocationReport = z.infer<typeof SshAccessRevocationReportSchema>
 export type SshAccessMutationOutput = z.infer<typeof SshAccessMutationOutputSchema>

@@ -197,6 +197,32 @@ export class SshAccessService {
   }
 
   /**
+   * Owner-scoped read of the access fence. A capsule without a fence is not
+   * found rather than reported as blocked, so absence stays distinguishable.
+   */
+  public async get(ownerUserId: string, capsuleId: string): Promise<SshCapsuleAccessSummary> {
+    const { capsules, sshCapsuleAccess } = this.tables
+    const [record] = await this.db
+      .select({
+        access: sshCapsuleAccess,
+        capsule: {
+          id: capsules.id,
+          name: capsules.name,
+        },
+      })
+      .from(capsules)
+      .innerJoin(sshCapsuleAccess, eq(sshCapsuleAccess.capsuleId, capsules.id))
+      .where(and(eq(capsules.id, capsuleId), eq(capsules.ownerId, ownerUserId)))
+      .limit(1)
+    if (!record) {
+      throw sshNotFound('SSH access state was not found for this capsule.', {
+        capsuleId,
+      })
+    }
+    return this.summary(record.access, record.capsule)
+  }
+
+  /**
    * The caller already holds the capsule lock. Destruction revocation is
    * authorized only by the persisted running destroy operation of that capsule.
    */
