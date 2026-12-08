@@ -49,21 +49,21 @@ export class PreviewRouteController {
     }
     const { runtimeIp } = capsule
     const withdrawalRequested = existing.some(preview => preview.withdrawalRequestedAt !== null)
-    if (
-      capsule.lifecycleStatus !== 'active' ||
-      capsule.runtimeStatus !== 'online' ||
-      runtimeIp === null ||
-      withdrawalRequested
-    ) {
-      const previews = withdrawalRequested
-        ? await this.dependencies.store.withdraw(capsule.ownerId, capsule.id)
-        : existing
-      for (const preview of previews) {
-        await this.withdraw(preview)
-      }
-      return
-    }
     try {
+      if (
+        capsule.lifecycleStatus !== 'active' ||
+        capsule.runtimeStatus !== 'online' ||
+        runtimeIp === null ||
+        withdrawalRequested
+      ) {
+        const previews = withdrawalRequested
+          ? await this.dependencies.store.withdraw(capsule.ownerId, capsule.id)
+          : existing
+        for (const preview of previews) {
+          await this.withdraw(preview)
+        }
+        return
+      }
       const pins = await this.dependencies.store.pins(capsule.id)
       const desiredApplications = new Set<string>()
       for (const application of pins.blueprint.blueprint.applications) {
@@ -93,6 +93,10 @@ export class PreviewRouteController {
           preview = admission.preview
           await this.reconcileRoute(preview, runtimeIp)
         } catch (error: unknown) {
+          // Unusable Caddy state is handled for the whole capsule below.
+          if (this.mutationNotAttempted(error)) {
+            throw error
+          }
           const persistedPreview = preview ?? existingPreview
           if (persistedPreview) {
             await this.cleanup(persistedPreview, error, {
@@ -112,9 +116,16 @@ export class PreviewRouteController {
         }
       }
     } catch (error: unknown) {
+      if (this.mutationNotAttempted(error)) {
+        console.warn(
+          `[PreviewRouteController] Caddy could not be used for capsule '${capsule.id}'. Skipping until the next pass.`,
+          error,
+        )
+        return
+      }
       for (const preview of existing) {
         await this.cleanup(preview, error, {
-          phase: 'load_capsule_pins',
+          phase: 'reconcile_capsule_previews',
         })
       }
     }
@@ -124,10 +135,7 @@ export class PreviewRouteController {
     if (preview.status === 'cleanup_required') {
       return
     }
-    const state = await this.readCaddy(preview, 'inspect_preview_withdrawal')
-    if (!state) {
-      return
-    }
+    const state = await this.dependencies.caddy.routes.read()
     const observed = this.find(state, preview.providerRouteId)
     const recovery = await this.recoverApplying(preview, observed)
     if (!recovery) {
@@ -188,10 +196,7 @@ export class PreviewRouteController {
       return
     }
     const plan = this.dependencies.planner.create(preview, runtimeIp)
-    const state = await this.readCaddy(preview, 'inspect_caddy_route')
-    if (!state) {
-      return
-    }
+    const state = await this.dependencies.caddy.routes.read()
     const observed = this.find(state, preview.providerRouteId)
     const recovery = await this.recoverApplying(preview, observed)
     if (!recovery) {
@@ -403,41 +408,11 @@ export class PreviewRouteController {
       })
       return
     }
-    const state = await this.readCaddy(preview, 'recover_rejected_caddy_apply')
-    if (!state) {
-      return
-    }
-    const observed = this.find(state, preview.providerRouteId)
-    const decision = recoverApply(preview, this.observedDigest(observed))
-    if (decision.kind === 'pending_applied') {
-      this.changed(await this.dependencies.store.applied(preview.id))
-      return
-    }
-    if (decision.kind === 'current_retained') {
-      this.changed(
-        await this.dependencies.store.rejectApply(preview.id, error, {
-          phase: 'apply_caddy_route_rejected',
-        }),
-      )
-      return
-    }
-    if (decision.kind === 'absent' && preview.currentConfigurationDigest === null) {
-      this.changed(
-        await this.dependencies.store.rejectApply(preview.id, error, {
-          phase: 'create_caddy_route_rejected',
-        }),
-      )
-      return
-    }
-    await this.cleanup(
-      preview,
-      new IncusError(
-        'Rejected Caddy preview application left a route state that does not match durable authority.',
-        'CONFLICT',
-      ),
-      {
-        phase: 'recover_rejected_caddy_apply',
-      },
+    console.warn(`[PreviewRouteController] Caddy rejected the route for preview '${preview.id}'.`, error)
+    this.changed(
+      await this.dependencies.store.rejectApply(preview.id, error, {
+        phase: 'apply_caddy_route_rejected',
+      }),
     )
   }
 
@@ -448,22 +423,11 @@ export class PreviewRouteController {
       })
       return
     }
-    const state = await this.readCaddy(preview, 'recover_rejected_caddy_removal')
-    if (!state) {
-      return
-    }
-    await this.recoverRemoving(preview, this.find(state, preview.providerRouteId))
-  }
-
-  private async readCaddy(preview: PreviewRecord, phase: string): Promise<CaddyRoutesState | null> {
-    try {
-      return await this.dependencies.caddy.routes.read()
-    } catch (error: unknown) {
-      await this.cleanup(preview, error, {
-        phase,
-      })
-      return null
-    }
+    this.changed(
+      await this.dependencies.store.rejectRemoval(preview.id, error, {
+        phase: 'remove_caddy_route_rejected',
+      }),
+    )
   }
 
   private async cleanup(preview: PreviewRecord, error: unknown, context: Record<string, unknown>): Promise<void> {
@@ -506,5 +470,9 @@ export class PreviewRouteController {
 
   private confirmedRejection(error: unknown): boolean {
     return error instanceof CaddyError && error.outcome !== CaddyMutationOutcome.UNKNOWN
+  }
+
+  private mutationNotAttempted(error: unknown): boolean {
+    return error instanceof CaddyError && error.outcome === CaddyMutationOutcome.NOT_ATTEMPTED
   }
 }
