@@ -1,3 +1,5 @@
+import { z, type ZodError } from 'zod'
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -17,6 +19,12 @@ export function detailsFromUnknown(value: unknown): Record<string, unknown> | un
   }
   return {
     value,
+  }
+}
+
+export function validationDetails(error: ZodError): Record<string, unknown> {
+  return {
+    validation: z.treeifyError(error),
   }
 }
 

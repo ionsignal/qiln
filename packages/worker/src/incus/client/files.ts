@@ -296,18 +296,4 @@ export class IncusFilesClient {
       headers,
     })
   }
-
-  /**
-   * Deletes a file from the container.
-   *
-   * The transport validates a synchronous Incus mutation response. An
-   * unreadable or malformed response is treated as an uncertain provider
-   * outcome rather than a definite deletion failure.
-   */
-  public async delete(instance: string, path: string): Promise<void> {
-    assertFilePath(path)
-
-    const queryPath = encodeURIComponent(path)
-    await this.transport.mutate(`/instances/${encodeURIComponent(instance)}/files?path=${queryPath}`, 'DELETE')
-  }
 }

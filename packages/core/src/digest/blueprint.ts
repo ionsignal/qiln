@@ -1,4 +1,3 @@
-import { z, type ZodError } from 'zod'
 import { GlobalError, GlobalErrorCode } from '../errors'
 import {
   CapsuleBlueprintReferenceSchema,
@@ -12,34 +11,8 @@ import {
   type CapsuleBlueprintPin,
 } from '../schemas/blueprint/schema'
 import { CapsuleBlueprintDigestSchema } from '../schemas/blueprint/catalog'
+import { deepFreeze, validationDetails } from '../utils/value'
 import { digestCanonicalJsonValue } from './canonical'
-
-function validationDetails(error: ZodError): Record<string, unknown> {
-  return {
-    validation: z.treeifyError(error),
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function deepFreeze<T>(value: T): T {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      deepFreeze(item)
-    }
-    Object.freeze(value)
-    return value
-  }
-  if (isRecord(value)) {
-    for (const child of Object.values(value)) {
-      deepFreeze(child)
-    }
-    Object.freeze(value)
-  }
-  return value
-}
 
 /**
  * Produces the immutable digest of one validated capsule Blueprint.

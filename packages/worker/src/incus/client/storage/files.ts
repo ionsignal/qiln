@@ -30,16 +30,4 @@ export class IncusStorageFilesClient {
       },
     )
   }
-
-  public async delete(pool: string, volume: string, path: string): Promise<void> {
-    const identity = volumeIdentity(pool, volume)
-
-    assertFilePath(path)
-
-    const queryPath = encodeURIComponent(path)
-    await this.transport.mutate(
-      `/storage-pools/${encodeURIComponent(identity.pool)}/volumes/custom/${encodeURIComponent(identity.volume)}/files?path=${queryPath}`,
-      'DELETE',
-    )
-  }
 }

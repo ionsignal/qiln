@@ -12,13 +12,6 @@ export interface IncusFilePushOptions {
 }
 
 /**
- * Incus instance-list filtering options.
- */
-export interface IncusListOptions {
-  filter?: string
-}
-
-/**
  * Common options for project-scoped Incus requests.
  *
  * `signal` is primarily used internally to bind HTTP probes and reads to

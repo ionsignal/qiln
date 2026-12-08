@@ -1,11 +1,9 @@
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import {
   CapsuleActorReferenceSchema,
-  CapsuleOperationReceiptSchema,
   CapsuleOperationStatus,
   type CapsulePersistence,
   type CapsuleTables,
-  type CapsuleOperationReceipt,
 } from '@qiln/core/server'
 import type { PersistedCapsuleOperation } from './types'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
@@ -58,22 +56,6 @@ export class CapsuleOperationReader<
       .where(inArray(persistence.status, NONTERMINAL_OPERATION_STATUSES))
       .orderBy(asc(persistence.acceptedAt), asc(persistence.id))
     return operations.map(operation => this.toPersistedOperation(operation))
-  }
-
-  /**
-   * Maps only generic receipt fields.
-   *
-   * Operation-specific repositories remain responsible for validating and
-   * constructing their receipt schemas.
-   */
-  public toGenericReceipt(operation: PersistedCapsuleOperation, replayed: boolean): CapsuleOperationReceipt {
-    return CapsuleOperationReceiptSchema.parse({
-      operationId: operation.id,
-      operationType: operation.type,
-      operationStatus: operation.status,
-      capsuleId: operation.capsuleId,
-      replayed,
-    })
   }
 
   private toPersistedOperation(

@@ -1,3 +1,5 @@
+import { isRecord } from '../utils/value'
+
 const DEFAULT_TIMEOUT_TEXT = 'timeout'
 
 export const NatsTransportErrorCode = {
@@ -27,10 +29,6 @@ export class NatsTransportError extends Error {
     this.code = options.code
     this.details = options.details
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function hasStringCode(value: unknown): value is { code: string } {

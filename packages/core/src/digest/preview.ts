@@ -1,4 +1,4 @@
-import { z, type ZodError } from 'zod'
+import type { ZodType } from 'zod'
 import { GlobalError, GlobalErrorCode } from '../errors'
 import { type CapsuleBlueprintApplication } from '../schemas/blueprint/application'
 import {
@@ -10,36 +10,10 @@ import {
   type CapsuleRouteApplicationPinBody,
   type CapsuleRouteConfigurationDigest,
 } from '../schemas/capsule/preview'
+import { deepFreeze, validationDetails } from '../utils/value'
 import { digestCanonicalJsonValue } from './canonical'
 
-function validationDetails(error: ZodError): Record<string, unknown> {
-  return {
-    validation: z.treeifyError(error),
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function deepFreeze<T>(value: T): T {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      deepFreeze(item)
-    }
-    Object.freeze(value)
-    return value
-  }
-  if (isRecord(value)) {
-    for (const child of Object.values(value)) {
-      deepFreeze(child)
-    }
-    Object.freeze(value)
-  }
-  return value
-}
-
-function digestPreviewValue(value: unknown, schema: z.ZodType<string>, context: string): string {
+function digestPreviewValue(value: unknown, schema: ZodType<string>, context: string): string {
   const digest = digestCanonicalJsonValue(value, { context })
   const parsed = schema.safeParse(digest)
   if (!parsed.success) {

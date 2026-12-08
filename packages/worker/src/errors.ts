@@ -1,3 +1,5 @@
+import { isRecord } from '@qiln/core/server'
+
 /**
  * Custom Error for Incus API, validation, and transport failures.
  */
@@ -11,10 +13,6 @@ export class IncusError extends Error {
     super(message)
     this.name = 'IncusError'
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function readStringProperty(value: unknown, key: string): string | undefined {

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { IncusError, isUniqueConstraintViolation } from '../../../../errors'
 import {
   createFailureDetails as createOperationFailureDetails,
@@ -26,16 +26,6 @@ export class CapsuleOperationStepStore<
   TTables extends CapsuleTables = CapsuleTables,
 > {
   constructor(private readonly persistence: CapsulePersistence<TDatabase, TTables>) {}
-
-  public async listStepsForOperation(operationId: string) {
-    const db = this.persistence.db
-    const steps = this.persistence.tables.capsuleOperationSteps
-    return await db
-      .select()
-      .from(steps)
-      .where(eq(steps.operationId, operationId))
-      .orderBy(asc(steps.createdAt), asc(steps.id))
-  }
 
   public async findStep(operationId: string, stepKey: string) {
     const db = this.persistence.db

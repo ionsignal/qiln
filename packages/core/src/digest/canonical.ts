@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { GlobalError, GlobalErrorCode } from '../errors'
+import { compareStrings } from '../utils/value'
 
 export type CanonicalJson = string | number | boolean | null | CanonicalJson[] | { [key: string]: CanonicalJson }
 export type CanonicalSha256Digest = `sha256:${string}`
@@ -14,16 +15,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   }
   const prototype = Object.getPrototypeOf(value)
   return prototype === Object.prototype || prototype === null
-}
-
-function compareCanonicalString(left: string, right: string): number {
-  if (left < right) {
-    return -1
-  }
-  if (left > right) {
-    return 1
-  }
-  return 0
 }
 
 function runtimeObjectType(value: object): string {
@@ -130,7 +121,7 @@ function toCanonicalRecord(
   ancestors.add(value)
   try {
     const canonical = Object.create(null) as { [key: string]: CanonicalJson }
-    const keys = [...enumerableKeys].sort(compareCanonicalString)
+    const keys = [...enumerableKeys].sort(compareStrings)
     for (const key of keys) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key)
       if (!descriptor || !('value' in descriptor)) {

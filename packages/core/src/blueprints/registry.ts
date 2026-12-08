@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { parse } from 'yaml'
-import { z, type ZodError } from 'zod'
 import { GlobalError, GlobalErrorCode } from '../errors'
 import { createCapsuleBlueprintPin, digestCapsuleBlueprint } from '../digest/blueprint'
 import { digestCanonicalJsonValue } from '../digest/canonical'
@@ -13,6 +12,7 @@ import {
   type CapsuleBlueprintManifestItem,
 } from '../schemas/blueprint/catalog'
 import { CapsuleBlueprintSchema, type CapsuleBlueprint, type CapsuleBlueprintPin } from '../schemas/blueprint/schema'
+import { compareStrings, deepFreeze, detailsFromUnknown, isRecord, validationDetails } from '../utils/value'
 
 const DEFAULT_LOGGER_PREFIX = '[CapsuleBlueprintRegistry]'
 
@@ -20,70 +20,8 @@ export interface CapsuleBlueprintRegistryOptions {
   loggerPrefix?: string
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function isNodeErrorWithCode(value: unknown, code: string): boolean {
   return isRecord(value) && value.code === code
-}
-
-function detailsFromUnknown(value: unknown): Record<string, unknown> | undefined {
-  if (value instanceof Error) {
-    return {
-      name: value.name,
-      message: value.message,
-    }
-  }
-  if (isRecord(value)) {
-    return value
-  }
-  if (value === undefined || value === null) {
-    return undefined
-  }
-  return {
-    value,
-  }
-}
-
-function validationDetails(error: ZodError): Record<string, unknown> {
-  return {
-    validation: z.treeifyError(error),
-  }
-}
-
-function compareStableString(left: string, right: string): number {
-  if (left < right) {
-    return -1
-  }
-  if (left > right) {
-    return 1
-  }
-  return 0
-}
-
-/**
- * Recursively freezes validated JSON-compatible registry output.
- *
- * Blueprint values contain only plain objects, arrays, and JSON primitives
- * after Zod validation. Freezing them prevents callers from mutating reviewed
- * definitions or generated pins after their digest has been verified.
- */
-function deepFreeze<T>(value: T): T {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      deepFreeze(item)
-    }
-    Object.freeze(value)
-    return value
-  }
-  if (isRecord(value)) {
-    for (const child of Object.values(value)) {
-      deepFreeze(child)
-    }
-    Object.freeze(value)
-  }
-  return value
 }
 
 function digestCanonicalValue(value: unknown): CapsuleBlueprintDigest {
@@ -228,17 +166,13 @@ export class CapsuleBlueprintRegistry {
     return this.cache.get(name)
   }
 
-  public list(): CapsuleBlueprint[] {
-    return deepFreeze(Array.from(this.cache.values()))
-  }
-
   /**
    * Returns an immutable client-safe manifest of provisionable capsule
    * blueprints.
    */
   public manifest(): CapsuleBlueprintManifest {
     const blueprints = Array.from(this.cache.values())
-      .sort((left, right) => compareStableString(left.name, right.name))
+      .sort((left, right) => compareStrings(left.name, right.name))
       .map<CapsuleBlueprintManifestItem>(blueprint => ({
         name: blueprint.name,
         displayName: blueprint.display_name,

@@ -1,4 +1,4 @@
-import { CapsuleChannelError, GlobalError } from '@qiln/core/server'
+import { CapsuleChannelError, GlobalError, isRecord } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
 
 type JsonPrimitive = string | number | boolean | null
@@ -11,10 +11,6 @@ export interface FailureNormalizationOptions {
 }
 
 const DEFAULT_MAX_FAILURE_DETAIL_DEPTH = 8
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function isJsonObject(value: JsonValue): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

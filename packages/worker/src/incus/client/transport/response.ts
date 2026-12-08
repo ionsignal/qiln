@@ -1,3 +1,4 @@
+import { isRecord } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
 import { IncusResponseSchema, type IncusResponse } from '../schemas/response'
 import { detailsFromUnknown } from './error'
@@ -21,10 +22,6 @@ export interface IncusResponseParseOptions {
    * does not prove a mutation was rejected before it took effect.
    */
   mutation?: boolean
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function providerErrorCode(code: number): IncusError['code'] {
