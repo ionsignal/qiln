@@ -1,8 +1,14 @@
 import { IncusError } from '../../../errors'
-import type { CapsuleRootfsImagePin } from '@qiln/core/server'
+import type { CapsuleRootfsImagePin, CapsuleVolumeSourcePin } from '@qiln/core/server'
 import type { IncusClient } from '../../../incus/client/index'
 import type { ProjectService } from '../../project'
-import type { InstanceCreateInput, ProvisioningFileWriteInput, VolumeCreateInput, VolumeDeleteInput } from './types'
+import type {
+  InstanceCreateInput,
+  ProvisioningFileWriteInput,
+  VolumeCreateInput,
+  VolumeDeleteInput,
+  VolumeSourceRef,
+} from './types'
 
 export class CapsuleResourceDriver {
   constructor(
@@ -18,19 +24,33 @@ export class CapsuleResourceDriver {
     await this.incus.images.verify(pin)
   }
 
+  /**
+   * Observes the provider's creation time for one exact snapshot.
+   */
+  public async pinSnapshot(ref: VolumeSourceRef): Promise<CapsuleVolumeSourcePin> {
+    const { created_at: createdAt } = await this.incus
+      .project(ref.project)
+      .storage.snapshots.get(ref.pool, ref.volume, ref.snapshot)
+    return { ...ref, createdAt }
+  }
+
+  /**
+   * A snapshot recreated under the same name has a different creation time.
+   */
+  public async verifySource(pin: CapsuleVolumeSourcePin): Promise<void> {
+    const current = await this.pinSnapshot(pin)
+    if (current.createdAt !== pin.createdAt) {
+      throw new IncusError('Volume source snapshot no longer matches its pinned identity.', 'CONFLICT', {
+        pinnedCreatedAt: pin.createdAt,
+        currentCreatedAt: current.createdAt,
+      })
+    }
+  }
+
   public async createVolume(namespace: string, volume: VolumeCreateInput): Promise<void> {
     const project = this.incus.project(namespace)
-    if (volume.volumeType === 'clone') {
-      if (!volume.sourceVolume) {
-        throw new IncusError(`Clone volume '${volume.volumeName}' is missing a source volume.`, 'VALIDATION_ERROR')
-      }
-      await project.storage.clone(
-        volume.pool,
-        volume.sourceVolume,
-        volume.volumeName,
-        volume.config,
-        volume.sourceProject,
-      )
+    if (volume.source) {
+      await project.storage.clone(volume.pool, volume.volumeName, volume.source, volume.config)
       return
     }
     await project.storage.create(volume.pool, volume.volumeName, volume.config)

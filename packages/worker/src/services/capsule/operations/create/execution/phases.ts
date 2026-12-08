@@ -1,7 +1,6 @@
 /**
  * Execution phases include durable accounting steps and work that has no step
- * row. Existing values remain unchanged because they also identify historical
- * diagnostics and accounting records.
+ * row. Values also identify diagnostics and accounting records.
  */
 export const CapsuleCreatePhase = {
   LOAD_EXECUTION_INPUT: 'load_execution_input',
@@ -9,7 +8,7 @@ export const CapsuleCreatePhase = {
   INITIALIZE_SSH_ACCESS_FENCE: 'initialize_ssh_access_fence',
   PLAN_RESOURCES: 'plan_resources',
   RECORD_MATERIALIZE_RESOURCES: 'record_resource_inventory',
-  VERIFY_ROOTFS_IMAGE: 'verify_rootfs_image',
+  VERIFY_SOURCES: 'verify_sources',
   COMMIT_PROVIDER_INTENT_FENCE: 'commit_provider_intent_fence',
   ENSURE_NAMESPACE: 'ensure_namespace',
   RECORD_BIND_MOUNTS: 'record_bind_mounts',

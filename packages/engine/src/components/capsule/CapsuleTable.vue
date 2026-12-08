@@ -31,7 +31,7 @@
   } from 'naive-ui'
   import { mdiChevronDown, mdiChevronRight, mdiOpenInNew } from '@mdi/js'
   import type { CapsuleSummary } from '@qiln/core/client'
-  import { useCapsuleContext } from '../../composables/useCapsules'
+  import { useCapsuleContext } from '../../composables/useCapsuleContext'
   import { Icon } from '../Icon'
   import CapsulePeek from './CapsulePeek.vue'
   import {
@@ -41,8 +41,8 @@
     operationLabels,
     operationStates,
     previewSummary,
-    runtimeState,
-  } from './state'
+    runtimePresentation,
+  } from './presentation'
 
   const props = defineProps<{
     capsules: CapsuleSummary[]
@@ -100,7 +100,7 @@
       title: 'Runtime',
       key: 'runtime',
       render: summary => {
-        const state = runtimeState(summary.capsule)
+        const state = runtimePresentation(summary.capsule)
         return h(NFlex, { inline: true, align: 'center', size: 7, wrap: false }, () => [
           h('span', {
             class: 'runtime-dot',

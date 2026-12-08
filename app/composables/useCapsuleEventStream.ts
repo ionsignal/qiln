@@ -19,7 +19,7 @@ export function useCapsuleEventStream(onConnected: () => Promise<void>) {
   let subscription: CapsuleEventStreamSubscription | null = null
   let disposed = false
 
-  function onEventStream(handler: EventHandler): CapsuleEventStreamSubscription {
+  function subscribe(handler: EventHandler): CapsuleEventStreamSubscription {
     handlers.add(handler)
     return {
       unsubscribe: () => {
@@ -74,6 +74,6 @@ export function useCapsuleEventStream(onConnected: () => Promise<void>) {
   })
 
   return {
-    onEventStream,
+    subscribe,
   }
 }

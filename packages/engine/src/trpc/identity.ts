@@ -1,6 +1,5 @@
 import { CapsuleActorType } from '@qiln/core/server'
-import type { EngineContext } from '../types'
-import type { CapsuleMutationIdentity } from '../services/capsule/types'
+import type { CapsuleMutationIdentity, EngineContext } from '../types'
 
 type AuthenticatedEngineUser = NonNullable<EngineContext['user']>
 

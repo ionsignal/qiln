@@ -8,7 +8,7 @@ export const blueprintRouter = router({
    */
   list: protectedProcedure.output(CapsuleBlueprintManifestSchema).query(async ({ ctx }) => {
     try {
-      return await ctx.engine.blueprints.list()
+      return await ctx.engine.blueprint.list()
     } catch (error: unknown) {
       handleEngineError(error)
     }

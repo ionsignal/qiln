@@ -1,6 +1,7 @@
 import { t } from './init'
-import { blueprintRouter } from './routers/blueprints'
+import { blueprintRouter } from './routers/blueprint'
 import { capsuleRouter } from './routers/capsule'
+import { snapshotRouter } from './routers/snapshot'
 
 export const engineRouter = t.router({
   status: t.procedure.query(() => {
@@ -9,8 +10,9 @@ export const engineRouter = t.router({
       version: '0.0.1',
     }
   }),
-  capsules: capsuleRouter,
-  blueprints: blueprintRouter,
+  capsule: capsuleRouter,
+  snapshot: snapshotRouter,
+  blueprint: blueprintRouter,
 })
 
 export type EngineRouter = typeof engineRouter

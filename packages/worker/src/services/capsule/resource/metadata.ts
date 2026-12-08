@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { CapsuleRootfsImagePinSchema } from '@qiln/core/server'
+import { CapsuleRootfsImagePinSchema, CapsuleVolumeSourcePinSchema } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
 import type { ProvisioningFileTarget } from './bootstrap/targets'
 
@@ -25,9 +25,8 @@ export const VolumeResourceMetadataSchema = z
     pool: NonEmptyStringSchema,
     volumeName: NonEmptyStringSchema,
     mountPath: NonEmptyStringSchema,
-    sourceVolume: z.string().nullable(),
-    volumeType: z.enum(['empty', 'clone']),
     versioned: z.boolean(),
+    source: CapsuleVolumeSourcePinSchema.nullable(),
   })
   .strict()
 

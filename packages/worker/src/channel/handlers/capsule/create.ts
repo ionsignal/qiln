@@ -3,7 +3,7 @@ import { mapWorkerCapsuleCommandError } from '../../errors'
 import type { QilnWorkerRuntime } from '../../../runtime'
 
 /**
- * Registers durable capsule-create submission.
+ * Registers durable capsule-create and fork submission.
  *
  * The operation service returns after durable acceptance or idempotent replay.
  * Provider execution remains supervised and asynchronous.
@@ -24,6 +24,16 @@ export function registerCapsuleCreateHandler(worker: QilnWorkerRuntime): void {
         blueprintDigest: input.blueprintDigest,
         cpu: input.cpu,
         memory: input.memory,
+      })
+    },
+    handlerOptions,
+  )
+  worker.channel.handle(
+    CapsuleCreateCommandName.CAPSULE_FORK,
+    async ({ target, ...fork }) => {
+      return await worker.capsule.create.fork({
+        ownerId: target.id,
+        ...fork,
       })
     },
     handlerOptions,

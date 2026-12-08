@@ -1,4 +1,4 @@
-import type { CapsuleDestroyResourcePlan } from '@qiln/core/server'
+import { isManagedVolume, isVersionedVolume, type CapsuleDestroyResourcePlan } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
 import { capsuleVolumeName } from '../../../resource/identity'
 import type {
@@ -39,9 +39,7 @@ export function snapshotTargets({
 }: SnapshotProofInput): CapsuleDestroyResourcePlan[] {
   const { capsule, blueprint } = proof
   const project = `user-${capsule.ownerId}`
-  const volumes = blueprint.blueprint.provisioning.volumes.flatMap(volume =>
-    volume.type !== 'bind' && volume.versioned ? [volume] : [],
-  )
+  const volumes = blueprint.blueprint.provisioning.volumes.filter(isManagedVolume).filter(isVersionedVolume)
   const targets: CapsuleDestroyResourcePlan[] = []
   let referenceCount = 0
   for (const operation of operations) {

@@ -1,7 +1,7 @@
 /**
  * QilnEngine composables.
  */
-export { provideCapsules, useCapsuleContext } from './useCapsules'
+export { provideCapsules, useCapsuleContext } from './useCapsuleContext'
 
 export type {
   CapsuleClient,
@@ -9,6 +9,7 @@ export type {
   CapsuleCreateClientInput,
   CapsuleDestroyInput,
   CapsuleEventStreamSubscription,
+  CapsuleForkClientInput,
   CapsuleMutationInput,
   ProvideCapsulesOptions,
-} from './useCapsules'
+} from './useCapsuleContext'

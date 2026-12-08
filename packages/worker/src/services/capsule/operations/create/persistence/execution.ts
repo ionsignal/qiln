@@ -8,7 +8,7 @@ import {
 } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
 import { lockOperation, lockResources } from '../../../locks'
-import { readPins } from '../../../pins'
+import { readPins, readVolumeSources } from '../../../pins'
 import { createCapsuleResourceInventoryDigest } from '../../../resource/inventory'
 import { createResourceInventoryEntries } from '../resource/plan'
 import { toCreateOperationTransition } from './result'
@@ -43,6 +43,7 @@ export class CapsuleCreateExecution<
         name: capsule.name,
         blueprintPin: pins.blueprint,
         rootfsImagePin: pins.rootfsImagePin,
+        volumeSources: readVolumeSources(capsule),
         cpu: capsule.cpu,
         memory: capsule.memory,
       }

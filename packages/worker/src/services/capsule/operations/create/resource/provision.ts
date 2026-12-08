@@ -1,5 +1,5 @@
 import { IncusError } from '../../../../../errors'
-import type { CapsuleRootfsImagePin, CapsuleTables } from '@qiln/core/server'
+import type { CapsuleRootfsImagePin, CapsuleTables, CapsuleVolumeSourcePins } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { CapsuleCreateExecutionState } from '../execution/state'
 import type { CapsuleCreateOperationContext } from '../types'
@@ -36,8 +36,15 @@ export class CapsuleCreateProvisioner<
 > {
   constructor(private readonly dependencies: CapsuleCreateProvisionerDependencies<TDatabase, TTables>) {}
 
-  public verifyRootfs(pin: CapsuleRootfsImagePin): Promise<void> {
-    return this.dependencies.driver.verifyRootfs(pin)
+  /**
+   * Proves every pinned reconstruction source still exists unchanged before any
+   * provider mutation.
+   */
+  public async verifySources(rootfs: CapsuleRootfsImagePin, volumeSources: CapsuleVolumeSourcePins): Promise<void> {
+    await this.dependencies.driver.verifyRootfs(rootfs)
+    for (const source of Object.values(volumeSources)) {
+      await this.dependencies.driver.verifySource(source)
+    }
   }
 
   /**

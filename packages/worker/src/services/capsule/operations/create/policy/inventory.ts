@@ -1,6 +1,6 @@
 import { CapsuleResourceStatus, type CapsuleTables } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
-import { readPins } from '../../../pins'
+import { readPins, readVolumeSources } from '../../../pins'
 import { assertCapsuleResourceInventoryMatches } from '../../../resource/inventory'
 import { createResourceInventoryEntries } from '../resource/plan'
 import type { ProjectService } from '../../../../project'
@@ -38,6 +38,7 @@ export class CapsuleCreateInventoryPolicy {
       memory: capsule.memory,
       blueprintPin: pins.blueprint,
       rootfsImagePin: pins.rootfsImagePin,
+      volumeSources: readVolumeSources(capsule),
     })
   }
 

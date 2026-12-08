@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { CapsuleVolumeSourcePin } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
 import {
   IncusVolumeCreatePayloadSchema,
@@ -9,7 +10,7 @@ import {
   type IncusCustomVolume,
 } from '../schemas/storage'
 import { IncusStorageFilesClient } from './files'
-import { volumeIdentity } from './identity'
+import { snapshotIdentity, volumeIdentity } from './identity'
 import { IncusStorageSnapshotsClient } from './snapshots'
 import type { IIncusTransport } from '../types'
 
@@ -45,27 +46,25 @@ export class IncusStorageClient {
     })
   }
 
+  /**
+   * Copies a pinned snapshot into a new volume of the same pool.
+   */
   public async clone(
     pool: string,
-    volume: string,
     name: string,
+    source: CapsuleVolumeSourcePin,
     config?: Record<string, string>,
-    sourceProject?: string,
-    sourcePool?: string,
-    volumeOnly?: boolean,
   ): Promise<void> {
     const target = volumeIdentity(pool, name)
-    const source = volumeIdentity(sourcePool ?? target.pool, volume)
-    this.warnCrossPool(source.pool, target.pool)
+    const origin = snapshotIdentity(source.pool, source.volume, source.snapshot)
     const rawPayload: IncusVolumeClonePayload = {
       name: target.volume,
       type: 'custom',
       source: {
-        name: source.volume,
+        name: `${origin.sourceVolume}/${origin.snapshotName}`,
         type: 'copy',
-        project: sourceProject,
-        pool: source.pool,
-        volume_only: volumeOnly,
+        pool: origin.pool,
+        project: source.project,
       },
       config,
     }
@@ -104,16 +103,6 @@ export class IncusStorageClient {
     await this.transport.operation(
       `/storage-pools/${encodeURIComponent(identity.pool)}/volumes/custom/${encodeURIComponent(identity.volume)}`,
       'DELETE',
-    )
-  }
-
-  private warnCrossPool(sourcePool: string, targetPool: string): void {
-    if (sourcePool === targetPool) {
-      return
-    }
-    console.warn(
-      `[IncusStorageClient] WARNING: Cross-pool cloning detected from '${sourcePool}' to '${targetPool}'. ` +
-        `This bypasses ZFS Copy-on-Write (CoW) and will trigger a heavy raw block copy (zfs send/recv) across physical drives.`,
     )
   }
 }

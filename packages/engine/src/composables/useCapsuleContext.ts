@@ -7,15 +7,15 @@ import {
   type CapsuleDestroyReceipt,
   type CapsuleEvent,
   type CapsuleOperationIdempotencyKey,
+  type CapsuleSnapshotCreateReceipt,
   type CapsuleStartReceipt,
   type CapsuleStopReceipt,
 } from '@qiln/core/client'
 import type { InjectionKey, Ref } from 'vue'
 import type { TRPCClient } from '@trpc/client'
 import type { EngineRouter } from '../trpc'
-import type { CapsuleOperationSummary, CapsuleSnapshotSummary } from '../types'
 
-export type CapsuleClient = TRPCClient<EngineRouter>['capsules']
+export type CapsuleClient = Pick<TRPCClient<EngineRouter>, 'capsule' | 'snapshot'>
 
 export interface CapsuleEventStreamSubscription {
   unsubscribe: () => void
@@ -28,6 +28,12 @@ export interface CapsuleCreateClientInput {
   idempotencyKey: CapsuleOperationIdempotencyKey
   cpu?: string
   memory?: string
+}
+
+export interface CapsuleForkClientInput {
+  snapshotId: string
+  name: string
+  idempotencyKey: CapsuleOperationIdempotencyKey
 }
 
 /**
@@ -49,8 +55,7 @@ export type CapsuleDestroyInput = CapsuleMutationInput & CapsuleDestroyOptionsIn
 
 export interface ProvideCapsulesOptions {
   client: CapsuleClient
-  onEventStream: (handler: (rawEvent: unknown) => void) => CapsuleEventStreamSubscription
-  onError?: (error: Error) => void
+  subscribe: (handler: (rawEvent: unknown) => void) => CapsuleEventStreamSubscription
 
   /**
    * Fetches and installs authoritative state for the currently selected scope.
@@ -65,6 +70,7 @@ export interface ProvideCapsulesOptions {
    * capsule identity inside this predicate rather than capture an initial ID.
    */
   isEventRelevant?: (event: CapsuleEvent) => boolean
+  onError?: (error: Error) => void
 }
 
 export interface CapsuleContext {
@@ -72,14 +78,16 @@ export interface CapsuleContext {
   refreshing: Readonly<Ref<boolean>>
   refreshError: Readonly<Ref<Error | null>>
 
-  createCapsule: (input: CapsuleCreateClientInput) => Promise<CapsuleCreateReceipt>
-  destroy: (input: CapsuleDestroyInput) => Promise<CapsuleDestroyReceipt>
-  start: (input: CapsuleMutationInput) => Promise<CapsuleStartReceipt>
-  stop: (input: CapsuleMutationInput) => Promise<CapsuleStopReceipt>
-
-  getOperation: (operationId: string) => Promise<CapsuleOperationSummary>
-  listOperations: (capsuleId: string) => Promise<CapsuleOperationSummary[]>
-  listSnapshots: (capsuleId: string) => Promise<CapsuleSnapshotSummary[]>
+  capsule: {
+    create: (input: CapsuleCreateClientInput) => Promise<CapsuleCreateReceipt>
+    fork: (input: CapsuleForkClientInput) => Promise<CapsuleCreateReceipt>
+    start: (input: CapsuleMutationInput) => Promise<CapsuleStartReceipt>
+    stop: (input: CapsuleMutationInput) => Promise<CapsuleStopReceipt>
+    destroy: (input: CapsuleDestroyInput) => Promise<CapsuleDestroyReceipt>
+  }
+  snapshot: {
+    create: (input: CapsuleMutationInput) => Promise<CapsuleSnapshotCreateReceipt>
+  }
 }
 
 const CapsuleContextKey: InjectionKey<CapsuleContext> = Symbol('CapsuleContext')
@@ -220,7 +228,7 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
   onMounted(() => {
     eventStreamActive = true
     try {
-      eventSubscription = options.onEventStream(handleCapsuleEvent)
+      eventSubscription = options.subscribe(handleCapsuleEvent)
     } catch (error: unknown) {
       eventStreamActive = false
       reportBackgroundError(error, 'Failed to subscribe to capsule events.')
@@ -236,18 +244,21 @@ export function provideCapsules(options: ProvideCapsulesOptions): CapsuleContext
     eventSubscription = null
   })
 
+  const { capsule, snapshot } = options.client
   const context: CapsuleContext = {
     refresh,
     refreshing: readonly(refreshing),
     refreshError: readonly(refreshError),
-    createCapsule: input => submitAndRefresh(() => options.client.create.mutate(input)),
-    destroy: input => submitAndRefresh(() => options.client.destroy.mutate(input)),
-    start: input => submitAndRefresh(() => options.client.start.mutate(input)),
-    stop: input => submitAndRefresh(() => options.client.stop.mutate(input)),
-    getOperation: operationId => options.client.operations.get.query({ operationId }),
-    listOperations: capsuleId => options.client.operations.list.query({ capsuleId }),
-    // Client-safe committed summaries only; no capture mutation or provider evidence.
-    listSnapshots: capsuleId => options.client.snapshots.list.query({ capsuleId }),
+    capsule: {
+      create: input => submitAndRefresh(() => capsule.create.mutate(input)),
+      fork: input => submitAndRefresh(() => capsule.fork.mutate(input)),
+      start: input => submitAndRefresh(() => capsule.start.mutate(input)),
+      stop: input => submitAndRefresh(() => capsule.stop.mutate(input)),
+      destroy: input => submitAndRefresh(() => capsule.destroy.mutate(input)),
+    },
+    snapshot: {
+      create: input => submitAndRefresh(() => snapshot.create.mutate(input)),
+    },
   }
 
   provide(CapsuleContextKey, context)

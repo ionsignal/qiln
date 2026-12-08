@@ -39,12 +39,20 @@ export const CapsuleBlueprintBaseVolumeSchema = z.object({
   shifted: z.boolean().default(true),
 })
 
-// TODO(capsule-seed-pin): Replace this mutable seed selector with an immutable provider snapshot pin.
+/**
+ * Clones a seed snapshot from the default project. Create acceptance pins the
+ * exact snapshot identity, so later reconstruction never resolves this name
+ * again.
+ */
 export const CapsuleBlueprintCloneVolumeSchema = CapsuleBlueprintBaseVolumeSchema.extend({
   type: z.literal('clone'),
-  versioned: z.literal(true),
   pool: z.string().trim().min(1),
-  source_volume: z.string().trim().min(1),
+  source: z
+    .object({
+      volume: z.string().trim().min(1),
+      snapshot: z.string().trim().min(1),
+    })
+    .strict(),
 }).strict()
 
 export const CapsuleBlueprintEmptyVolumeSchema = CapsuleBlueprintBaseVolumeSchema.extend({
@@ -113,3 +121,19 @@ export type CapsuleBlueprintBindMountVolume = z.infer<typeof CapsuleBlueprintBin
 export type CapsuleBlueprintVolumeDefinition = z.infer<typeof CapsuleBlueprintVolumeDefinitionSchema>
 export type CapsuleBlueprintFileDefinition = z.infer<typeof CapsuleBlueprintFileDefinitionSchema>
 export type CapsuleBlueprintRuntime = z.infer<typeof CapsuleBlueprintRuntimeSchema>
+export type CapsuleBlueprintManagedVolume = CapsuleBlueprintCloneVolume | CapsuleBlueprintEmptyVolume
+
+/**
+ * Managed volumes are Qiln-created provider volumes. Bind mounts are external
+ * host configuration.
+ */
+export function isManagedVolume(volume: CapsuleBlueprintVolumeDefinition): volume is CapsuleBlueprintManagedVolume {
+  return volume.type !== 'bind'
+}
+
+/**
+ * Versioned volumes are captured by Create Snapshot and restored by fork.
+ */
+export function isVersionedVolume(volume: CapsuleBlueprintManagedVolume): boolean {
+  return volume.type === 'clone' || volume.versioned
+}

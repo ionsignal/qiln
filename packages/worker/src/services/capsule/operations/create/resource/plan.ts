@@ -1,4 +1,9 @@
-import { verifyCapsuleBlueprintPin, CapsuleResourceCleanupPolicy, CapsuleResourceType } from '@qiln/core/server'
+import {
+  verifyCapsuleBlueprintPin,
+  isVersionedVolume,
+  CapsuleResourceCleanupPolicy,
+  CapsuleResourceType,
+} from '@qiln/core/server'
 import { interpolate } from '../../../../../utils/template'
 import {
   bindMountResourceKey,
@@ -26,8 +31,6 @@ import type {
   CapsuleCreateVolumeResource,
 } from './types'
 import type { IncusDeviceMap } from '../../../../../incus/client'
-
-const SOURCE_PROJECT = 'default'
 
 /**
  * Maps a deterministic create plan into the immutable resource identity set
@@ -58,11 +61,12 @@ export function createResourceInventoryEntries(
  *
  * `rootfsImagePin` is immutable create-time reconstruction authority. The
  * Blueprint alias remains audit evidence only and must not be resolved during
- * provider execution.
+ * provider execution. `volumeSources` likewise decides which managed volumes
+ * are cloned from a pinned snapshot; every other managed volume starts empty.
  */
 export class CapsuleCreateResourcePlanner {
   public plan(input: CapsuleCreateResourcePlanInput): CapsuleCreateResourcePlan {
-    const { namespace, capsuleId, name, cpu, memory, rootfsImagePin } = input
+    const { namespace, capsuleId, name, cpu, memory, rootfsImagePin, volumeSources } = input
     // Reuse the verified immutable Blueprint pin before resolving any
     // provisioning target. Clone, non-versioned, and bind paths must never
     // become planned writes.
@@ -103,22 +107,27 @@ export class CapsuleCreateResourcePlanner {
         })
         continue
       }
+      const source = volumeSources[volume.name] ?? null
+      if (volume.type === 'clone' && source === null) {
+        throw new IncusError(`Clone volume '${volume.name}' has no pinned source.`, 'VALIDATION_ERROR', {
+          volumeName: volume.name,
+        })
+      }
+      const versioned = isVersionedVolume(volume)
       const config: Record<string, string> = {}
       if (volume.shifted) {
         config['security.shifted'] = 'true'
       }
       volumes.push({
         kind: 'volume',
-        volumeType: volume.type,
-        versioned: volume.versioned,
+        versioned,
         deviceName: volume.name,
         pool: volume.pool,
         volumeName,
         mountPath: volume.mount_path,
         readonly: volume.readonly,
         shifted: volume.shifted,
-        sourceVolume: volume.type === 'clone' ? volume.source_volume : null,
-        sourceProject: volume.type === 'clone' ? SOURCE_PROJECT : undefined,
+        source,
         config,
         resourceType: CapsuleResourceType.ZFS_VOLUME,
         resourceKey: volumeResourceKey(namespace, volume.pool, volumeName),
@@ -129,9 +138,8 @@ export class CapsuleCreateResourcePlanner {
           pool: volume.pool,
           volumeName,
           mountPath: volume.mount_path,
-          sourceVolume: volume.type === 'clone' ? volume.source_volume : null,
-          volumeType: volume.type,
-          versioned: volume.versioned,
+          versioned,
+          source,
         },
       })
       dynamicDevices[volume.name] = {
@@ -204,6 +212,7 @@ export class CapsuleCreateResourcePlanner {
         cpu,
         memory,
         attachedVolumes,
+        clonedVolumes: new Set(volumes.filter(volume => volume.source !== null).map(volume => volume.volumeName)),
       }),
       attachedVolumes,
     }
@@ -219,6 +228,7 @@ export class CapsuleCreateResourcePlanner {
       cpu: string
       memory: string
       attachedVolumes: AttachedVolume[]
+      clonedVolumes: ReadonlySet<string>
     },
   ): CapsuleCreateProvisioningFileResource[] {
     const interpolationContext = {
@@ -232,29 +242,36 @@ export class CapsuleCreateResourcePlanner {
       },
     }
 
-    return blueprint.provisioning.files.map(file => {
+    return blueprint.provisioning.files.flatMap((file): CapsuleCreateProvisioningFileResource[] => {
       const target = resolveFileTarget(file.path, input.attachedVolumes)
+
+      // A cloned volume already holds its content; provisioning must not overwrite it.
+      if (target.target === 'volume' && input.clonedVolumes.has(target.volumeName)) {
+        return []
+      }
 
       this.assertWritableProvisioningTarget(file.path, target, input.attachedVolumes)
 
       const content = file.content === undefined ? '' : interpolate(file.content, interpolationContext)
-      return {
-        kind: 'provisioningFile',
-        path: file.path,
-        content,
-        target,
-        options: {
-          uid: file.uid,
-          gid: file.gid,
-          mode: file.mode,
-          type: file.type,
+      return [
+        {
+          kind: 'provisioningFile',
+          path: file.path,
+          content,
+          target,
+          options: {
+            uid: file.uid,
+            gid: file.gid,
+            mode: file.mode,
+            type: file.type,
+          },
+          resourceType: CapsuleResourceType.PROVISIONING_FILE,
+          resourceKey: provisioningFileResourceKey(input.namespace, input.instanceName, file.path, target),
+          blueprintVolumeName: null,
+          cleanupPolicy: CapsuleResourceCleanupPolicy.DELETE_WITH_CAPSULE,
+          metadata: createProvisioningFileResourceMetadata(input.namespace, input.instanceName, file.path, target),
         },
-        resourceType: CapsuleResourceType.PROVISIONING_FILE,
-        resourceKey: provisioningFileResourceKey(input.namespace, input.instanceName, file.path, target),
-        blueprintVolumeName: null,
-        cleanupPolicy: CapsuleResourceCleanupPolicy.DELETE_WITH_CAPSULE,
-        metadata: createProvisioningFileResourceMetadata(input.namespace, input.instanceName, file.path, target),
-      }
+      ]
     })
   }
 

@@ -12,6 +12,7 @@ import { CapsuleCreateProvisioner } from '../operations/create/resource/provisio
 import { CapsuleCreateResourceStore } from '../operations/create/resource/store'
 import { CapsuleCreateSubmissionService } from '../operations/create/submission'
 import { CapsuleResourceDriver } from '../resource/driver'
+import { CapsuleSnapshotStore } from '../snapshot/store'
 import type { OperationSupervisor } from '../../../coordination/supervisor'
 import type { IncusClient } from '../../../incus/client/index'
 import type { ProjectService } from '../../project'
@@ -46,7 +47,7 @@ export interface ComposedCapsuleCreateCapability<
 }
 
 /**
- * Composes the create operation vertical slice.
+ * Composes the create operation vertical slice, which also serves fork.
  *
  * Construction performs no SQL, provider mutation, operation scheduling, event
  * publication, or command registration.
@@ -83,15 +84,17 @@ export function composeCapsuleCreateCapability<TDatabase extends PostgresJsDatab
     operationEvents: options.operationEvents,
     stateEvents: options.stateEvents,
   })
-  const submission = new CapsuleCreateSubmissionService(
+  const submission = new CapsuleCreateSubmissionService({
     repository,
     executor,
-    options.supervisor,
-    options.blueprints,
-    options.incus.images,
-    options.operationEvents,
-    options.stateEvents,
-  )
+    supervisor: options.supervisor,
+    blueprints: options.blueprints,
+    images: options.incus.images,
+    driver,
+    snapshots: new CapsuleSnapshotStore(options.persistence),
+    operationEvents: options.operationEvents,
+    stateEvents: options.stateEvents,
+  })
   const abandonment = new CapsuleCreateAbandonmentHandler({
     repository,
     operationEvents: options.operationEvents,

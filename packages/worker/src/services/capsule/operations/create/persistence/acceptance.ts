@@ -1,3 +1,4 @@
+import { and, eq, isNull } from 'drizzle-orm'
 import {
   CapsuleOperationStatus,
   CapsuleOperationType,
@@ -5,14 +6,33 @@ import {
   type CapsuleOperationRequestHash,
   type CapsulePersistence,
   type CapsuleTables,
+  type CapsuleTransaction,
 } from '@qiln/core/server'
 import { IncusError, isUniqueConstraintViolation } from '../../../../../errors'
-import { lockOperation } from '../../../locks'
+import { lockCapsule, lockOperation } from '../../../locks'
 import { assertOperationReplayIdentity } from '../../shared'
 import { toCreateAcceptanceResult } from './result'
 import type { CapsuleOperationReader } from '../../shared'
-import type { CapsuleCreateAcceptanceInput, CapsuleCreateAcceptanceResult } from '../types'
+import type {
+  CapsuleCreateAcceptanceInput,
+  CapsuleCreateAcceptanceResult,
+  CapsuleForkAcceptanceInput,
+} from '../types'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+
+type AdmissionIdentity = Pick<
+  CapsuleCreateAcceptanceInput,
+  'ownerId' | 'actor' | 'name' | 'idempotencyKey' | 'requestHash'
+>
+
+/**
+ * The immutable create input of the new capsule. A fork additionally records
+ * the snapshot it originates from.
+ */
+type ResolvedCapsuleInput = Pick<
+  CapsuleCreateAcceptanceInput,
+  'cpu' | 'memory' | 'blueprintPin' | 'rootfsImagePin' | 'volumeSources'
+> & { originSnapshotId?: string }
 
 /**
  * Owns actor-bound replay and atomic create acceptance.
@@ -63,28 +83,45 @@ export class CapsuleCreateAcceptance<
     })
   }
 
+  public accept(input: CapsuleCreateAcceptanceInput): Promise<CapsuleCreateAcceptanceResult> {
+    return this.admit(input, async () => input)
+  }
+
+  /**
+   * Accepts a create whose inputs are inherited from the source capsule of a
+   * committed snapshot.
+   */
+  public acceptFork(input: CapsuleForkAcceptanceInput): Promise<CapsuleCreateAcceptanceResult> {
+    return this.admit(input, tx => this.lockForkSource(tx, input))
+  }
+
   /**
    * The capsule row carries the immutable create input, so identity, pins, and
    * the accepted operation commit together before any provider work.
    */
-  public async accept(input: CapsuleCreateAcceptanceInput): Promise<CapsuleCreateAcceptanceResult> {
-    const replay = await this.findReplay(input.ownerId, input.actor, input.idempotencyKey, input.requestHash)
+  private async admit(
+    identity: AdmissionIdentity,
+    resolve: (tx: CapsuleTransaction<TDatabase>) => Promise<ResolvedCapsuleInput>,
+  ): Promise<CapsuleCreateAcceptanceResult> {
+    const replay = await this.findReplay(identity.ownerId, identity.actor, identity.idempotencyKey, identity.requestHash)
     if (replay) {
       return replay
     }
-    const { capsules, capsuleOperations } = this.persistence.tables
+    const { capsules, capsuleOperations, capsuleForks } = this.persistence.tables
     try {
       return await this.persistence.db.transaction(async tx => {
+        const { cpu, memory, blueprintPin, rootfsImagePin, volumeSources, originSnapshotId } = await resolve(tx)
         const [capsule] = await tx
           .insert(capsules)
           .values({
-            ownerId: input.ownerId,
-            name: input.name,
+            ownerId: identity.ownerId,
+            name: identity.name,
             lifecycleStatus: 'provisioning',
-            cpu: input.cpu,
-            memory: input.memory,
-            blueprintPin: input.blueprintPin,
-            rootfsImagePin: input.rootfsImagePin,
+            cpu,
+            memory,
+            blueprintPin,
+            rootfsImagePin,
+            volumeSources,
           })
           .returning()
         if (!capsule) {
@@ -93,18 +130,21 @@ export class CapsuleCreateAcceptance<
         const [operation] = await tx
           .insert(capsuleOperations)
           .values({
-            ownerId: input.ownerId,
-            actorType: input.actor.type,
-            actorId: input.actor.id,
+            ownerId: identity.ownerId,
+            actorType: identity.actor.type,
+            actorId: identity.actor.id,
             capsuleId: capsule.id,
             type: CapsuleOperationType.CREATE,
             status: CapsuleOperationStatus.ACCEPTED,
-            idempotencyKey: input.idempotencyKey,
-            requestHash: input.requestHash,
+            idempotencyKey: identity.idempotencyKey,
+            requestHash: identity.requestHash,
           })
           .returning()
         if (!operation) {
           throw new IncusError('Failed to accept the durable capsule create operation.', 'API_ERROR')
+        }
+        if (originSnapshotId !== undefined) {
+          await tx.insert(capsuleForks).values({ capsuleId: capsule.id, originSnapshotId })
         }
         return toCreateAcceptanceResult(operation, capsule, true)
       })
@@ -114,14 +154,55 @@ export class CapsuleCreateAcceptance<
       }
       // A concurrent request may have committed the same idempotency key after
       // the preflight lookup. Reloading is the race-safe half of the protocol.
-      const racedReplay = await this.findReplay(input.ownerId, input.actor, input.idempotencyKey, input.requestHash)
+      const racedReplay = await this.findReplay(
+        identity.ownerId,
+        identity.actor,
+        identity.idempotencyKey,
+        identity.requestHash,
+      )
       if (racedReplay) {
         return racedReplay
       }
-      throw new IncusError(`Capsule name '${input.name}' conflicts with existing durable state.`, 'CONFLICT', {
-        ownerId: input.ownerId,
-        name: input.name,
+      throw new IncusError(`Capsule name '${identity.name}' conflicts with existing durable state.`, 'CONFLICT', {
+        ownerId: identity.ownerId,
+        name: identity.name,
       })
+    }
+  }
+
+  /**
+   * Destroy accepts under the same capsule lock and retires snapshots after it,
+   * so a fork cannot originate from a capsule that is being destroyed.
+   */
+  private async lockForkSource(
+    tx: CapsuleTransaction<TDatabase>,
+    input: CapsuleForkAcceptanceInput,
+  ): Promise<ResolvedCapsuleInput> {
+    const { capsuleSnapshots } = this.persistence.tables
+    const source = await lockCapsule<TDatabase>(tx, this.persistence.tables, input.ownerId, input.sourceCapsuleId)
+    const [snapshot] = await tx
+      .select({ id: capsuleSnapshots.id })
+      .from(capsuleSnapshots)
+      .where(
+        and(
+          eq(capsuleSnapshots.id, input.snapshotId),
+          eq(capsuleSnapshots.capsuleId, source.id),
+          isNull(capsuleSnapshots.retiredAt),
+        ),
+      )
+      .limit(1)
+    if (!snapshot || source.lifecycleStatus !== 'active') {
+      throw new IncusError('Fork source snapshot is no longer available.', 'CONFLICT', {
+        snapshotId: input.snapshotId,
+      })
+    }
+    return {
+      cpu: source.cpu,
+      memory: source.memory,
+      blueprintPin: source.blueprintPin,
+      rootfsImagePin: source.rootfsImagePin,
+      volumeSources: input.volumeSources,
+      originSnapshotId: snapshot.id,
     }
   }
 }

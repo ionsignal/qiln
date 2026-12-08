@@ -1,6 +1,7 @@
 import {
   CapsuleResourceInventoryDigestSchema,
   digestCanonicalJsonValue,
+  isVersionedVolume,
   type CapsuleTables,
 } from '@qiln/core/server'
 import { IncusError } from '../../../../errors'
@@ -121,6 +122,7 @@ export class VersionedVolumeSnapshotPlanner {
         }
         continue
       }
+      const versioned = isVersionedVolume(volume)
       const metadata = parseVolumeResourceMetadata(resource.metadata)
       if (
         resource.resourceType !== 'zfs_volume' ||
@@ -128,13 +130,13 @@ export class VersionedVolumeSnapshotPlanner {
         metadata.namespace !== project ||
         metadata.pool !== volume.pool ||
         metadata.mountPath !== volume.mount_path ||
-        metadata.versioned !== volume.versioned ||
+        metadata.versioned !== versioned ||
         resource.resourceKey !== volumeResourceKey(project, metadata.pool, metadata.volumeName)
       ) {
         conflict(operationId, 'Capsule managed-volume identity disagrees with the pinned Blueprint.')
       }
-      if (!volume.versioned) {
-        if (metadata.volumeType !== 'empty' || metadata.sourceVolume !== null) {
+      if (!versioned) {
+        if (metadata.source !== null) {
           conflict(operationId, 'Non-versioned storage must originate from a fresh empty volume.')
         }
         continue

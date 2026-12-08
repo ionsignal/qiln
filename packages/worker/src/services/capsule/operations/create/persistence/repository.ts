@@ -7,6 +7,7 @@ import type {
   CapsuleCreateFailureInput,
   CapsuleCreateAcceptanceResult,
   CapsuleCreateTerminalResult,
+  CapsuleForkAcceptanceInput,
 } from '../types'
 import type { CapsuleCreateAcceptance } from './acceptance'
 import type { CapsuleCreateClassification } from './classification'
@@ -47,6 +48,10 @@ export class CapsuleCreateRepository<
 
   public accept(input: CapsuleCreateAcceptanceInput): Promise<CapsuleCreateAcceptanceResult> {
     return this.capabilities.acceptance.accept(input)
+  }
+
+  public acceptFork(input: CapsuleForkAcceptanceInput): Promise<CapsuleCreateAcceptanceResult> {
+    return this.capabilities.acceptance.acceptFork(input)
   }
 
   public loadExecution(operationId: string): Promise<CapsuleCreateExecutionInput> {

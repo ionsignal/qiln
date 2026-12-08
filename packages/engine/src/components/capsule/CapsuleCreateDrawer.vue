@@ -40,20 +40,15 @@
   import { computed, ref, watch } from 'vue'
   import { NButton, NDrawer, NDrawerContent, NForm, NFormItem, NInput, NSelect, NSlider, useMessage } from 'naive-ui'
   import { isTRPCClientError } from '@trpc/client'
-  import { type CapsuleBlueprintManifestItem, type CapsuleOperationIdempotencyKey } from '@qiln/core/client'
-  import { useCapsuleContext } from '../../composables/useCapsules'
-  import { createIdempotencyKey } from '../../utils/idempotency'
+  import type { CapsuleBlueprintManifestItem } from '@qiln/core/client'
+  import { useCapsuleContext } from '../../composables/useCapsuleContext'
+  import { useOperationIntent } from '../../composables/useOperationIntent'
 
   interface CapsuleCreateForm {
     name: string
     blueprintName: string
     cpu: number
     memory: number
-  }
-
-  interface PendingSubmission {
-    fingerprint: string
-    idempotencyKey: CapsuleOperationIdempotencyKey
   }
 
   const props = defineProps<{
@@ -67,9 +62,9 @@
   }>()
 
   const message = useMessage()
-  const { createCapsule } = useCapsuleContext()
+  const { capsule } = useCapsuleContext()
+  const intent = useOperationIntent()
   const isSubmitting = ref(false)
-  const pendingSubmission = ref<PendingSubmission | null>(null)
   const form = ref<CapsuleCreateForm>(createInitialForm())
 
   const blueprintOptions = computed(() => {
@@ -86,13 +81,12 @@
   watch(
     () => props.show,
     show => {
+      intent.clear()
       if (show) {
         form.value = createInitialForm()
-        pendingSubmission.value = null
-        return
+      } else {
+        isSubmitting.value = false
       }
-      isSubmitting.value = false
-      pendingSubmission.value = null
     },
   )
 
@@ -101,7 +95,6 @@
     () => {
       if (props.show && !selectedBlueprint.value) {
         form.value.blueprintName = resolveInitialBlueprint()
-        pendingSubmission.value = null
       }
     },
   )
@@ -123,21 +116,6 @@
       return props.preselectedBlueprint
     }
     return props.blueprints[0]?.name ?? ''
-  }
-
-  function resolveOperationIdempotencyKey(fingerprint: string): CapsuleOperationIdempotencyKey | null {
-    if (pendingSubmission.value?.fingerprint === fingerprint) {
-      return pendingSubmission.value.idempotencyKey
-    }
-    const idempotencyKey = createIdempotencyKey()
-    if (!idempotencyKey) {
-      return null
-    }
-    pendingSubmission.value = {
-      fingerprint,
-      idempotencyKey,
-    }
-    return idempotencyKey
   }
 
   function handleUpdateShow(value: boolean): void {
@@ -165,19 +143,18 @@
       cpu: form.value.cpu.toString(),
       memory: `${form.value.memory}GB`,
     }
-    const fingerprint = JSON.stringify(request)
-    const idempotencyKey = resolveOperationIdempotencyKey(fingerprint)
-    if (!idempotencyKey) {
+    const idempotencyKey = intent.keyFor(JSON.stringify(request))
+    if (idempotencyKey === null) {
       message.error('Failed to generate a capsule operation idempotency key. Please retry in a modern browser.')
       return
     }
     isSubmitting.value = true
     try {
-      await createCapsule({
+      await capsule.create({
         ...request,
         idempotencyKey,
       })
-      pendingSubmission.value = null
+      intent.clear()
       message.success('Capsule creation accepted.')
       emit('update:show', false)
     } catch (error: unknown) {

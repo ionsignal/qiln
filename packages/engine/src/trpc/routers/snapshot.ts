@@ -4,29 +4,25 @@ import {
   CapsuleSnapshotListOutputSchema,
   CapsuleSnapshotsListInputSchema,
 } from '@qiln/core/server'
-import { protectedProcedure, router } from '../../init'
-import { createUserMutationIdentity } from '../../identity'
-import { handleEngineError } from '../../utils'
+import { protectedProcedure, router } from '../init'
+import { createUserMutationIdentity } from '../identity'
+import { handleEngineError } from '../utils'
 
 /**
- * Client boundary for committed capsule snapshot history and Create Snapshot
+ * Client boundary for committed snapshot history and Create Snapshot
  * submission.
  *
  * Owner identity and operation actor provenance are derived from authenticated
- * tRPC context. Browser input cannot select provider identities, restoration
- * pins, or weaken Worker-owned snapshot fences.
- *
- * Create returns a durable operation receipt. Clients must refetch
- * authoritative operation, capsule, and committed snapshot state after
- * receiving invalidation events or reconnecting.
+ * tRPC context. Create returns a durable operation receipt, so clients must
+ * refetch authoritative state after invalidation events or reconnecting.
  */
-export const capsuleSnapshotsRouter = router({
+export const snapshotRouter = router({
   list: protectedProcedure
     .input(CapsuleSnapshotsListInputSchema.omit({ target: true }))
     .output(CapsuleSnapshotListOutputSchema)
     .query(async ({ ctx, input }) => {
       try {
-        return await ctx.engine.capsuleSnapshots.list(ctx.user.id, input.capsuleId)
+        return await ctx.engine.snapshot.list(ctx.user.id, input.capsuleId)
       } catch (error: unknown) {
         handleEngineError(error)
       }
@@ -37,8 +33,7 @@ export const capsuleSnapshotsRouter = router({
     .output(CapsuleSnapshotCreateOutputSchema)
     .mutation(async ({ ctx, input }) => {
       try {
-        const identity = createUserMutationIdentity(ctx.user)
-        return await ctx.engine.capsuleSnapshots.create(identity, input)
+        return await ctx.engine.snapshot.create(createUserMutationIdentity(ctx.user), input)
       } catch (error: unknown) {
         handleEngineError(error)
       }

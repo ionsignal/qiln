@@ -45,6 +45,8 @@ export interface CapsuleCreateExecutorDependencies<
  *
  * The executor receives only the operation ID. It reloads the complete
  * immutable execution input from PostgreSQL before claiming the operation.
+ * Seed creates and forks share this workflow; they differ only in the volume
+ * source pins accepted with the capsule.
  *
  * The workflow remains explicit here. The injected provisioner owns focused
  * per-resource mechanics but cannot reorder, skip, resume, retry, or
@@ -141,6 +143,7 @@ export class CapsuleCreateExecutor<
             memory: input.memory,
             blueprintPin: input.blueprintPin,
             rootfsImagePin: input.rootfsImagePin,
+            volumeSources: input.volumeSources,
           }),
       )
 
@@ -154,13 +157,14 @@ export class CapsuleCreateExecutor<
       )
 
       await runStep(
-        CapsuleCreateStepKey.VERIFY_ROOTFS_IMAGE,
+        CapsuleCreateStepKey.VERIFY_SOURCES,
         {
           provider: input.rootfsImagePin.provider,
           project: input.rootfsImagePin.project,
           fingerprint: input.rootfsImagePin.fingerprint,
+          volumeSourceCount: Object.keys(input.volumeSources).length,
         },
-        () => this.dependencies.provisioner.verifyRootfs(input.rootfsImagePin),
+        () => this.dependencies.provisioner.verifySources(input.rootfsImagePin, input.volumeSources),
       )
 
       state.phase = CapsuleCreatePhase.COMMIT_PROVIDER_INTENT_FENCE

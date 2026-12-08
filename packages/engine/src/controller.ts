@@ -1,9 +1,8 @@
 import { CapsuleNatsChannel } from '@qiln/core/server'
 import { CapsuleEventHub } from './events/capsule'
-import { CapsuleBlueprintService } from './services/blueprints'
-import { CapsuleOperationsService } from './services/capsule/operations'
-import { CapsuleReadService } from './services/capsule/read'
-import { CapsuleSnapshotsService } from './services/capsule/snapshots'
+import { BlueprintService } from './services/blueprint'
+import { CapsuleService } from './services/capsule'
+import { SnapshotService } from './services/snapshot'
 import type { EnginePersistence } from './persistence'
 import type { EngineConfig } from './types'
 
@@ -13,10 +12,9 @@ const CHANNEL_LOGGER_PREFIX = `${LOGGER_PREFIX} CapsuleChannel`
 export class QilnEngineController {
   public readonly events: CapsuleEventHub
   public readonly channel: CapsuleNatsChannel
-  public readonly blueprints: CapsuleBlueprintService
-  public readonly capsuleOperations: CapsuleOperationsService
-  public readonly capsuleRead: CapsuleReadService
-  public readonly capsuleSnapshots: CapsuleSnapshotsService
+  public readonly blueprint: BlueprintService
+  public readonly capsule: CapsuleService
+  public readonly snapshot: SnapshotService
 
   private started = false
   private starting: Promise<void> | null = null
@@ -27,10 +25,9 @@ export class QilnEngineController {
       loggerPrefix: CHANNEL_LOGGER_PREFIX,
     })
     this.events = new CapsuleEventHub(this.channel)
-    this.blueprints = new CapsuleBlueprintService(this.channel)
-    this.capsuleOperations = new CapsuleOperationsService(persistence, this.channel)
-    this.capsuleRead = new CapsuleReadService(this.channel)
-    this.capsuleSnapshots = new CapsuleSnapshotsService(persistence, this.channel)
+    this.blueprint = new BlueprintService(this.channel)
+    this.capsule = new CapsuleService(this.channel)
+    this.snapshot = new SnapshotService(persistence, this.channel)
   }
 
   public async start(): Promise<void> {

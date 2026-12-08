@@ -49,6 +49,7 @@ export const {
   capsuleResources,
   capsulePreviews,
   capsuleSnapshots,
+  capsuleForks,
   capsuleSnapshotResourceReferences,
   capsuleSnapshotCreateResources,
 } = capsuleTables

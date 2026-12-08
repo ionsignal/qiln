@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, notInArray } from 'drizzle-orm'
 import {
   CapsuleDestroyReceiptSchema,
   CapsuleOperationType,
@@ -73,6 +73,7 @@ export class DestroyCapsuleOperationRepository<
         if (capsule.lifecycleStatus === 'destroyed' || capsule.destroyedAt !== null) {
           throw new IncusError('Destroyed capsules cannot be destroyed again.', 'CONFLICT')
         }
+        await this.assertNoLiveForks(tx, capsule.id)
         if (!input.force) {
           if (capsule.lifecycleStatus !== 'active' || capsule.runtimeStatus !== 'offline') {
             throw new IncusError('Normal destroy requires an active, offline capsule.', 'CONFLICT')
@@ -408,6 +409,33 @@ export class DestroyCapsuleOperationRepository<
       }
       return this.terminal({ operation, capsule })
     })
+  }
+
+  /**
+   * A fork clones from this capsule's snapshot volumes, so those snapshots must
+   * outlive every live fork, for normal and force destroy alike. Fork admission
+   * takes the same capsule lock, which serializes it with this check.
+   */
+  private async assertNoLiveForks(tx: CapsuleTransaction<TDatabase>, capsuleId: string): Promise<void> {
+    const { capsuleForks, capsuleSnapshots, capsules } = this.persistence.tables
+    const [fork] = await tx
+      .select({ id: capsules.id })
+      .from(capsuleForks)
+      .innerJoin(capsuleSnapshots, eq(capsuleSnapshots.id, capsuleForks.originSnapshotId))
+      .innerJoin(capsules, eq(capsules.id, capsuleForks.capsuleId))
+      .where(
+        and(
+          eq(capsuleSnapshots.capsuleId, capsuleId),
+          notInArray(capsules.lifecycleStatus, ['destroyed', 'creation_failed']),
+        ),
+      )
+      .limit(1)
+    if (fork) {
+      throw new IncusError('Capsule snapshots have live forks. Destroy the forks first.', 'CONFLICT', {
+        capsuleId,
+        forkCapsuleId: fork.id,
+      })
+    }
   }
 
   private assertAccessRevoked({ plan }: DestroyTargetState): void {

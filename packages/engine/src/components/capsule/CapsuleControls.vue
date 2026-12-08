@@ -57,19 +57,13 @@
   import { NButton, NFlex, NPopconfirm, NText, NTooltip, useMessage } from 'naive-ui'
   import { isTRPCClientError } from '@trpc/client'
   import { mdiPlay, mdiStop } from '@mdi/js'
-  import type { CapsuleCurrentOperation, CapsuleOperationIdempotencyKey, CapsuleState } from '@qiln/core/client'
-  import { useCapsuleContext } from '../../composables/useCapsules'
-  import { createIdempotencyKey } from '../../utils/idempotency'
+  import type { CapsuleCurrentOperation, CapsuleState } from '@qiln/core/client'
+  import { useCapsuleContext } from '../../composables/useCapsuleContext'
+  import { useOperationIntent } from '../../composables/useOperationIntent'
   import { Icon } from '../Icon'
-  import { operationLabels, operationStates, runtimeStates } from './state'
+  import { operationLabels, operationStates, runtimeStates } from './presentation'
 
   type RuntimeAction = 'start' | 'stop'
-
-  interface PendingIntent {
-    action: RuntimeAction
-    capsuleId: string
-    idempotencyKey: CapsuleOperationIdempotencyKey
-  }
 
   const props = defineProps<{
     capsule: CapsuleState
@@ -77,10 +71,11 @@
   }>()
 
   const message = useMessage()
-  const capsules = useCapsuleContext()
-  const { refreshing, refreshError } = capsules
+  // Not named `capsule`, which would shadow the prop in the template.
+  const context = useCapsuleContext()
+  const { refreshing, refreshError } = context
+  const intent = useOperationIntent()
   const submitting = ref<RuntimeAction | null>(null)
-  const pendingIntent = ref<PendingIntent | null>(null)
 
   // Runtime status is non-null only while the capsule is active.
   const controlsAvailable = computed(
@@ -125,37 +120,20 @@
     return ''
   })
 
-  function resolveIntent(action: RuntimeAction): PendingIntent | null {
-    const capsuleId = props.capsule.capsuleId
-    const pending = pendingIntent.value
-    if (pending?.action === action && pending.capsuleId === capsuleId) {
-      return pending
-    }
-    const idempotencyKey = createIdempotencyKey()
-    if (idempotencyKey === null) {
-      return null
-    }
-    const intent: PendingIntent = { action, capsuleId, idempotencyKey }
-    pendingIntent.value = intent
-    return intent
-  }
-
   async function submit(action: RuntimeAction): Promise<boolean> {
     if (action === 'start' ? !canStart.value : !canStop.value) {
       return false
     }
-    const intent = resolveIntent(action)
-    if (intent === null) {
+    const capsuleId = props.capsule.capsuleId
+    const idempotencyKey = intent.keyFor(`${action}:${capsuleId}`)
+    if (idempotencyKey === null) {
       message.error('Unable to generate an operation key. Use a modern browser in a secure context.')
       return false
     }
     submitting.value = action
     try {
-      const receipt = await capsules[action]({
-        capsuleId: intent.capsuleId,
-        idempotencyKey: intent.idempotencyKey,
-      })
-      pendingIntent.value = null
+      const receipt = await context.capsule[action]({ capsuleId, idempotencyKey })
+      intent.clear()
       const label = operationLabels[receipt.operationType]
       if (receipt.operationStatus === 'failed' || receipt.operationStatus === 'cleanup_required') {
         message.warning(`${label}: ${operationStates[receipt.operationStatus].label.toLowerCase()}.`)

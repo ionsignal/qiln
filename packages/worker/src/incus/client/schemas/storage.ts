@@ -18,21 +18,26 @@ export const IncusCustomVolumeSchema = z
 
 /**
  * Metadata for one explicitly addressed custom-volume snapshot.
+ *
+ * `created_at` is the identity evidence a volume source pin records.
  */
 export const IncusCustomVolumeSnapshotSchema = z
   .object({
     name: z.string().min(1),
+    created_at: z.string().min(1),
     config: IncusVolumeConfigSchema,
   })
   .loose()
 
+/**
+ * Copy source for a snapshot clone. `name` is `<volume>/<snapshot>`.
+ */
 export const IncusVolumeSourceSchema = z
   .object({
     name: z.string(),
     type: z.literal('copy'),
     pool: z.string(),
-    volume_only: z.boolean().optional(),
-    project: z.string().optional(),
+    project: z.string(),
   })
   .strict()
 

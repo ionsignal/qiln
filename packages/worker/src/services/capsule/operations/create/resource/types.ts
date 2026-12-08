@@ -4,6 +4,8 @@ import type {
   CapsuleResourceCleanupPolicyValue,
   CapsuleResourceTypeValue,
   CapsuleRootfsImagePin,
+  CapsuleVolumeSourcePin,
+  CapsuleVolumeSourcePins,
 } from '@qiln/core/server'
 import type { IncusDeviceMap } from '../../../../../incus/client'
 import type { IncusFilePushOptions } from '../../../../../incus/client/types'
@@ -44,7 +46,6 @@ export interface CapsuleCreateBindMountResource extends CapsuleCreatePlannedReso
 
 export interface CapsuleCreateVolumeResource extends CapsuleCreatePlannedResource {
   kind: 'volume'
-  volumeType: 'empty' | 'clone'
   versioned: boolean
   deviceName: string
   pool: string
@@ -52,8 +53,7 @@ export interface CapsuleCreateVolumeResource extends CapsuleCreatePlannedResourc
   mountPath: string
   readonly: boolean
   shifted: boolean
-  sourceVolume: string | null
-  sourceProject?: string
+  source: CapsuleVolumeSourcePin | null
   config: Record<string, string>
 }
 
@@ -90,4 +90,5 @@ export interface CapsuleCreateResourcePlanInput {
   memory: string
   blueprintPin: CapsuleBlueprintPin
   rootfsImagePin: CapsuleRootfsImagePin
+  volumeSources: CapsuleVolumeSourcePins
 }

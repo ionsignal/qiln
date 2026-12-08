@@ -8,9 +8,10 @@ provisioning:
   volumes:
     - name: app
       type: clone
-      versioned: true
       pool: is-nvme-pool
-      source_volume: qiln-comfyui-dev
+      source:
+        volume: qiln-comfyui-dev
+        snapshot: seed
       mount_path: /workspace/app
       shifted: true
       readonly: false
@@ -29,10 +30,8 @@ provisioning:
       shifted: true
       readonly: false
     - name: models-shared
-      type: clone
-      versioned: true
-      pool: is-nvme-pool
-      source_volume: is-model-vault
+      type: bind
+      host_path: /srv/qiln/model-vault
       mount_path: /workspace/models/shared
       shifted: true
       readonly: true

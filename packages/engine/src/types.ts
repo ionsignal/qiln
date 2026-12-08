@@ -1,8 +1,6 @@
-import type { CapsuleNatsChannelConfig } from '@qiln/core/server'
-import type { inferRouterOutputs } from '@trpc/server'
+import type { CapsuleActorReference, CapsuleNatsChannelConfig } from '@qiln/core/server'
 import type { QilnEngineController } from './controller'
 import type { EnginePersistence } from './persistence'
-import type { EngineRouter } from './trpc'
 
 export interface EngineConfig {
   nats: CapsuleNatsChannelConfig
@@ -29,16 +27,22 @@ export interface EngineContext {
   engine: QilnEngineController
 }
 
-type EngineRouterOutputs = inferRouterOutputs<EngineRouter>
-
-export type CapsuleOperationSummary = EngineRouterOutputs['capsules']['operations']['get']
-
 /**
- * Client-safe committed snapshot summary inferred from the Engine router.
+ * Trusted mutation authority derived from authenticated Engine context.
  *
- * Create Snapshot retains restoration evidence, not diff review, golden-test
- * results, or promotion approval. Physical provider references, historical
- * Blueprint and rootfs image pins, and operation diagnostics remain
- * server-only.
+ * Capsule ownership and operation authorship are intentionally modeled
+ * separately. A human currently owns and authors operations with the same user
+ * ID, while a future agent boundary may authorize an agent actor to mutate a
+ * human-owned capsule without conflating those identities.
+ *
+ * Administrator status is request-scoped authorization context derived by the
+ * Host. It is not browser-controlled actor provenance and is not persisted on
+ * capsule operations.
+ *
+ * Browser input must never construct this value.
  */
-export type CapsuleSnapshotSummary = EngineRouterOutputs['capsules']['snapshots']['list'][number]
+export interface CapsuleMutationIdentity {
+  readonly ownerId: string
+  readonly actor: CapsuleActorReference
+  readonly isAdmin: boolean
+}

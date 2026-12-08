@@ -6,7 +6,11 @@
         <span>Back to capsules</span>
       </a-link>
     </nav>
-    <capsule-detail-dashboard :key="detail.capsule.capsuleId" :detail="detail" />
+    <capsule-detail-dashboard
+      :key="page.detail.capsule.capsuleId"
+      :detail="page.detail"
+      :snapshots="page.snapshots"
+      :ssh-access="page.sshAccess" />
   </n-flex>
 </template>
 
@@ -21,48 +25,43 @@
   import { usePageContext } from '@/composables/usePageContext'
   import { useTRPC } from '@/composables/useTRPC'
   import { CapsuleDetailDashboard, provideCapsules } from '@qiln/engine/client'
-  import type { CapsuleDetail } from '@qiln/core/client'
+  import { readCapsule } from './read'
   import type { Data } from './+data'
 
   const data = useData<Data>()
   const pageContext = usePageContext()
   const trpc = useTRPC(pageContext.value)
-  const detail = ref<CapsuleDetail>(data.value.detail)
+  const page = ref<Data>(data.value)
+
   let disposed = false
 
-  const { onEventStream } = useCapsuleEventStream(refreshAfterConnection)
+  const { subscribe } = useCapsuleEventStream(refreshAfterConnection)
   const capsuleContext = provideCapsules({
-    client: trpc.engine.capsules,
-    refresh: refreshDetail,
+    client: trpc.engine,
+    refresh: refreshPage,
     isEventRelevant: event => event.capsuleId === pageContext.value.routeParams?.capsuleId,
     onError: error => {
       console.error('[Qiln Admin] Capsule detail refresh failed:', error)
     },
-    onEventStream,
+    subscribe,
   })
 
-  watch(
-    () => data.value.detail,
-    nextDetail => {
-      if (nextDetail !== undefined) {
-        detail.value = nextDetail
-      }
-    },
-  )
+  watch(data, nextData => {
+    if (nextData !== undefined) {
+      page.value = nextData
+    }
+  })
 
-  async function refreshDetail(): Promise<void> {
+  async function refreshPage(): Promise<void> {
     const scope = pageContext.value
     const capsuleId = scope.routeParams?.capsuleId
     if (!capsuleId) {
       return
     }
     try {
-      const nextDetail = await trpc.engine.capsules.detail.query({
-        capsuleId,
-      })
-      // Vike can reuse this page for another capsule while a read is pending.
+      const nextPage = await readCapsule(trpc, capsuleId)
       if (!disposed && pageContext.value === scope) {
-        detail.value = nextDetail
+        page.value = nextPage
       }
     } catch (error: unknown) {
       if (!disposed && pageContext.value === scope) {

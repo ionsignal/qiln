@@ -3,6 +3,8 @@ import {
   CapsuleOperationStatus,
   CapsuleOperationType,
   CapsuleSnapshotResourceReferenceSchema,
+  isManagedVolume,
+  isVersionedVolume,
   type CapsulePersistence,
   type CapsuleTables,
 } from '@qiln/core/server'
@@ -50,6 +52,28 @@ export class CapsuleSnapshotStore<
   TTables extends CapsuleTables = CapsuleTables,
 > {
   constructor(private readonly persistence: CapsulePersistence<TDatabase, TTables>) {}
+
+  /**
+   * Resolves one usable snapshot of an owned capsule through the same validated
+   * graph as history reads. Missing, retired, and foreign snapshots are
+   * indistinguishable.
+   */
+  public async find(ownerId: string, snapshotId: string): Promise<CapsuleSnapshotRecord> {
+    const { capsules, capsuleSnapshots } = this.persistence.tables
+    const [row] = await this.persistence.db
+      .select({ capsuleId: capsuleSnapshots.capsuleId })
+      .from(capsuleSnapshots)
+      .innerJoin(capsules, eq(capsules.id, capsuleSnapshots.capsuleId))
+      .where(and(eq(capsuleSnapshots.id, snapshotId), eq(capsules.ownerId, ownerId)))
+      .limit(1)
+    const snapshot = row && (await this.list(ownerId, row.capsuleId)).find(candidate => candidate.id === snapshotId)
+    if (!snapshot) {
+      throw new IncusError('Snapshot not found or access denied.', 'NOT_FOUND', {
+        snapshotId,
+      })
+    }
+    return snapshot
+  }
 
   public async list(ownerId: string, capsuleId: string): Promise<CapsuleSnapshotRecord[]> {
     const t = this.persistence.tables
@@ -119,9 +143,9 @@ export class CapsuleSnapshotStore<
     ) {
       conflict(snapshot.id, 'Snapshot does not resolve a completed, owned Create Snapshot operation.')
     }
-    const versionedVolumes = readPins(capsule).blueprint.blueprint.provisioning.volumes.flatMap(volume =>
-      volume.type !== 'bind' && volume.versioned ? [volume] : [],
-    )
+    const versionedVolumes = readPins(capsule)
+      .blueprint.blueprint.provisioning.volumes.filter(isManagedVolume)
+      .filter(isVersionedVolume)
     if ((versionedVolumes.length > 0) !== (operation.providerMutationStartedAt !== null)) {
       conflict(snapshot.id, 'Snapshot provider intent does not agree with its versioned-volume coverage.')
     }

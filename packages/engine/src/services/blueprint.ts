@@ -13,7 +13,7 @@ import {
  * registry used for actual branch provisioning. The engine only brokers the
  * system-scoped control-plane request through the Capsule Channel.
  */
-export class CapsuleBlueprintService {
+export class BlueprintService {
   constructor(private readonly channel: CapsuleChannel) {}
 
   public list(): Promise<CapsuleBlueprintManifest> {

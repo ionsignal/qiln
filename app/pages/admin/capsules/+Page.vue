@@ -124,14 +124,14 @@
       : 'No capsules match your search.',
   )
 
-  const { onEventStream } = useCapsuleEventStream(refreshAfterConnection)
+  const { subscribe } = useCapsuleEventStream(refreshAfterConnection)
   const capsuleContext = provideCapsules({
-    client: trpc.engine.capsules,
+    client: trpc.engine,
     refresh: refreshCapsules,
     onError: error => {
       console.error('[Qiln Admin] Capsule index refresh failed:', error)
     },
-    onEventStream,
+    subscribe,
   })
   const { refreshing, refreshError } = capsuleContext
 
@@ -148,7 +148,7 @@
   async function refreshCapsules(): Promise<void> {
     const scope = pageContext.value
     try {
-      const nextCapsules = await trpc.engine.capsules.list.query()
+      const nextCapsules = await trpc.engine.capsule.list.query()
       if (!disposed && pageContext.value === scope) {
         capsules.value = nextCapsules
       }

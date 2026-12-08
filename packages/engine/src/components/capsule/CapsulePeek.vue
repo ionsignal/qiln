@@ -25,7 +25,7 @@
           <template #label>
             <n-tag size="small" bordered>Runtime</n-tag>
           </template>
-          <n-text>{{ runtimeState(summary.capsule).label }}</n-text>
+          <n-text>{{ runtimePresentation(summary.capsule).label }}</n-text>
         </n-descriptions-item>
         <n-descriptions-item>
           <template #label>
@@ -92,10 +92,10 @@
   import { NButton, NDescriptions, NDescriptionsItem, NFlex, NTag, NText } from 'naive-ui'
   import { mdiOpenInNew } from '@mdi/js'
   import type { CapsuleSummary } from '@qiln/core/client'
-  import { useCapsuleContext } from '../../composables/useCapsules'
+  import { useCapsuleContext } from '../../composables/useCapsuleContext'
   import { Icon } from '../Icon'
   import CapsuleControls from './CapsuleControls.vue'
-  import { applicationLabel, operationLabels, operationStates, previewStates, runtimeState } from './state'
+  import { applicationLabel, operationLabels, operationStates, previewStates, runtimePresentation } from './presentation'
 
   defineProps<{
     summary: CapsuleSummary

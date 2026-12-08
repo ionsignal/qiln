@@ -66,6 +66,20 @@
                 <code v-if="detail.capsule.runtimeIp !== null">{{ detail.capsule.runtimeIp }}</code>
                 <n-text v-else depth="3">Not recorded</n-text>
               </n-descriptions-item>
+              <n-descriptions-item label="SSH access">
+                <n-text v-if="sshAccess === null" depth="3">Not initialized or unavailable</n-text>
+                <n-flex v-else vertical align="flex-start" :size="4">
+                  <n-tag size="small" :bordered="false" :type="sshAccessStates[sshAccess.state].tone">
+                    {{ sshAccessStates[sshAccess.state].label }}
+                  </n-tag>
+                  <n-text v-if="sshAccess.blockReason !== null" depth="3">
+                    {{ sshBlockReasons[sshAccess.blockReason] }}
+                  </n-text>
+                  <n-text v-if="sshAccess.state === 'blocked' && detail.capsule.runtimeStatus === 'online'" depth="3">
+                    Stop and start the capsule to retry enabling access.
+                  </n-text>
+                </n-flex>
+              </n-descriptions-item>
               <n-descriptions-item label="CPU limit">{{ detail.manifest.cpu }}</n-descriptions-item>
               <n-descriptions-item label="Memory limit">{{ detail.manifest.memory }}</n-descriptions-item>
               <n-descriptions-item label="Configured GPU runtime">
@@ -104,6 +118,21 @@
             :columns="applicationColumns"
             :data="detail.previews"
             :row-key="previewKey" />
+        </n-collapse-item>
+        <n-collapse-item name="snapshots">
+          <template #header="{ collapsed }">
+            <button type="button" class="section-toggle" :aria-expanded="!collapsed">
+              <icon :path="mdiHistory" :size="16" aria-hidden="true" />
+              Snapshots
+            </button>
+          </template>
+          <template #header-extra>
+            <n-text depth="3">{{ snapshots.length }} committed</n-text>
+          </template>
+          <capsule-snapshots
+            :capsule="detail.capsule"
+            :current-operation="detail.currentOperation"
+            :snapshots="snapshots" />
         </n-collapse-item>
         <n-collapse-item name="storage">
           <template #header="{ collapsed }">
@@ -180,11 +209,18 @@
     useMessage,
     type DataTableColumns,
   } from 'naive-ui'
-  import { mdiCog, mdiConsoleLine, mdiFolderOutline, mdiOpenInNew } from '@mdi/js'
-  import type { CapsuleDetail, CapsulePreview, CapsuleStorageBoundary } from '@qiln/core/client'
-  import { useCapsuleContext } from '../../composables/useCapsules'
+  import { mdiCog, mdiConsoleLine, mdiFolderOutline, mdiHistory, mdiOpenInNew } from '@mdi/js'
+  import type {
+    CapsuleDetail,
+    CapsulePreview,
+    CapsuleSnapshotSummary,
+    CapsuleStorageBoundary,
+    SshCapsuleAccessSummary,
+  } from '@qiln/core/client'
+  import { useCapsuleContext } from '../../composables/useCapsuleContext'
   import { Icon } from '../Icon'
   import CapsuleControls from './CapsuleControls.vue'
+  import CapsuleSnapshots from './CapsuleSnapshots.vue'
   import {
     applicationLabel,
     formatTimestamp,
@@ -194,23 +230,22 @@
     previewDescriptions,
     previewStates,
     previewSummary,
-    runtimeState,
-  } from './state'
-
-  defineOptions({
-    name: 'CapsuleDetailDashboard',
-  })
+    runtimePresentation,
+    sshAccessStates,
+    sshBlockReasons,
+  } from './presentation'
 
   const props = defineProps<{
     detail: CapsuleDetail
+    snapshots: CapsuleSnapshotSummary[]
+    sshAccess: SshCapsuleAccessSummary | null
   }>()
 
   const message = useMessage()
-  const capsules = useCapsuleContext()
-  const { refreshing, refreshError } = capsules
+  const { refresh, refreshing, refreshError } = useCapsuleContext()
 
   const lifecycle = computed(() => lifecycleStates[props.detail.capsule.lifecycleStatus])
-  const runtime = computed(() => runtimeState(props.detail.capsule))
+  const runtime = computed(() => runtimePresentation(props.detail.capsule))
   const applicationsSummary = computed(() => previewSummary(props.detail.previews).label)
 
   const applicationColumns = computed<DataTableColumns<CapsulePreview>>(() => [
@@ -328,7 +363,7 @@
 
   async function retryRefresh(): Promise<void> {
     try {
-      await capsules.refresh()
+      await refresh()
     } catch {
       message.error('Capsule state could not be refreshed. Please try again.')
     }

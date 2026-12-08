@@ -1,4 +1,11 @@
-import type { CapsuleOperationSummary, CapsulePreview, CapsuleRuntimeStatus, CapsuleState } from '@qiln/core/client'
+import type {
+  CapsuleOperationSummary,
+  CapsulePreview,
+  CapsuleRuntimeStatus,
+  CapsuleState,
+  SshAccessBlockReason,
+  SshAccessState,
+} from '@qiln/core/client'
 import type { TagProps } from 'naive-ui'
 
 interface StatePresentation {
@@ -60,11 +67,25 @@ export const operationLabels = {
   stop: 'Stop capsule',
 } satisfies Record<CapsuleOperationSummary['type'], string>
 
+export const sshAccessStates = {
+  enabled: { label: 'Available', tone: 'success' },
+  blocked: { label: 'Blocked', tone: 'warning' },
+} satisfies Record<SshAccessState, StatePresentation>
+
+export const sshBlockReasons = {
+  capsule_created: 'Access has not been enabled since the capsule was created.',
+  capsule_stop: 'Access has been blocked since the capsule was last stopped.',
+  snapshot_create: 'Access was blocked while a snapshot was created.',
+  capsule_destroy: 'Access was blocked for capsule destruction.',
+  admin_revoked: 'An administrator revoked access.',
+  policy_failure: 'SSH policy blocked access.',
+} satisfies Record<SshAccessBlockReason, string>
+
 /**
  * Runtime state exists only while a capsule is active. Every other capsule
  * shows its lifecycle state instead.
  */
-export function runtimeState(capsule: CapsuleState): StatePresentation {
+export function runtimePresentation(capsule: CapsuleState): StatePresentation {
   return capsule.runtimeStatus === null
     ? lifecycleStates[capsule.lifecycleStatus]
     : runtimeStates[capsule.runtimeStatus]

@@ -6,6 +6,7 @@ import type {
   CapsuleOperationRequestHash,
   CapsuleRootfsImagePin,
   CapsuleState,
+  CapsuleVolumeSourcePins,
 } from '@qiln/core/server'
 import type { CapsuleOperationTransitionOutput } from '../shared'
 import type { CapsuleCreatePhase } from './execution/phases'
@@ -25,6 +26,25 @@ export interface CapsuleCreateAcceptanceInput extends CapsuleCreateSubmissionInp
   requestHash: CapsuleOperationRequestHash
   blueprintPin: CapsuleBlueprintPin
   rootfsImagePin: CapsuleRootfsImagePin
+  volumeSources: CapsuleVolumeSourcePins
+}
+
+export interface CapsuleForkSubmissionInput {
+  ownerId: string
+  actor: CapsuleActorReference
+  snapshotId: string
+  name: string
+  idempotencyKey: string
+}
+
+/**
+ * Blueprint, rootfs, and sizing are inherited from the source capsule under its
+ * lock, so only the observed volume source pins are supplied.
+ */
+export interface CapsuleForkAcceptanceInput extends CapsuleForkSubmissionInput {
+  sourceCapsuleId: string
+  requestHash: CapsuleOperationRequestHash
+  volumeSources: CapsuleVolumeSourcePins
 }
 
 export interface CapsuleCreateTerminalResult {
@@ -44,6 +64,7 @@ export interface CapsuleCreateExecutionInput {
   name: string
   blueprintPin: CapsuleBlueprintPin
   rootfsImagePin: CapsuleRootfsImagePin
+  volumeSources: CapsuleVolumeSourcePins
   cpu: string
   memory: string
 }

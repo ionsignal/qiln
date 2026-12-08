@@ -10,8 +10,8 @@ export type Data = {
 export async function data(pageContext: PageContextServer | PageContextClient): Promise<Data> {
   const trpc = useTRPC(pageContext)
   const [capsules, manifest] = await Promise.all([
-    trpc.engine.capsules.list.query(),
-    trpc.engine.blueprints.list.query(),
+    trpc.engine.capsule.list.query(),
+    trpc.engine.blueprint.list.query(),
   ])
   return {
     capsules,
