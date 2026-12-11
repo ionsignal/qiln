@@ -1,4 +1,4 @@
-import type { CapsulePersistence, CapsuleTables } from '@qiln/core/server'
+import type { CapsulePersistence, CapsuleTables, HostBindings } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
 export interface WorkerNatsConfig {
@@ -45,6 +45,7 @@ export interface WorkerRuntimeConfig {
   incus?: WorkerIncusConfig
   caddy?: WorkerCaddyConfig
   routing?: WorkerRoutingConfig
+  bindings?: HostBindings
 }
 
 export interface WorkerRuntimeOptions<

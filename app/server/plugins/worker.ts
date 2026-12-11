@@ -1,5 +1,6 @@
 import fp from 'fastify-plugin'
 import { QilnWorkerRuntime } from '@qiln/worker/server'
+import { loadHostBindings } from '@server/env'
 
 export default fp(
   async fastify => {
@@ -15,7 +16,7 @@ export default fp(
     )
     const worker = new QilnWorkerRuntime({
       persistence: fastify.persistence,
-      config: fastify.config,
+      config: { ...fastify.config, bindings: await loadHostBindings() },
     })
     await worker.start()
     fastify.worker = worker

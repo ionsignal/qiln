@@ -1,5 +1,6 @@
 import type { PgColumn } from 'drizzle-orm/pg-core'
 import { createCapsuleForksTable } from './fork'
+import { createCapsuleGpuAssignmentsTable } from './gpu'
 import { createCapsuleResourcesTable } from './resource'
 import { createCapsuleDestroyOperationsTable, createCapsuleDestroyResourcesTable } from './operation/destroy'
 import { createCapsuleOperationsTable } from './operation/record'
@@ -25,6 +26,7 @@ export function createCapsuleSchema<TUserIdColumn extends PgColumn>(userIdColumn
   const capsuleResources = createCapsuleResourcesTable(userIdColumn, capsules.id, capsuleOperations.id)
   const capsuleOperationSteps = createCapsuleOperationStepsTable(userIdColumn, capsules.id, capsuleOperations.id)
   const capsulePreviews = createCapsulePreviewsTable(userIdColumn, capsules.id)
+  const capsuleGpuAssignments = createCapsuleGpuAssignmentsTable(capsules.id, capsuleOperations.id)
   const capsuleSnapshots = createCapsuleSnapshotsTable(capsules.id, capsuleOperations.id)
   const capsuleForks = createCapsuleForksTable(capsules.id, capsuleSnapshots.id)
   const capsuleSnapshotCreateResources = createCapsuleSnapshotCreateResourcesTable(
@@ -44,6 +46,7 @@ export function createCapsuleSchema<TUserIdColumn extends PgColumn>(userIdColumn
     capsuleOperationSteps,
     capsuleResources,
     capsulePreviews,
+    capsuleGpuAssignments,
     capsuleSnapshots,
     capsuleForks,
     capsuleSnapshotCreateResources,

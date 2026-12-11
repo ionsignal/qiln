@@ -53,10 +53,9 @@ type DatabaseConfig = NonNullable<WorkerRuntimeConfig['database']>
 type DefinitionConfig = NonNullable<WorkerRuntimeConfig['definitions']>
 type IncusConfig = NonNullable<WorkerRuntimeConfig['incus']>
 type NatsConfig = NonNullable<WorkerRuntimeConfig['nats']>
+type WorkerHostConfig = Required<Omit<WorkerRuntimeConfig, 'bindings'>>
 type CaddyConfig = WorkerCaddyConfig
 type RoutingConfig = WorkerRoutingConfig
-
-type WorkerHostConfig = Required<WorkerRuntimeConfig>
 
 type Server = {
   server: FastifyInstance

@@ -28,12 +28,13 @@ function compatible(
  * is verified only when the target agrees, never because its request was
  * accepted. An imported image is only present here: its type and architecture
  * are judged by `requireContainer` right after the import, before any alias,
- * pin, or deletion. A materialized checkout is only present here: its identity
- * was judged by the observation itself, and its HEAD is never compared with
- * anything. An instance update is verified against the ingress its approval
- * named, so a later certificate or endpoint never verifies an earlier update.
- * Compatibility of the whole installation is judged by planning again after the
- * last step.
+ * pin, or deletion. A created network or ACL is only present here: its
+ * compatibility is judged by planning again after the last step. A materialized
+ * checkout is only present here: its identity was judged by the observation
+ * itself, and its HEAD is never compared with anything. An instance update is
+ * verified against the ingress its approval named, so a later certificate or
+ * endpoint never verifies an earlier update. Compatibility of the whole
+ * installation is judged by planning again after the last step.
  */
 export function verify(
   action: InstallAction,
@@ -42,7 +43,7 @@ export function verify(
   inputs: InstallationInputs,
   retry: string,
 ): boolean {
-  const { image, alias, network, volume, instance, checkout, ingress } = observation
+  const { image, alias, network, acl, volume, instance, checkout, ingress } = observation
   switch (action) {
     case 'materialize-checkout':
       return checkout.kind === 'present'
@@ -54,12 +55,14 @@ export function verify(
       return alias?.target === plan.fingerprint
     case 'create-network':
       return network !== null
+    case 'create-acl':
+      return acl !== null
     case 'create-volume':
       return volume !== null
     case 'create-instance':
       return instance !== null && compatible(instance.value, plan.fingerprint, inputs, retry)
     case 'update-instance': {
-      const values = delivery(observation)
+      const values = delivery(observation, inputs)
       return (
         instance !== null &&
         compatible(instance.value, plan.fingerprint, inputs, retry) &&

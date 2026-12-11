@@ -79,6 +79,7 @@ export function composeRuntimeCapability<TDatabase extends PostgresJsDatabase, T
       options.supervisor,
       options.operationEvents,
       options.stateEvents,
+      () => options.incus.resources.gpus(),
     ),
     stop: new RuntimeSubmission<'stop'>(
       stopRepository,

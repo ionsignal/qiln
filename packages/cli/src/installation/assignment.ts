@@ -147,10 +147,11 @@ export function requireMatching(
     [plan.pin, 'the image pin'],
     [plan.checkout?.pin === true, 'the checkout restore point'],
     [plan.network, 'the managed network'],
+    [plan.acl, 'the capsule network ACL'],
     [plan.volume, 'the PostgreSQL volume'],
     [plan.instance, 'the orchestrator instance'],
     [plan.credentials !== 'reuse', 'the local credential set'],
-    [plan.deliver, 'the instance credentials and ingress configuration'],
+    [plan.deliver, 'the instance credentials, host bindings, and ingress configuration'],
   ]
   const pending = changes.filter(([needed]) => needed).map(([, label]) => label)
   if (pending.length > 0) {

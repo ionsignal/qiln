@@ -3,6 +3,7 @@ import { validateImagePreflight } from './preflight/image'
 import { toInstallerError } from '../transport/incus/errors'
 import { loadCredentials, type Credentials } from './credentials'
 import { loadIngress, type Ingress } from './ingress'
+import { bindingValues } from './placement'
 import type { CheckoutState } from './checkout/judge'
 import type { ImageSource } from './image'
 import type { IncusClient } from '../transport/incus/client'
@@ -12,6 +13,7 @@ import type {
   IncusImageAlias,
   IncusInstance,
   IncusNetwork,
+  IncusNetworkAcl,
   IncusRead,
   IncusStorageVolume,
 } from '../transport/incus/types'
@@ -43,11 +45,12 @@ export interface ObservationRequest {
  * the selected content, `alias` is the managed orchestrator alias, and
  * `aliased` is the image that alias currently targets. A reference selection
  * never touches the managed alias. Absent resources are null, and the local
- * credential set is `absent` only when none of its files exist. `ingress` is
- * derived from the public name or retained registration evidence and is null
- * until a registered target holds a certificate. `checkout` is the managed
- * checkout of an AWS target. Origin is resolved only when the checkout is
- * absent and no restore point is recorded.
+ * credential set is `absent` only when none of its files exist. `acl` is the
+ * shared capsule ACL on the Incus host. `ingress` is derived from the public
+ * name or retained registration evidence and is null until a registered target
+ * holds a certificate. `checkout` is the managed checkout of an AWS target.
+ * Origin is resolved only when the checkout is absent and no restore point is
+ * recorded.
  */
 export interface Observation {
   kind: ImageSource['kind']
@@ -57,6 +60,7 @@ export interface Observation {
   alias: IncusImageAlias | null
   aliased: IncusImage | null
   network: IncusNetwork | null
+  acl: IncusNetworkAcl | null
   volume: IncusStorageVolume | null
   instance: IncusRead<IncusInstance> | null
   credentials: Credentials | 'absent'
@@ -67,11 +71,14 @@ export interface Observation {
 type Images = Pick<Observation, 'fingerprint' | 'image' | 'alias' | 'aliased'>
 
 /**
- * Everything the stopped instance must hold: the retained credentials and the
- * generated ingress. Null while either is missing.
+ * Everything the stopped instance must hold: the retained credentials, the
+ * generated ingress, and the host bindings. Null while the credentials or the
+ * ingress are missing.
  */
-export function delivery({ credentials, ingress }: Observation): IncusConfigMap | null {
-  return credentials === 'absent' || ingress === null ? null : { ...credentials.values, ...ingress.values }
+export function delivery({ credentials, ingress }: Observation, inputs: InstallationInputs): IncusConfigMap | null {
+  return credentials === 'absent' || ingress === null
+    ? null
+    : { ...credentials.values, ...ingress.values, ...bindingValues(inputs) }
 }
 
 async function read<T>(retry: string, operation: string, run: () => Promise<T>): Promise<T> {
@@ -131,6 +138,9 @@ export async function observe(request: ObservationRequest): Promise<Observation>
     pin: installation?.imageFingerprint ?? null,
     network: await read(retry.configure, `inspect the '${layout.network.name}' network`, () =>
       client.getNetworkOrNull(layout.network.name),
+    ),
+    acl: await read(retry.configure, `inspect the '${INSTALLER_SPEC.capsules.acl}' network ACL`, () =>
+      client.getNetworkAclOrNull(INSTALLER_SPEC.capsules.acl),
     ),
     volume: await read(retry.configure, 'inspect the Qiln PostgreSQL custom volume', () =>
       client.getStoragePoolVolumeOrNull(layout.pool.name, INSTALLER_SPEC.storage.volumeType, layout.postgres.volumeName),

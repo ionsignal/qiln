@@ -8,7 +8,6 @@ provisioning:
   volumes:
     - name: app
       type: clone
-      pool: is-nvme-pool
       source:
         volume: qiln-comfyui-dev
         snapshot: seed
@@ -18,27 +17,24 @@ provisioning:
     - name: data
       type: empty
       versioned: true
-      pool: is-nvme-pool
       mount_path: /workspace/data
       shifted: true
       readonly: false
     - name: outputs
       type: empty
       versioned: false
-      pool: is-nvme-pool
       mount_path: /workspace/outputs
       shifted: true
       readonly: false
     - name: models-shared
       type: bind
-      host_path: /srv/qiln/model-vault
+      binding: model-vault
       mount_path: /workspace/models/shared
       shifted: true
       readonly: true
     - name: models-private
       type: empty
       versioned: true
-      pool: is-nvme-pool
       mount_path: /workspace/models/private
       shifted: true
       readonly: false
@@ -211,23 +207,9 @@ runtime:
     nvidia.runtime: 'true'
     boot.autostart: 'false'
     limits.kernel.memlock: unlimited
-
-  devices:
-    eth0:
-      type: nic
-      network: incusbr0
-      security.ipv4_filtering: 'true'
-      security.mac_filtering: 'true'
-    root:
-      type: disk
-      pool: is-nvme-pool
-      path: /
-    # Static assignment is not a lease or an exclusivity guarantee. Operators
-    # must keep all other ComfyUI branches using this GPU stopped.
-    gpu0:
-      type: gpu
-      gputype: physical
-      pci: '0000:03:00.0'
+  accelerator:
+    type: cuda
+    count: 1
 
 snapshot:
   policy_version: 1

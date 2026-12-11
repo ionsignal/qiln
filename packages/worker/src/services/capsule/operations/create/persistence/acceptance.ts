@@ -31,7 +31,7 @@ type AdmissionIdentity = Pick<
  */
 type ResolvedCapsuleInput = Pick<
   CapsuleCreateAcceptanceInput,
-  'cpu' | 'memory' | 'blueprintPin' | 'rootfsImagePin' | 'volumeSources'
+  'cpu' | 'memory' | 'blueprintPin' | 'rootfsImagePin' | 'placementPin' | 'volumeSources'
 > & { originSnapshotId?: string }
 
 /**
@@ -110,7 +110,8 @@ export class CapsuleCreateAcceptance<
     const { capsules, capsuleOperations, capsuleForks } = this.persistence.tables
     try {
       return await this.persistence.db.transaction(async tx => {
-        const { cpu, memory, blueprintPin, rootfsImagePin, volumeSources, originSnapshotId } = await resolve(tx)
+        const { cpu, memory, blueprintPin, rootfsImagePin, placementPin, volumeSources, originSnapshotId } =
+          await resolve(tx)
         const [capsule] = await tx
           .insert(capsules)
           .values({
@@ -121,6 +122,7 @@ export class CapsuleCreateAcceptance<
             memory,
             blueprintPin,
             rootfsImagePin,
+            placementPin,
             volumeSources,
           })
           .returning()
@@ -201,6 +203,7 @@ export class CapsuleCreateAcceptance<
       memory: source.memory,
       blueprintPin: source.blueprintPin,
       rootfsImagePin: source.rootfsImagePin,
+      placementPin: input.placementPin,
       volumeSources: input.volumeSources,
       originSnapshotId: snapshot.id,
     }

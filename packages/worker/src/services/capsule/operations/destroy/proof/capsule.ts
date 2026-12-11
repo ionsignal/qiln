@@ -1,5 +1,5 @@
 import { IncusError } from '../../../../../errors'
-import { readPins } from '../../../pins'
+import { readPins, readPlacement } from '../../../pins'
 import type { DestroyCapsule, DestroyOperation, DestroyProof } from '../types'
 
 /**
@@ -25,5 +25,6 @@ export function proveCapsule(capsule: DestroyCapsule, operations: readonly Destr
     capsule,
     origin,
     blueprint: readPins(capsule).blueprint,
+    placement: readPlacement(capsule),
   }
 }

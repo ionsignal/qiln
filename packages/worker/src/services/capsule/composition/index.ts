@@ -9,6 +9,7 @@ import { CapsuleOperationAbandonmentCoordinator } from '../operations/abandonmen
 import { CapsuleOperationAbandonmentHandlerRegistry } from '../operations/abandonment/handler'
 import { CapsuleOperationReader } from '../operations/shared/operationReader'
 import { CapsuleOperationStepStore } from '../operations/shared/operationStepStore'
+import { PlacementService } from '../placement'
 import { CapsuleReadService } from '../read/service'
 import { CapsuleReadStore } from '../read/store'
 import { PreviewUrl } from '../read/url'
@@ -23,7 +24,13 @@ import type { WorkerRoutingConfig } from '../../../types'
 import type { ProjectService } from '../../project'
 import type { IncusClient } from '../../../incus/client/index'
 import type { OperationSupervisor } from '../../../coordination/supervisor'
-import type { CapsuleBlueprintRegistry, CapsuleChannel, CapsulePersistence, CapsuleTables } from '@qiln/core/server'
+import type {
+  CapsuleBlueprintRegistry,
+  CapsuleChannel,
+  CapsulePersistence,
+  CapsuleTables,
+  HostBindings,
+} from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
 const DEFAULT_RUNTIME_RECONCILE_INTERVAL_MS = 15_000
@@ -39,6 +46,7 @@ export interface ComposeCapsuleServiceOptions<
   caddy: CaddyClient
   caddyServer: string
   routing: WorkerRoutingConfig
+  bindings: HostBindings
   blueprints: CapsuleBlueprintRegistry
   supervisor: OperationSupervisor
 }
@@ -61,6 +69,7 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
   const operationReader = new CapsuleOperationReader(options.persistence)
   const operationSteps = new CapsuleOperationStepStore(options.persistence)
   const previewGate = new PreviewGate(options.persistence)
+  const placement = new PlacementService(options.persistence, options.bindings, options.incus.resources)
   const operationEvents = new CapsuleOperationEventPublisher(options.channel)
   const stateEvents = new CapsuleStateEventPublisher(options.channel)
   const previewEvents = new CapsulePreviewEventPublisher(options.channel)
@@ -81,6 +90,7 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     project: options.project,
     blueprints: options.blueprints,
     supervisor: options.supervisor,
+    placement,
     operationReader,
     operationSteps,
     operationEvents,
@@ -104,6 +114,7 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     incus: options.incus,
     channel: options.channel,
     supervisor: options.supervisor,
+    placement,
     operationSteps,
     operationEvents,
     stateEvents,

@@ -19,6 +19,7 @@ import type { ProjectService } from '../../project'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../events'
 import type { CapsuleOperationReader } from '../operations/shared/operationReader'
 import type { CapsuleOperationStepStore } from '../operations/shared/operationStepStore'
+import type { PlacementService } from '../placement'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { CapsuleBlueprintRegistry, CapsuleChannel, CapsulePersistence, CapsuleTables } from '@qiln/core/server'
 
@@ -31,6 +32,7 @@ export interface ComposeCapsuleCreateCapabilityOptions<
   project: ProjectService
   blueprints: CapsuleBlueprintRegistry
   supervisor: OperationSupervisor
+  placement: PlacementService<TDatabase, TTables>
   operationReader: CapsuleOperationReader<TDatabase, TTables>
   operationSteps: CapsuleOperationStepStore<TDatabase, TTables>
   operationEvents: CapsuleOperationEventPublisher
@@ -91,6 +93,7 @@ export function composeCapsuleCreateCapability<TDatabase extends PostgresJsDatab
     blueprints: options.blueprints,
     images: options.incus.images,
     driver,
+    placement: options.placement,
     snapshots: new CapsuleSnapshotStore(options.persistence),
     operationEvents: options.operationEvents,
     stateEvents: options.stateEvents,

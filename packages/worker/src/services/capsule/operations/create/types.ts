@@ -4,6 +4,7 @@ import type {
   CapsuleBlueprintPin,
   CapsuleCreateReceipt,
   CapsuleOperationRequestHash,
+  CapsulePlacementPin,
   CapsuleRootfsImagePin,
   CapsuleState,
   CapsuleVolumeSourcePins,
@@ -26,6 +27,7 @@ export interface CapsuleCreateAcceptanceInput extends CapsuleCreateSubmissionInp
   requestHash: CapsuleOperationRequestHash
   blueprintPin: CapsuleBlueprintPin
   rootfsImagePin: CapsuleRootfsImagePin
+  placementPin: CapsulePlacementPin
   volumeSources: CapsuleVolumeSourcePins
 }
 
@@ -39,11 +41,14 @@ export interface CapsuleForkSubmissionInput {
 
 /**
  * Blueprint, rootfs, and sizing are inherited from the source capsule under its
- * lock, so only the observed volume source pins are supplied.
+ * lock. Placement is resolved against the current host bindings, because the
+ * fork is a new capsule on this host, and the observed volume source pins are
+ * supplied beside it.
  */
 export interface CapsuleForkAcceptanceInput extends CapsuleForkSubmissionInput {
   sourceCapsuleId: string
   requestHash: CapsuleOperationRequestHash
+  placementPin: CapsulePlacementPin
   volumeSources: CapsuleVolumeSourcePins
 }
 
@@ -64,6 +69,7 @@ export interface CapsuleCreateExecutionInput {
   name: string
   blueprintPin: CapsuleBlueprintPin
   rootfsImagePin: CapsuleRootfsImagePin
+  placementPin: CapsulePlacementPin
   volumeSources: CapsuleVolumeSourcePins
   cpu: string
   memory: string

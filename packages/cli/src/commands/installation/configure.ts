@@ -38,6 +38,7 @@ const RESULTS: Record<InstallAction, StepResult> = {
   'import-image': verified('imported'),
   'create-alias': verified('created'),
   'create-network': verified('created'),
+  'create-acl': verified('created'),
   'create-volume': verified('created'),
   'create-instance': verified('created'),
   'update-instance': verified('transferred'),

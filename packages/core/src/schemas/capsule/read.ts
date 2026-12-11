@@ -15,9 +15,9 @@ export const CapsuleCurrentOperationSchema = CapsuleOperationSummarySchema.exten
 }).strict()
 
 /**
- * Historical GPU configuration only.
+ * Historical GPU requirement only.
  *
- * DeviceCount counts Blueprint runtime.devices entries whose type is gpu. It
+ * DeviceCount counts the GPUs the pinned Blueprint's accelerator requests. It
  * does not count physical GPUs or prove allocation, availability, or health.
  */
 export const CapsuleGpuDeclarationSchema = z
@@ -31,7 +31,7 @@ export const CapsuleGpuDeclarationSchema = z
       context.addIssue({
         code: 'custom',
         path: ['configured'],
-        message: 'GPU configuration must agree with the number of declared GPU device entries.',
+        message: 'GPU configuration must agree with the number of requested GPUs.',
       })
     }
   })

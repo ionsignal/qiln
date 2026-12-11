@@ -12,6 +12,7 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError, isUniqueConstraintViolation } from '../../../../errors'
 import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../../failures'
 import { lockCapsule, lockOperation } from '../../locks'
+import { assignedGpus, releaseGpus, reserveGpus } from '../../placement'
 import { toJsonObject } from '../../persistence/json'
 import { assertOperationReplayIdentity, toCapsuleState } from '../shared'
 import { classify, definitions, inspectOperation, isActive, isNonterminal, receipt, transition } from './policy'
@@ -25,6 +26,7 @@ import type {
   RuntimeFailureInput,
   RuntimeOperationRow,
   RuntimeOperationType,
+  RuntimeReceipt,
   RuntimeTransition,
 } from './types'
 
@@ -56,6 +58,10 @@ export type RuntimeRepositoryOptions<
  * Every transaction locks capsule → operation. This repository performs no
  * provider or Host SSH calls. Start's intermediate online write and stop's
  * preview prerequisite remain explicit.
+ *
+ * GPU cards are held from start acceptance until a proven-offline outcome:
+ * stop completion, or a start failure that restored the offline capsule. A
+ * cleanup-required capsule keeps its cards.
  */
 export class RuntimeRepository<
   TOperation extends RuntimeOperationType,
@@ -74,6 +80,15 @@ export class RuntimeRepository<
     this.type = options.type
     this.persistence = options.persistence
     this.previews = options.previews
+  }
+
+  /**
+   * Unlocked, so a replay never depends on provider reads. `accept` repeats the
+   * lookup under the capsule lock.
+   */
+  public async findReplay(input: AcceptRuntimeInput): Promise<RuntimeReceipt<TOperation> | null> {
+    const operation = await this.persistence.db.transaction(tx => this.lookup(tx, input))
+    return operation && receipt(this.type, operation, true)
   }
 
   public async accept(input: AcceptRuntimeInput): Promise<RuntimeAcceptance<TOperation>> {
@@ -111,6 +126,9 @@ export class RuntimeRepository<
             requestHash: input.requestHash,
           })
           .returning()
+        if (this.type === CapsuleOperationType.START) {
+          await reserveGpus(tx, this.persistence.tables, input.gpus ?? [], capsule, operation.id)
+        }
         const [accepted] = await tx
           .update(capsules)
           .set({ runtimeStatus: definition.accepted, updatedAt: new Date() })
@@ -149,6 +167,7 @@ export class RuntimeRepository<
         operationId: operation.id,
         ownerId: operation.ownerId,
         capsuleId: operation.capsuleId,
+        gpus: await assignedGpus(tx, this.persistence.tables, operation.capsuleId),
       }
     })
   }
@@ -248,8 +267,9 @@ export class RuntimeRepository<
   }
 
   /**
-   * Stop commits offline state and operation completion together. Start has
-   * already committed online state and completes only its operation here.
+   * Stop commits offline state and operation completion together, and releases
+   * the capsule's GPUs. Start has already committed online state and completes
+   * only its operation here.
    */
   public async complete(operationId: string): Promise<RuntimeTransition> {
     const definition = definitions[this.type]
@@ -276,6 +296,7 @@ export class RuntimeRepository<
           .where(eq(capsules.id, capsule.id))
           .returning()
         capsule = offline
+        await releaseGpus(tx, this.persistence.tables, capsule.id)
       }
       const [completed] = await tx
         .update(capsuleOperations)
@@ -393,6 +414,9 @@ export class RuntimeRepository<
       )
       .where(eq(capsules.id, capsule.id))
       .returning()
+    if (!decision.cleanupRequired && initial === 'offline') {
+      await releaseGpus(tx, this.persistence.tables, capsule.id)
+    }
     return transition(terminal, updated)
   }
 
@@ -436,13 +460,19 @@ export class RuntimeRepository<
   /**
    * Replay is checked under the capsule lock before mutable eligibility, so an
    * identical concurrent request receives its receipt instead of a runtime
-   * status conflict.
+   * status conflict. Replay describes an existing operation, so current
+   * eligibility is deliberately irrelevant to returning its receipt.
    */
   private async replay(
     tx: CapsuleTransaction<TDatabase>,
     input: AcceptRuntimeInput,
     capsule: RuntimeCapsuleRow,
   ): Promise<RuntimeAcceptance<TOperation> | null> {
+    const operation = await this.lookup(tx, input)
+    return operation && this.result(operation, capsule, false)
+  }
+
+  private async lookup(tx: CapsuleTransaction<TDatabase>, input: AcceptRuntimeInput): Promise<RuntimeOperationRow | null> {
     const operations = this.persistence.tables.capsuleOperations
     const [operation] = await tx
       .select()
@@ -466,14 +496,12 @@ export class RuntimeRepository<
         requestDescription: `capsule ${this.type}`,
       },
     )
-    if (operation.capsuleId !== capsule.id) {
+    if (operation.capsuleId !== input.capsuleId) {
       throw new IncusError('Runtime operation replay belongs to another capsule.', 'CONFLICT', {
         operationId: operation.id,
       })
     }
-    // Replay describes an existing operation. Current eligibility is
-    // deliberately irrelevant to returning its receipt.
-    return this.result(operation, capsule, false)
+    return operation
   }
 
   private result(

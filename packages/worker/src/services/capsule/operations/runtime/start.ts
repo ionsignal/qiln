@@ -1,6 +1,7 @@
 import { CapsuleOperationType, CapsuleSshAccessCommandName, TargetType } from '@qiln/core/server'
 import { IncusError } from '../../../../errors'
 import { normalizeFailureDetails } from '../../failures'
+import { gpuDevices } from '../../placement'
 import { capsuleInstanceName } from '../../resource/identity'
 import { CapsuleOperationStepRunner } from '../shared'
 import type { RuntimeExecutor, RuntimeExecutorDependencies, RuntimeFailureDisposition, RuntimeTransition } from './types'
@@ -57,7 +58,13 @@ export class StartExecutor implements RuntimeExecutor {
       await runStep(StartStep.START_RUNTIME, async () => {
         let providerError: unknown
         try {
-          await incus.project(project.getNamespace(input.ownerId)).instances.start(capsuleInstanceName(input.capsuleId))
+          const instances = incus.project(project.getNamespace(input.ownerId)).instances
+          const instanceName = capsuleInstanceName(input.capsuleId)
+          // The assigned cards replace whatever a previous start attached.
+          if (input.gpus.length > 0) {
+            await instances.patchDevices(instanceName, gpuDevices(input.gpus))
+          }
+          await instances.start(instanceName)
         } catch (error: unknown) {
           providerError = error
         }

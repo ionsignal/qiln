@@ -27,6 +27,10 @@ export const INSTALL_STEPS: Record<InstallAction, StepText> = {
     short: 'Create managed network',
     label: 'Create the managed bridge network',
   },
+  'create-acl': {
+    short: 'Create capsule ACL',
+    label: 'Create the shared capsule network ACL',
+  },
   'create-volume': {
     short: 'Create PostgreSQL volume',
     label: 'Create the persistent PostgreSQL custom volume',
@@ -37,7 +41,7 @@ export const INSTALL_STEPS: Record<InstallAction, StepText> = {
   },
   'update-instance': {
     short: 'Deliver instance config',
-    label: 'Deliver the credentials, published ports, and ingress configuration to the stopped orchestrator instance',
+    label: 'Deliver the credentials, published ports, host bindings, and ingress configuration to the stopped orchestrator instance',
   },
 }
 

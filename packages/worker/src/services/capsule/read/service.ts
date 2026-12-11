@@ -19,6 +19,7 @@ import {
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError } from '../../../errors'
 import { toCapsuleState } from '../operations/shared'
+import { gpuCount } from '../placement'
 import { readPins, type CapsulePins } from '../pins'
 import { PreviewPlanner } from '../routing/preview/plan'
 import type { CapsuleReadStore } from './store'
@@ -71,7 +72,7 @@ export class CapsuleReadService<
 
   private manifest(capsule: CapsuleRow, pins: CapsulePins): CapsulePinnedManifest {
     const blueprint = pins.blueprint.blueprint
-    const gpuCount = Object.values(blueprint.runtime.devices).filter(device => device.type === 'gpu').length
+    const gpus = gpuCount(blueprint)
     const storageBoundaries = blueprint.provisioning.volumes.map<CapsuleStorageBoundary>(volume => {
       const boundary = {
         name: volume.name,
@@ -104,8 +105,8 @@ export class CapsuleReadService<
       cpu: capsule.cpu,
       memory: capsule.memory,
       gpu: {
-        configured: gpuCount > 0,
-        deviceCount: gpuCount,
+        configured: gpus > 0,
+        deviceCount: gpus,
       },
       applicationCount: blueprint.applications.length,
       storageBoundaries,

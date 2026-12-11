@@ -214,6 +214,7 @@ files:
         Web config     /etc/qiln/runtime.env
         SSH config     /etc/qiln/ssh.env
         Ingress env    /run/qiln/ingress.env
+        Host bindings  /run/qiln/qiln-host-bindings.json
 
       Services
         Status         systemctl status qiln-dev qiln-ssh-dev
@@ -520,11 +521,12 @@ files:
 
   # One root-owned prerequisite owns this concrete orchestrator's SSH host
   # identity and administrator roster. It also materializes the development
-  # shell Host credential, the non-secret ingress overlay, and a root-only,
-  # NATS-only credential for the SSH authority. The SSH credential is derived
-  # from the Host credential so the installer's credential set stays unchanged.
-  # systemd services import their own private copies of their credentials and
-  # read the shared overlay.
+  # shell Host credential, the non-secret ingress overlay and host bindings, and
+  # a root-only, NATS-only credential for the SSH authority. The SSH credential
+  # is derived from the Host credential so the installer's credential set stays
+  # unchanged. systemd services import their own private copies of their
+  # credentials and read the shared overlay. The Worker reads the shared host
+  # bindings file in place.
   #
   # TODO(ssh-credential): Delete the derivation once the installer delivers an
   # SSH-only credential directly.
@@ -543,6 +545,7 @@ files:
       readonly host_environment_path='/run/qiln/qiln-host.env'
       readonly ingress_environment_path='/run/qiln/ingress.env'
       readonly ssh_environment_path='/run/qiln/qiln-ssh.env'
+      readonly host_bindings_path='/run/qiln/qiln-host-bindings.json'
       readonly home_directory='/home/qiln'
       readonly ssh_directory='/home/qiln/.ssh'
       readonly authorized_keys_path='/home/qiln/.ssh/authorized_keys'
@@ -821,16 +824,19 @@ files:
 
       readonly host_environment_credential_path="${credential_directory}/qiln-host.env"
       readonly ingress_environment_credential_path="${credential_directory}/qiln-ingress.env"
+      readonly host_bindings_credential_path="${credential_directory}/qiln-host-bindings.json"
       readonly orchestrator_authorized_keys_credential_path="${credential_directory}/qiln-orchestrator-authorized-keys"
 
       validate_regular_file "${orchestrator_authorized_keys_credential_path}" 'Orchestrator SSH authorized-key credential'
       validate_regular_file "${host_environment_credential_path}" 'Qiln Host credential dotenv'
+      validate_regular_file "${host_bindings_credential_path}" 'Qiln host bindings credential'
       validate_environment "${ingress_environment_credential_path}" 'Qiln ingress credential dotenv' "${ingress_environment_keys}"
       validate_authorized_keys_roster "${orchestrator_authorized_keys_credential_path}"
       ensure_runtime_directory
       ensure_ssh_directory
       write_environment "${host_environment_credential_path}" "${host_environment_path}" 'Qiln Host credential dotenv'
       write_environment "${ingress_environment_credential_path}" "${ingress_environment_path}" 'Qiln ingress credential dotenv'
+      write_environment "${host_bindings_credential_path}" "${host_bindings_path}" 'Qiln host bindings'
       write_ssh_environment
       write_authorized_keys
 
@@ -849,9 +855,11 @@ files:
       Type=oneshot
       ImportCredential=qiln-host.env
       ImportCredential=qiln-ingress.env
+      ImportCredential=qiln-host-bindings.json
       ImportCredential=qiln-orchestrator-authorized-keys
       ExecStartPre=/usr/bin/test -r %d/qiln-host.env
       ExecStartPre=/usr/bin/test -r %d/qiln-ingress.env
+      ExecStartPre=/usr/bin/test -r %d/qiln-host-bindings.json
       ExecStartPre=/usr/bin/test -r %d/qiln-orchestrator-authorized-keys
       ExecStart=/usr/local/sbin/qiln-instance-bootstrap
       RemainAfterExit=yes
@@ -972,7 +980,9 @@ files:
       qiln ALL=(ALL) NOPASSWD: ALL
 
   # Non-secret Web and embedded Worker configuration. Manual development runs
-  # export these values before starting the Host.
+  # export these values before starting the Host. The host bindings file is the
+  # installer-delivered, non-secret placement of this host, materialized by the
+  # instance bootstrap.
   - path: /etc/qiln/runtime.env
     generator: dump
     uid: 0
@@ -997,6 +1007,7 @@ files:
       QILN_CADDY_FALLBACK_ID=qiln-route-fallback-experimental
       QILN_ROUTING_INGRESS_ENDPOINT=http://127.0.0.1:8080
       QILN_EMBEDDED_WORKER_ENABLED=true
+      QILN_HOST_BINDINGS_PATH=/run/qiln/qiln-host-bindings.json
 
       INCUS_ENDPOINT=unix:///var/lib/incus/unix.socket
       INCUS_REJECT_UNAUTHORIZED=true

@@ -8,6 +8,7 @@ import type {
   CapsuleTables,
 } from '@qiln/core/server'
 import type { IncusClient } from '../../../../incus/client'
+import type { IncusGpu } from '../../../../incus/client/resources'
 import type { ProjectService } from '../../../project'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { PreviewService } from '../../routing/preview'
@@ -33,6 +34,7 @@ export interface SubmitRuntimeInput {
 
 export interface AcceptRuntimeInput extends SubmitRuntimeInput {
   requestHash: CapsuleOperationRequestHash
+  gpus?: readonly IncusGpu[]
 }
 
 export interface RuntimeTransition {
@@ -49,12 +51,9 @@ export interface RuntimeExecutionInput {
   operationId: string
   ownerId: string
   capsuleId: string
+  gpus: string[]
 }
 
-/**
- * The shared submission boundary schedules an explicit operation executor. It
- * does not select, configure, or interpret that executor's workflow.
- */
 export interface RuntimeExecutor {
   execute(operationId: string): Promise<void>
 }
@@ -78,11 +77,6 @@ export interface RuntimeFailureInput {
   error: unknown
   phase: string
   disposition: RuntimeFailureDisposition
-
-  /**
-   * Stop may positively observe an online runtime without an address. Null is
-   * that explicit observation; undefined means no replacement was observed.
-   */
   runtimeIp?: string | null
 }
 

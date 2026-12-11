@@ -143,6 +143,7 @@ export class CapsuleCreateExecutor<
             memory: input.memory,
             blueprintPin: input.blueprintPin,
             rootfsImagePin: input.rootfsImagePin,
+            placement: input.placementPin,
             volumeSources: input.volumeSources,
           }),
       )

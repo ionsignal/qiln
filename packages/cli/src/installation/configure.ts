@@ -65,9 +65,10 @@ const OPERATIONS: Record<IncusAction, string> = {
   'import-image': 'upload and import the staged split Incus image',
   'create-alias': 'create the managed orchestrator image alias',
   'create-network': 'create the managed bridge network',
+  'create-acl': 'create the shared capsule network ACL',
   'create-volume': 'create the Qiln PostgreSQL custom volume',
   'create-instance': 'create the stopped orchestrator instance',
-  'update-instance': 'deliver the credentials, published ports, and ingress configuration to the stopped orchestrator instance',
+  'update-instance': 'deliver the credentials, published ports, host bindings, and ingress configuration to the stopped orchestrator instance',
 }
 
 /**

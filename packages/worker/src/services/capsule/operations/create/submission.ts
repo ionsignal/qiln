@@ -7,10 +7,12 @@ import {
   type CapsuleVolumeSourcePins,
 } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+import { IncusError } from '../../../../errors'
 import { createOperationRequestHash } from '../shared'
 import type { OperationSupervisor } from '../../../../coordination'
 import type { IncusImagesClient } from '../../../../incus/client/images'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
+import type { PlacementService } from '../../placement'
 import type { CapsuleResourceDriver } from '../../resource/driver'
 import type { VolumeSourceRef } from '../../resource/types'
 import type { CapsuleSnapshotStore } from '../../snapshot/store'
@@ -47,6 +49,7 @@ export interface CapsuleCreateSubmissionDependencies<
   blueprints: CapsuleBlueprintRegistry
   images: IncusImagesClient
   driver: CapsuleResourceDriver
+  placement: PlacementService<TDatabase, TTables>
   snapshots: CapsuleSnapshotStore<TDatabase, TTables>
   operationEvents: CapsuleOperationEventPublisher
   stateEvents: CapsuleStateEventPublisher
@@ -67,7 +70,7 @@ export class CapsuleCreateSubmissionService<
   constructor(private readonly dependencies: CapsuleCreateSubmissionDependencies<TDatabase, TTables>) {}
 
   public async submit(input: CapsuleCreateSubmissionInput): Promise<CapsuleCreateReceipt> {
-    const { repository, blueprints, images } = this.dependencies
+    const { repository, blueprints, images, placement } = this.dependencies
     const requestHash = createOperationRequestHash(
       {
         operationType: CapsuleOperationType.CREATE,
@@ -91,8 +94,9 @@ export class CapsuleCreateSubmissionService<
       return replay.receipt
     }
     const blueprintPin = blueprints.pin(input.blueprintName, input.blueprintDigest)
+    const placementPin = await placement.resolve(blueprintPin.blueprint)
     const rootfsImagePin = await images.resolve(blueprintPin.blueprint.image_alias)
-    const volumeSources = await this.pinSources(this.seedSources(blueprintPin))
+    const volumeSources = await this.pinSources(this.seedSources(blueprintPin, placementPin.pool))
     /**
      * The repository repeats replay detection during acceptance so concurrent
      * submissions remain race-safe after the preflight lookup.
@@ -103,6 +107,7 @@ export class CapsuleCreateSubmissionService<
         requestHash,
         blueprintPin,
         rootfsImagePin,
+        placementPin,
         volumeSources,
       }),
     )
@@ -114,7 +119,7 @@ export class CapsuleCreateSubmissionService<
    * under its lock.
    */
   public async fork(input: CapsuleForkSubmissionInput): Promise<CapsuleCreateReceipt> {
-    const { repository, snapshots } = this.dependencies
+    const { repository, snapshots, placement } = this.dependencies
     const requestHash = createOperationRequestHash(
       {
         operationType: CapsuleOperationType.CREATE,
@@ -130,6 +135,14 @@ export class CapsuleCreateSubmissionService<
     }
 
     const snapshot = await snapshots.find(input.ownerId, input.snapshotId)
+    const placementPin = await placement.resolve(snapshot.blueprint)
+    // Volumes are cloned within one pool, so snapshots stored elsewhere cannot seed this fork.
+    if (snapshot.resources.some(resource => resource.pool !== placementPin.pool)) {
+      throw new IncusError('Fork source snapshots are stored outside the host storage pool.', 'CONFLICT', {
+        snapshotId: input.snapshotId,
+        pool: placementPin.pool,
+      })
+    }
     const volumeSources = await this.pinSources(
       snapshot.resources.map(
         resource =>
@@ -149,12 +162,13 @@ export class CapsuleCreateSubmissionService<
         ...input,
         requestHash,
         sourceCapsuleId: snapshot.capsuleId,
+        placementPin,
         volumeSources,
       }),
     )
   }
 
-  private seedSources(blueprint: CapsuleBlueprintPin): VolumeSourceEntry[] {
+  private seedSources(blueprint: CapsuleBlueprintPin, pool: string): VolumeSourceEntry[] {
     return blueprint.blueprint.provisioning.volumes.flatMap((volume): VolumeSourceEntry[] =>
       volume.type === 'clone'
         ? [
@@ -162,7 +176,7 @@ export class CapsuleCreateSubmissionService<
               volume.name,
               {
                 project: SEED_PROJECT,
-                pool: volume.pool,
+                pool,
                 volume: volume.source.volume,
                 snapshot: volume.source.snapshot,
               },

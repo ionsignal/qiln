@@ -69,6 +69,14 @@ export interface IncusNetworkCreate {
   config: IncusConfigMap
 }
 
+export interface IncusNetworkAcl {
+  name: string
+  description: string
+  config: IncusConfigMap
+  ingress: IncusConfigMap[]
+  egress: IncusConfigMap[]
+}
+
 export interface IncusImageAlias {
   name: string
   target: string

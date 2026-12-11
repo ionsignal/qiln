@@ -86,6 +86,7 @@ function detailsOf(plan: ConfigurePlan, inputs: InstallationInputs, observation:
   const delivered = LIST_FORMAT.format([
     'the four credentials',
     ...(ingress === null ? [] : [`the ingress configuration (${describeIngress(ingress)}${replacing})`]),
+    `the host bindings (pool ${layout.pool.name})`,
     ...(publish === null ? [] : ['the published port devices']),
   ])
   return {
@@ -102,6 +103,7 @@ function detailsOf(plan: ConfigurePlan, inputs: InstallationInputs, observation:
     'import-image': 'uploaded without an alias, then checked as a container image for the target architecture',
     'create-alias': `${imageAlias} points at the selected image`,
     'create-network': `${layout.network.name} · ${layout.network.ipv4Subnet} · managed bridge`,
+    'create-acl': `${INSTALLER_SPEC.capsules.acl} · capsule NICs accept ingress from ${layout.orchestrator.ipv4Address} only`,
     'create-volume': `${layout.postgres.volumeName} · ${layout.postgres.config.size} · in pool ${layout.pool.name}`,
     'create-instance': `${name} · ${architecture.incus} container · created stopped with autostart disabled${published}`,
     'update-instance': `${delivered} in one guarded complete instance update${published}`,

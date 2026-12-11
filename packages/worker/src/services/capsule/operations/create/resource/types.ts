@@ -1,6 +1,7 @@
 import type {
   CapsuleBlueprintIdentifier,
   CapsuleBlueprintPin,
+  CapsulePlacementPin,
   CapsuleResourceCleanupPolicyValue,
   CapsuleResourceTypeValue,
   CapsuleRootfsImagePin,
@@ -90,5 +91,6 @@ export interface CapsuleCreateResourcePlanInput {
   memory: string
   blueprintPin: CapsuleBlueprintPin
   rootfsImagePin: CapsuleRootfsImagePin
+  placement: CapsulePlacementPin
   volumeSources: CapsuleVolumeSourcePins
 }

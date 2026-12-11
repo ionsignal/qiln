@@ -13,6 +13,7 @@ import type {
   IncusInstanceCreate,
   IncusInstancePut,
   IncusNetwork,
+  IncusNetworkAcl,
   IncusNetworkCreate,
   IncusOperation,
   IncusOperationRef,
@@ -308,6 +309,31 @@ function parseNetwork(value: unknown): IncusNetwork {
   }
 }
 
+/**
+ * Incus reports an empty rule list or configuration as null.
+ */
+function ruleList(value: unknown, field: string): IncusConfigMap[] {
+  if (value === undefined || value === null) {
+    return []
+  }
+  if (!Array.isArray(value)) {
+    throw new IncusProtocolError(`Incus returned an invalid ${field} rule list.`)
+  }
+  const rules: unknown[] = value
+  return rules.map(rule => configMap(rule, field))
+}
+
+function parseNetworkAcl(value: unknown): IncusNetworkAcl {
+  const acl = resourceRecord(value, 'network ACL')
+  return {
+    name: requiredString(acl, 'name', 'network ACL'),
+    description: optionalString(acl, 'description'),
+    config: configMap(acl.config ?? {}, 'network ACL config'),
+    ingress: ruleList(acl.ingress, 'network ACL ingress'),
+    egress: ruleList(acl.egress, 'network ACL egress'),
+  }
+}
+
 function parseImageAlias(value: unknown): IncusImageAlias {
   const alias = resourceRecord(value, 'image alias')
   return {
@@ -555,6 +581,31 @@ export class IncusClient {
         type: network.type,
         description: network.description,
         config: network.config,
+      },
+    })
+  }
+
+  public async getNetworkAcl(name: string): Promise<IncusNetworkAcl> {
+    return parseNetworkAcl(await this.getMetadata(`/1.0/network-acls/${escapedPathPart(name)}`))
+  }
+
+  public async getNetworkAclOrNull(name: string): Promise<IncusNetworkAcl | null> {
+    return await nullIfMissing(() => this.getNetworkAcl(name))
+  }
+
+  public async createNetworkAcl(acl: IncusNetworkAcl): Promise<void> {
+    await this.json({
+      method: 'POST',
+      path: '/1.0/network-acls',
+      expectedStatus: 201,
+      expectedType: 'sync',
+      timeoutMs: this.requestTimeoutMs,
+      data: {
+        name: acl.name,
+        description: acl.description,
+        config: acl.config,
+        ingress: acl.ingress,
+        egress: acl.egress,
       },
     })
   }

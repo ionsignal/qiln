@@ -11,6 +11,7 @@ import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown
 import { lockCapsule } from '../locks'
 import { toCapsuleState } from '../operations/shared'
 import { toJsonObject } from '../persistence/json'
+import { releaseGpus } from '../placement'
 import type {
   ConfirmedRuntimeInput,
   RuntimeErrorInput,
@@ -69,6 +70,10 @@ export class CapsuleRuntimeRepository<
     return rows.flatMap(({ runtimeStatus, ...row }) => (runtimeStatus === null ? [] : [{ ...row, runtimeStatus }]))
   }
 
+  /**
+   * A confirmed offline observation is the only reconciliation outcome that
+   * proves the capsule's GPUs are idle, so it releases them.
+   */
   public async recordConfirmed(input: ConfirmedRuntimeInput): Promise<RuntimeStateResult> {
     const capsules = this.persistence.tables.capsules
     return await this.persistence.db.transaction(async tx => {
@@ -95,6 +100,9 @@ export class CapsuleRuntimeRepository<
         })
         .where(eq(capsules.id, capsule.id))
         .returning()
+      if (input.confirmedStatus === 'offline') {
+        await releaseGpus(tx, this.persistence.tables, capsule.id)
+      }
       return {
         capsule: toCapsuleState(updated),
         changed: capsule.runtimeStatus !== input.confirmedStatus || capsule.runtimeIp !== runtimeIp,
@@ -150,16 +158,14 @@ export class CapsuleRuntimeRepository<
       })
     }
     const [operation] = await tx
-      .select({ id: operations.id, type: operations.type, status: operations.status })
+      .select({ id: operations.id })
       .from(operations)
-      .where(and(eq(operations.capsuleId, capsuleId), inArray(operations.status, NONTERMINAL_OPERATION_STATUSES)))
+      .where(and(eq(operations.capsuleId, capsule.id), inArray(operations.status, NONTERMINAL_OPERATION_STATUSES)))
       .limit(1)
     if (operation) {
-      throw new IncusError('Runtime reconciliation is blocked by a nonterminal capsule operation.', 'CONFLICT', {
+      throw new IncusError('Runtime reconciliation cannot write while a capsule operation owns the aggregate.', 'CONFLICT', {
         capsuleId,
         operationId: operation.id,
-        operationType: operation.type,
-        operationStatus: operation.status,
       })
     }
     return capsule

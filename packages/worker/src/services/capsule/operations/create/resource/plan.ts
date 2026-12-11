@@ -63,10 +63,14 @@ export function createResourceInventoryEntries(
  * Blueprint alias remains audit evidence only and must not be resolved during
  * provider execution. `volumeSources` likewise decides which managed volumes
  * are cloned from a pinned snapshot; every other managed volume starts empty.
+ *
+ * `placement` supplies every host-owned value: the pool, network, ACL, volume
+ * quota, and bind paths. GPUs are not planned here, because they are assigned
+ * when the capsule starts.
  */
 export class CapsuleCreateResourcePlanner {
   public plan(input: CapsuleCreateResourcePlanInput): CapsuleCreateResourcePlan {
-    const { namespace, capsuleId, name, cpu, memory, rootfsImagePin, volumeSources } = input
+    const { namespace, capsuleId, name, cpu, memory, rootfsImagePin, placement, volumeSources } = input
     // Reuse the verified immutable Blueprint pin before resolving any
     // provisioning target. Clone, non-versioned, and bind paths must never
     // become planned writes.
@@ -79,9 +83,10 @@ export class CapsuleCreateResourcePlanner {
     for (const volume of blueprint.provisioning.volumes) {
       const volumeName = capsuleVolumeName(capsuleId, volume.name)
       if (volume.type === 'bind') {
+        const hostPath = placement.binds[volume.name]
         dynamicDevices[volume.name] = {
           type: 'disk',
-          source: volume.host_path,
+          source: hostPath,
           path: volume.mount_path,
           readonly: volume.readonly ? 'true' : 'false',
           shift: volume.shifted ? 'true' : 'false',
@@ -89,17 +94,17 @@ export class CapsuleCreateResourcePlanner {
         bindMounts.push({
           kind: 'bindMount',
           deviceName: volume.name,
-          hostPath: volume.host_path,
+          hostPath,
           mountPath: volume.mount_path,
           readonly: volume.readonly,
           shifted: volume.shifted,
           resourceType: CapsuleResourceType.BIND_MOUNT,
-          resourceKey: bindMountResourceKey(namespace, volume.host_path, volume.mount_path),
+          resourceKey: bindMountResourceKey(namespace, hostPath, volume.mount_path),
           blueprintVolumeName: volume.name,
           cleanupPolicy: CapsuleResourceCleanupPolicy.EXTERNAL,
           metadata: {
             namespace,
-            hostPath: volume.host_path,
+            hostPath,
             mountPath: volume.mount_path,
             readonly: volume.readonly,
             shifted: volume.shifted,
@@ -114,7 +119,9 @@ export class CapsuleCreateResourcePlanner {
         })
       }
       const versioned = isVersionedVolume(volume)
-      const config: Record<string, string> = {}
+      const config: Record<string, string> = {
+        size: String(placement.volumeQuotaBytes),
+      }
       if (volume.shifted) {
         config['security.shifted'] = 'true'
       }
@@ -122,7 +129,7 @@ export class CapsuleCreateResourcePlanner {
         kind: 'volume',
         versioned,
         deviceName: volume.name,
-        pool: volume.pool,
+        pool: placement.pool,
         volumeName,
         mountPath: volume.mount_path,
         readonly: volume.readonly,
@@ -130,12 +137,12 @@ export class CapsuleCreateResourcePlanner {
         source,
         config,
         resourceType: CapsuleResourceType.ZFS_VOLUME,
-        resourceKey: volumeResourceKey(namespace, volume.pool, volumeName),
+        resourceKey: volumeResourceKey(namespace, placement.pool, volumeName),
         blueprintVolumeName: volume.name,
         cleanupPolicy: CapsuleResourceCleanupPolicy.DELETE_WITH_CAPSULE,
         metadata: {
           namespace,
-          pool: volume.pool,
+          pool: placement.pool,
           volumeName,
           mountPath: volume.mount_path,
           versioned,
@@ -144,13 +151,13 @@ export class CapsuleCreateResourcePlanner {
       })
       dynamicDevices[volume.name] = {
         type: 'disk',
-        pool: volume.pool,
+        pool: placement.pool,
         source: volumeName,
         path: volume.mount_path,
         readonly: volume.readonly ? 'true' : 'false',
       }
       attachedVolumes.push({
-        pool: volume.pool,
+        pool: placement.pool,
         volumeName,
         mountPath: volume.mount_path,
         readonly: volume.readonly,
@@ -171,7 +178,20 @@ export class CapsuleCreateResourcePlanner {
       config['user.vendor-data'] = mergeCloudInit(config['user.vendor-data'], chownCommands)
     }
     const devices: IncusDeviceMap = {
-      ...blueprint.runtime.devices,
+      root: {
+        type: 'disk',
+        pool: placement.pool,
+        path: '/',
+      },
+      eth0: {
+        type: 'nic',
+        network: placement.network,
+        'security.acls': placement.acl,
+        // A bound ACL rejects any egress that none of its rules allows.
+        'security.acls.default.egress.action': 'allow',
+        'security.ipv4_filtering': 'true',
+        'security.mac_filtering': 'true',
+      },
       ...dynamicDevices,
     }
     return {

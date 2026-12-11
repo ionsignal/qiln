@@ -5,6 +5,7 @@ import {
   type CapsuleTables,
 } from '@qiln/core/server'
 import { IncusError } from '../../../../errors'
+import { readPlacement, type CapsulePins } from '../../pins'
 import { assertCapsuleResourceInventoryMatches } from '../../resource/inventory'
 import {
   bindMountResourceKey,
@@ -19,7 +20,6 @@ import {
   parseProjectResourceMetadata,
   parseVolumeResourceMetadata,
 } from '../../resource/metadata'
-import type { CapsulePins } from '../../pins'
 import type { SnapshotPlan, SnapshotResource, SnapshotVolume } from './types'
 
 export interface SnapshotPlanInput {
@@ -39,12 +39,15 @@ function conflict(operationId: string, message: string): never {
  * Proves the complete capsule inventory and selects only versioned Blueprint
  * volumes without artifact roots or filesystem inspection.
  *
- * Non-versioned volumes and binds remain part of inventory validation, but
- * never become provider snapshot plans or committed snapshot references.
+ * Pool and bind paths are proven against the capsule's placement pin, never the
+ * live host bindings. Non-versioned volumes and binds remain part of inventory
+ * validation, but never become provider snapshot plans or committed snapshot
+ * references.
  */
 export class VersionedVolumeSnapshotPlanner {
   public create({ operationId, capsule, pins, resources }: SnapshotPlanInput): SnapshotPlan {
     const blueprint = pins.blueprint.blueprint
+    const placement = readPlacement(capsule)
     assertCapsuleResourceInventoryMatches(
       CapsuleResourceInventoryDigestSchema.parse(capsule.resourceInventoryDigest),
       resources.map(resource => ({
@@ -112,11 +115,11 @@ export class VersionedVolumeSnapshotPlanner {
           resource.resourceType !== 'bind_mount' ||
           resource.cleanupPolicy !== 'external' ||
           metadata.namespace !== project ||
-          metadata.hostPath !== volume.host_path ||
+          metadata.hostPath !== placement.binds[volume.name] ||
           metadata.mountPath !== volume.mount_path ||
           metadata.readonly !== volume.readonly ||
           metadata.shifted !== volume.shifted ||
-          resource.resourceKey !== bindMountResourceKey(project, volume.host_path, volume.mount_path)
+          resource.resourceKey !== bindMountResourceKey(project, metadata.hostPath, metadata.mountPath)
         ) {
           conflict(operationId, 'Capsule bind configuration disagrees with the pinned Blueprint.')
         }
@@ -128,7 +131,7 @@ export class VersionedVolumeSnapshotPlanner {
         resource.resourceType !== 'zfs_volume' ||
         resource.cleanupPolicy !== 'delete_with_capsule' ||
         metadata.namespace !== project ||
-        metadata.pool !== volume.pool ||
+        metadata.pool !== placement.pool ||
         metadata.mountPath !== volume.mount_path ||
         metadata.versioned !== versioned ||
         resource.resourceKey !== volumeResourceKey(project, metadata.pool, metadata.volumeName)

@@ -1,6 +1,7 @@
 import { INSTALLER_SPEC } from './spec'
 import { networkInput } from './network'
 import { volumeInput } from './storage'
+import { aclInput } from './placement'
 import { delivery, type Observation } from './observe'
 import { instancePut, requireNoCollision } from './credentials'
 import { assertInstance, instanceInput, isStopped, publishedDevices } from './instance'
@@ -83,6 +84,9 @@ export async function apply(
     case 'create-network':
       await client.createNetwork(networkInput(layout))
       return
+    case 'create-acl':
+      await client.createNetworkAcl(aclInput(layout))
+      return
     case 'create-volume':
       await client.createStoragePoolVolume(layout.pool.name, volumeInput(layout))
       return
@@ -101,7 +105,7 @@ export async function apply(
           retry: retry.configure,
         })
       }
-      const values = delivery(observation)
+      const values = delivery(observation, inputs)
       if (values === null || ingress?.digest !== plan.ingress) {
         return defect()
       }

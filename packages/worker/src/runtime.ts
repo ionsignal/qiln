@@ -24,6 +24,7 @@ type ResolvedWorkerRuntimeConfig = WorkerRuntimeConfig & {
   incus: NonNullable<WorkerRuntimeConfig['incus']>
   caddy: NonNullable<WorkerRuntimeConfig['caddy']>
   routing: NonNullable<WorkerRuntimeConfig['routing']>
+  bindings: NonNullable<WorkerRuntimeConfig['bindings']>
 }
 
 class WorkerRuntimeFailStopError extends Error {
@@ -54,6 +55,9 @@ function resolveWorkerRuntimeConfig(config?: WorkerRuntimeConfig): ResolvedWorke
   if (!config.routing) {
     throw new Error(`${WORKER_LOG_PREFIX} Missing required configuration: config.routing is required.`)
   }
+  if (!config.bindings) {
+    throw new Error(`${WORKER_LOG_PREFIX} Missing required configuration: config.bindings is required.`)
+  }
   return {
     ...config,
     database: config.database,
@@ -61,6 +65,7 @@ function resolveWorkerRuntimeConfig(config?: WorkerRuntimeConfig): ResolvedWorke
     incus: config.incus,
     caddy: config.caddy,
     routing: config.routing,
+    bindings: config.bindings,
   }
 }
 
@@ -130,6 +135,7 @@ export class QilnWorkerRuntime<
       blueprints: this.blueprints,
       supervisor: this.supervisor,
       routing: this.config.routing,
+      bindings: this.config.bindings,
       persistence: options.persistence,
     })
   }
@@ -181,6 +187,7 @@ export class QilnWorkerRuntime<
 
       await this.blueprints.load(blueprintDirectory)
       await this.incus.init()
+      await this.logGpuInventory()
       await this.channel.start()
 
       /**
@@ -228,6 +235,19 @@ export class QilnWorkerRuntime<
     } catch (error: unknown) {
       await this.disposeAfterStartupFailure(error)
       throw error
+    }
+  }
+
+  /**
+   * Inventory is read again at every admission. This only makes the host's
+   * cards visible at boot, and a failed read stops startup like any other
+   * Incus read.
+   */
+  private async logGpuInventory(): Promise<void> {
+    const cards = await this.incus.resources.gpus()
+    console.log(`${WORKER_LOG_PREFIX} Host GPU inventory: ${cards.length} card(s).`)
+    for (const card of cards) {
+      console.log(`${WORKER_LOG_PREFIX}   ${card.pciAddress} [vendor ${card.vendorId}] ${card.product}`)
     }
   }
 

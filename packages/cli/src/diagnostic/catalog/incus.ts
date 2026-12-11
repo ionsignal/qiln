@@ -122,6 +122,11 @@ export const incusDiagnostics = Object.freeze({
     'Qiln does not overwrite or partially repair conflicting network ownership or configuration.',
     'Inspect the network and resolve the conflict manually while preserving unrelated workloads.',
   ),
+  INCOMPATIBLE_INCUS_ACL: entry(
+    'Existing capsule ACL conflicts with the installation',
+    'Capsule NICs may already be bound to the ACL, so Qiln does not overwrite or partially repair it.',
+    'Inspect the ACL and resolve the conflict manually while preserving unrelated workloads.',
+  ),
   INCUS_NETWORK_VERIFICATION_FAILED: entry(
     'Managed network is absent after creation',
     'Qiln cannot create the orchestrator against an unverified network.',

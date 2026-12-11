@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { loadConfig } from 'c12'
-import { parseHostCredential, readCredentialSource } from '@qiln/core/server'
+import { parseHostCredential, readCredentialSource, readHostBindings } from '@qiln/core/server'
+import type { HostBindings } from '@qiln/core/server'
 import type { EnvironmentConfig, EnvironmentDefaults } from '@/types'
 
 const CONFIG_FILE = 'app/dist/server/config'
@@ -58,4 +59,17 @@ export async function loadEnvironmentConfig(): Promise<EnvironmentConfig> {
     nats: { ...defaults.nats, token: credential.natsToken },
     incus: { ...defaults.incus, ...credential.incus },
   }
+}
+
+/**
+ * Loads the host bindings file named by QILN_HOST_BINDINGS_PATH. Only the
+ * embedded Worker needs it, so scripts that merely read configuration never
+ * require the file.
+ */
+export async function loadHostBindings(): Promise<HostBindings> {
+  const path = process.env.QILN_HOST_BINDINGS_PATH?.trim()
+  if (!path) {
+    throw new Error('QILN_HOST_BINDINGS_PATH is not set.')
+  }
+  return await readHostBindings(path)
 }

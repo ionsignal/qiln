@@ -15,6 +15,7 @@ export const INSTALL_ACTIONS = [
   'import-image',
   'create-alias',
   'create-network',
+  'create-acl',
   'create-volume',
   'create-instance',
   'update-instance',
@@ -43,13 +44,13 @@ const text = z.string().min(1).max(256)
  * `pin` says that none is recorded yet. `image.import` uploads the staged
  * content without an alias, and `image.alias` points the managed alias at the
  * selected image. `image.replace` names the previous managed target and every
- * alias attached to it, which is the only destructive step. `publish` says that
- * the published port devices of an existing instance differ from the expected
- * ones, and the guarded instance update reconciles them like the credentials.
- * `ingress` is the key-free digest of the generated ingress configuration, so a
- * renewed certificate or a changed endpoint is a different plan. It is null
- * while no certificate is available and in the first gate of an image
- * replacement.
+ * alias attached to it, which is the only destructive step. `acl` creates the
+ * shared capsule ACL beside the network. `publish` says that the published port
+ * devices of an existing instance differ from the expected ones, and the guarded
+ * instance update reconciles them like the credentials. `ingress` is the
+ * key-free digest of the generated ingress configuration, so a renewed
+ * certificate or a changed endpoint is a different plan. It is null while no
+ * certificate is available and in the first gate of an image replacement.
  */
 export const planSchema = z.strictObject({
   kind: z.literal('configure'),
@@ -62,6 +63,7 @@ export const planSchema = z.strictObject({
   }),
   pin: z.boolean(),
   network: z.boolean(),
+  acl: z.boolean(),
   volume: z.boolean(),
   instance: z.boolean(),
   publish: z.boolean(),
@@ -132,6 +134,9 @@ export function actionsOf(plan: ConfigurePlan): readonly InstallAction[] {
   }
   if (plan.network) {
     actions.push('create-network')
+  }
+  if (plan.acl) {
+    actions.push('create-acl')
   }
   if (plan.volume) {
     actions.push('create-volume')

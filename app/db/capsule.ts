@@ -48,6 +48,7 @@ export const {
   capsuleOperationSteps,
   capsuleResources,
   capsulePreviews,
+  capsuleGpuAssignments,
   capsuleSnapshots,
   capsuleForks,
   capsuleSnapshotResourceReferences,

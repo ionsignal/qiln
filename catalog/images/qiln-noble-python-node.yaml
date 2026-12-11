@@ -239,10 +239,10 @@ files:
       UseDNS no
       MaxAuthTries 3
 
-      # Production must enforce gateway-only branch SSH ingress with a
-      # Host-managed Incus ACL limited to the gateway private /32 before
-      # relying on eventual authorized-key synchronization.
-      AllowUsers qiln@10.10.10.10
+      # Gateway-only branch SSH ingress is enforced by the shared Incus network
+      # ACL that the installer binds to every capsule NIC, so the image carries
+      # no gateway address.
+      AllowUsers qiln
 
   # Generates only absent branch host keys, preserves the synchronized
   # authorized-key file, and validates the complete sshd configuration before

@@ -17,19 +17,6 @@ export const CapsuleBlueprintAbsolutePathSchema = z.string().refine(isCanonicalA
   message: 'Blueprint paths must be canonical absolute POSIX paths.',
 })
 
-/**
- * A narrow runtime device passthrough.
- *
- * Qiln validates only the shape current capsule blueprints require rather than
- * making Core a complete Incus API schema package.
- */
-export const CapsuleBlueprintDeviceSchema = z
-  .object({
-    type: z.string(),
-  })
-  .catchall(z.string())
-
-export const CapsuleBlueprintDeviceMapSchema = z.record(z.string(), CapsuleBlueprintDeviceSchema)
 export const CapsuleBlueprintVolumeTypeSchema = z.enum(['clone', 'empty', 'bind'])
 
 export const CapsuleBlueprintBaseVolumeSchema = z.object({
@@ -42,11 +29,10 @@ export const CapsuleBlueprintBaseVolumeSchema = z.object({
 /**
  * Clones a seed snapshot from the default project. Create acceptance pins the
  * exact snapshot identity, so later reconstruction never resolves this name
- * again.
+ * again. The storage pool is a host binding, never a Blueprint value.
  */
 export const CapsuleBlueprintCloneVolumeSchema = CapsuleBlueprintBaseVolumeSchema.extend({
   type: z.literal('clone'),
-  pool: z.string().trim().min(1),
   source: z
     .object({
       volume: z.string().trim().min(1),
@@ -58,12 +44,15 @@ export const CapsuleBlueprintCloneVolumeSchema = CapsuleBlueprintBaseVolumeSchem
 export const CapsuleBlueprintEmptyVolumeSchema = CapsuleBlueprintBaseVolumeSchema.extend({
   type: z.literal('empty'),
   versioned: z.boolean(),
-  pool: z.string().trim().min(1),
 }).strict()
 
+/**
+ * Names a host directory binding. The host maps the binding to a path at create
+ * acceptance, and the capsule pins the resolved path.
+ */
 export const CapsuleBlueprintBindMountVolumeSchema = CapsuleBlueprintBaseVolumeSchema.extend({
   type: z.literal('bind'),
-  host_path: CapsuleBlueprintAbsolutePathSchema,
+  binding: CapsuleBlueprintIdentifierSchema,
 }).strict()
 
 export const CapsuleBlueprintVolumeDefinitionSchema = z.discriminatedUnion('type', [
@@ -103,23 +92,33 @@ export const CapsuleBlueprintFileDefinitionSchema = z
     }
   })
 
+/**
+ * A GPU requirement, not devices. The host owns the card inventory, so the
+ * Worker picks concrete NVIDIA cards when a capsule starts.
+ */
+export const CapsuleBlueprintAcceleratorSchema = z
+  .object({
+    type: z.literal('cuda'),
+    count: z.number().int().positive(),
+  })
+  .strict()
+
 export const CapsuleBlueprintRuntimeSchema = z
   .object({
     config: CapsuleBlueprintConfigMapSchema.default({}),
-    devices: CapsuleBlueprintDeviceMapSchema.default({}),
+    accelerator: CapsuleBlueprintAcceleratorSchema.optional(),
   })
   .strict()
 
 export type CapsuleBlueprintConfigMap = z.infer<typeof CapsuleBlueprintConfigMapSchema>
 export type CapsuleBlueprintIdentifier = z.infer<typeof CapsuleBlueprintIdentifierSchema>
-export type CapsuleBlueprintDevice = z.infer<typeof CapsuleBlueprintDeviceSchema>
-export type CapsuleBlueprintDeviceMap = z.infer<typeof CapsuleBlueprintDeviceMapSchema>
 export type CapsuleBlueprintVolumeType = z.infer<typeof CapsuleBlueprintVolumeTypeSchema>
 export type CapsuleBlueprintCloneVolume = z.infer<typeof CapsuleBlueprintCloneVolumeSchema>
 export type CapsuleBlueprintEmptyVolume = z.infer<typeof CapsuleBlueprintEmptyVolumeSchema>
 export type CapsuleBlueprintBindMountVolume = z.infer<typeof CapsuleBlueprintBindMountVolumeSchema>
 export type CapsuleBlueprintVolumeDefinition = z.infer<typeof CapsuleBlueprintVolumeDefinitionSchema>
 export type CapsuleBlueprintFileDefinition = z.infer<typeof CapsuleBlueprintFileDefinitionSchema>
+export type CapsuleBlueprintAccelerator = z.infer<typeof CapsuleBlueprintAcceleratorSchema>
 export type CapsuleBlueprintRuntime = z.infer<typeof CapsuleBlueprintRuntimeSchema>
 export type CapsuleBlueprintManagedVolume = CapsuleBlueprintCloneVolume | CapsuleBlueprintEmptyVolume
 

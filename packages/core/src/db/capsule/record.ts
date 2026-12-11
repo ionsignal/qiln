@@ -15,6 +15,7 @@ import {
   CapsuleLifecycleStatusValues,
   CapsuleRuntimeStatusValues,
   type CapsuleBlueprintPin,
+  type CapsulePlacementPin,
   type CapsuleResourceInventoryDigest,
   type CapsuleRootfsImagePin,
   type CapsuleVolumeSourcePins,
@@ -34,10 +35,11 @@ export const capsuleRuntimeStatusEnum = pgEnum('capsule_runtime_status', Capsule
  * Creates the durable capsule table: identity, lifecycle, runtime, and the
  * immutable creation input.
  *
- * `blueprintPin`, `rootfsImagePin`, and `volumeSources` are written once at
- * create acceptance and never updated. Operations and snapshots reference them
- * instead of copying them, so every snapshot of a capsule can be restored with
- * the same pins.
+ * `blueprintPin`, `rootfsImagePin`, `placementPin`, and `volumeSources` are
+ * written once at create acceptance and never updated. Operations and snapshots
+ * reference them instead of copying them, so every snapshot of a capsule can be
+ * restored with the same pins. The placement pin, not the live host bindings, is
+ * the authority for the pool, bind paths, and quota of this capsule.
  *
  * Destroyed, creation-failed, and cleanup-required capsules remain durable for
  * audit. Names are unique per owner among capsules that can still be named;
@@ -66,6 +68,7 @@ export function createCapsulesTable(ownerIdColumn: PgColumn) {
       memory: text('memory').notNull(),
       blueprintPin: jsonb('blueprint_pin').$type<CapsuleBlueprintPin>().notNull(),
       rootfsImagePin: jsonb('rootfs_image_pin').$type<CapsuleRootfsImagePin>().notNull(),
+      placementPin: jsonb('placement_pin').$type<CapsulePlacementPin>().notNull(),
       volumeSources: jsonb('volume_sources').$type<CapsuleVolumeSourcePins>().notNull(),
       resourceInventoryDigest: text('resource_inventory_digest').$type<CapsuleResourceInventoryDigest>(),
       destroyedAt: timestamp('destroyed_at', {

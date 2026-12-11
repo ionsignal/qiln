@@ -9,6 +9,7 @@ import type { OperationSupervisor } from '../../../coordination'
 import type { IncusClient } from '../../../incus/client'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../events'
 import type { CapsuleOperationStepStore } from '../operations/shared/operationStepStore'
+import type { PlacementService } from '../placement'
 import type { PreviewGate } from '../routing/preview/gate'
 import type { CapsuleChannel, CapsulePersistence, CapsuleTables } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
@@ -28,6 +29,7 @@ export interface ComposeCreateSnapshotCapabilityOptions<
   incus: IncusClient
   channel: CapsuleChannel
   supervisor: OperationSupervisor
+  placement: PlacementService<TDatabase, TTables>
   operationSteps: CapsuleOperationStepStore<TDatabase, TTables>
   operationEvents: CapsuleOperationEventPublisher
   stateEvents: CapsuleStateEventPublisher
@@ -78,6 +80,7 @@ export function composeCreateSnapshotCapability<TDatabase extends PostgresJsData
       options.supervisor,
       options.operationEvents,
       options.stateEvents,
+      options.placement,
     ),
     abandonment: new SnapshotAbandonment({
       repository,

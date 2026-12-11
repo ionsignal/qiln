@@ -3,6 +3,7 @@ export * from './resource'
 export * from './operation'
 export * from './snapshot'
 export * from './preview'
+export * from './gpu'
 
 export { createCapsuleSchema } from './schema'
 export { defineCapsuleRelations } from './relations'

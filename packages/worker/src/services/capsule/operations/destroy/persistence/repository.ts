@@ -10,6 +10,7 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError, isUniqueConstraintViolation } from '../../../../../errors'
 import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../../../failures'
 import { lockCapsule, lockOperation } from '../../../locks'
+import { releaseGpus } from '../../../placement'
 import { toJsonObject } from '../../../persistence/json'
 import { assertOperationReplayIdentity, toCapsuleOperationTransition, toCapsuleState } from '../../shared'
 import { targetDigest } from './targets'
@@ -36,6 +37,9 @@ interface Locked {
  *
  * Retirement is conservative availability state. Failure never automatically
  * makes a retired snapshot usable again.
+ *
+ * Completion releases the capsule's GPU assignments. Every other outcome keeps
+ * them, because only a completed destroy proves the capsule's devices idle.
  */
 export class DestroyCapsuleOperationRepository<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -313,6 +317,7 @@ export class DestroyCapsuleOperationRepository<
       if (!operation || !capsule) {
         throw new IncusError('Destroy completion did not update its complete aggregate.', 'CONFLICT')
       }
+      await releaseGpus(tx, t, capsule.id)
       return this.terminal({ operation, capsule })
     })
   }

@@ -5,6 +5,7 @@ import { IncusImagesClient } from './images'
 import { IncusInstancesClient } from './instances'
 import { IncusOperationsClient } from './operations'
 import { IncusProjectsClient } from './projects'
+import { IncusResourcesClient } from './resources'
 import { IncusStorageClient } from './storage/index'
 import type { WorkerIncusConfig } from '../../types'
 
@@ -24,6 +25,7 @@ export class IncusClient {
   public readonly images: IncusImagesClient
   public readonly storage: IncusStorageClient
   public readonly projects: IncusProjectsClient
+  public readonly resources: IncusResourcesClient
 
   constructor(config: WorkerIncusConfig = {}) {
     this.transport = new IncusTransport(config)
@@ -31,6 +33,7 @@ export class IncusClient {
     const scoped = new ProjectTransport(this.transport, defaultProject)
     this.projects = new IncusProjectsClient(this.transport)
     this.images = new IncusImagesClient(this.transport)
+    this.resources = new IncusResourcesClient(this.transport)
     this.instances = new IncusInstancesClient(scoped)
     this.files = new IncusFilesClient(scoped)
     this.storage = new IncusStorageClient(scoped)

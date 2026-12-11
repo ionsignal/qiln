@@ -37,7 +37,7 @@ export function snapshotTargets({
   references,
   capsuleResources,
 }: SnapshotProofInput): CapsuleDestroyResourcePlan[] {
-  const { capsule, blueprint } = proof
+  const { capsule, blueprint, placement } = proof
   const project = `user-${capsule.ownerId}`
   const volumes = blueprint.blueprint.provisioning.volumes.filter(isManagedVolume).filter(isVersionedVolume)
   const targets: CapsuleDestroyResourcePlan[] = []
@@ -58,7 +58,7 @@ export function snapshotTargets({
         resource.provider !== 'incus' ||
         resource.kind !== 'custom_volume_snapshot' ||
         resource.project !== project ||
-        resource.pool !== volume.pool ||
+        resource.pool !== placement.pool ||
         resource.sourceVolume !== capsuleVolumeName(capsule.id, volume.name) ||
         source.resourceType !== 'zfs_volume' ||
         source.blueprintVolumeName !== volume.name

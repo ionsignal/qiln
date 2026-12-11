@@ -20,9 +20,9 @@ import type { DestroyProof, DestroyResource } from '../types'
 /**
  * These UUID-based identities are the existing supported provider naming
  * contract. Recorded identities must agree; drift never selects a replacement
- * resource for deletion.
+ * resource for deletion. The pool comes from the capsule's placement pin.
  */
-export function capsuleTargets({ capsule, origin, blueprint }: DestroyProof): CapsuleDestroyResourcePlan[] {
+export function capsuleTargets({ capsule, origin, blueprint, placement }: DestroyProof): CapsuleDestroyResourcePlan[] {
   const project = `user-${capsule.ownerId}`
   const base = {
     source: 'capsule' as const,
@@ -52,7 +52,7 @@ export function capsuleTargets({ capsule, origin, blueprint }: DestroyProof): Ca
                 kind: 'volume',
                 provider: 'incus',
                 project,
-                pool: volume.pool,
+                pool: placement.pool,
                 volumeName: capsuleVolumeName(capsule.id, volume.name),
               },
               proof: {
@@ -72,7 +72,10 @@ export function capsuleTargets({ capsule, origin, blueprint }: DestroyProof): Ca
  * No old status, last-operation reference, or failure field is rewritten.
  * Provisioning files and binds have no independent deletion obligation.
  */
-export function verifyResources({ capsule, origin, blueprint }: DestroyProof, resources: readonly DestroyResource[]): void {
+export function verifyResources(
+  { capsule, origin, blueprint, placement }: DestroyProof,
+  resources: readonly DestroyResource[],
+): void {
   const namespace = `user-${capsule.ownerId}`
   const instanceName = capsuleInstanceName(capsule.id)
   for (const resource of resources) {
@@ -115,7 +118,7 @@ export function verifyResources({ capsule, origin, blueprint }: DestroyProof, re
           volume !== undefined &&
           volume.type !== 'bind' &&
           metadata.namespace === namespace &&
-          metadata.pool === volume.pool &&
+          metadata.pool === placement.pool &&
           metadata.volumeName === capsuleVolumeName(capsule.id, volume.name) &&
           resource.resourceKey === volumeResourceKey(namespace, metadata.pool, metadata.volumeName) &&
           resource.cleanupPolicy === 'delete_with_capsule'
@@ -129,9 +132,9 @@ export function verifyResources({ capsule, origin, blueprint }: DestroyProof, re
         valid =
           volume?.type === 'bind' &&
           metadata.namespace === namespace &&
-          metadata.hostPath === volume.host_path &&
+          metadata.hostPath === placement.binds[volume.name] &&
           metadata.mountPath === volume.mount_path &&
-          resource.resourceKey === bindMountResourceKey(namespace, volume.host_path, volume.mount_path) &&
+          resource.resourceKey === bindMountResourceKey(namespace, metadata.hostPath, metadata.mountPath) &&
           resource.cleanupPolicy === 'external'
         break
       }
@@ -142,12 +145,10 @@ export function verifyResources({ capsule, origin, blueprint }: DestroyProof, re
           metadata.instanceName === instanceName &&
           resource.cleanupPolicy === 'delete_with_capsule' &&
           (metadata.target === 'instance' ||
-            blueprint.blueprint.provisioning.volumes.some(
-              volume =>
-                volume.type !== 'bind' &&
-                volume.pool === metadata.pool &&
-                capsuleVolumeName(capsule.id, volume.name) === metadata.volumeName,
-            ))
+            (metadata.pool === placement.pool &&
+              blueprint.blueprint.provisioning.volumes.some(
+                volume => volume.type !== 'bind' && capsuleVolumeName(capsule.id, volume.name) === metadata.volumeName,
+              )))
         break
       }
     }

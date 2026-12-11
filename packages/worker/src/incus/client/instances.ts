@@ -1,8 +1,10 @@
 import { z } from 'zod'
 import { IncusError } from '../../errors'
 import {
+  IncusDeviceMapSchema,
   IncusInstanceCreatePayloadSchema,
   IncusInstanceFullSchema,
+  type IncusDeviceMap,
   type IncusInstanceCreatePayload,
   type IncusInstanceFull,
 } from './schemas/instance'
@@ -56,6 +58,22 @@ export class IncusInstancesClient {
     }
     await this.transport.operation('/instances', 'POST', {
       body: parsed.data,
+    })
+  }
+
+  /**
+   * Merges devices into an instance's configuration, replacing same-named
+   * devices. Used to attach the GPUs assigned to a stopped capsule.
+   */
+  public async patchDevices(name: string, devices: IncusDeviceMap): Promise<void> {
+    const parsed = IncusDeviceMapSchema.safeParse(devices)
+    if (!parsed.success) {
+      throw new IncusError('Invalid Incus Instance Devices Payload', 'VALIDATION_ERROR', z.treeifyError(parsed.error))
+    }
+    await this.transport.operation(`/instances/${encodeURIComponent(name)}`, 'PATCH', {
+      body: {
+        devices: parsed.data,
+      },
     })
   }
 

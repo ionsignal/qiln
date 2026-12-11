@@ -1,5 +1,6 @@
 import { assertVolume } from './storage'
 import { assertNetwork } from './network'
+import { assertAcl } from './placement'
 import { delivery, type Observation } from './observe'
 import { assertInstance, isStopped, publishedFits } from './instance'
 import { checkoutPlanOf } from './checkout/judge'
@@ -142,15 +143,19 @@ function credentialsPlan(
  * could not complete. An empty plan means the installation already matches.
  * Published port drift is not an incompatibility: it only sets `publish`. The
  * ingress digest binds the approval to the generated configuration, and an
- * ingress that is not derivable yet only sets `deliver`. A running orchestrator
- * is never changed, so a plan that would change it is refused.
+ * ingress that is not derivable yet only sets `deliver`. The host bindings are
+ * derived from the inputs, so drift in them also only sets `deliver`. A running
+ * orchestrator is never changed, so a plan that would change it is refused.
  */
 export function planOf(observation: Observation, request: PlanRequest): ConfigurePlan {
   const { inputs, roster, retry } = request
   const { layout } = inputs
-  const { fingerprint, pin, network, volume, instance } = observation
+  const { fingerprint, pin, network, acl, volume, instance } = observation
   if (network !== null) {
     assertNetwork(network, layout, retry.inspect)
+  }
+  if (acl !== null) {
+    assertAcl(acl, layout, retry.inspect)
   }
   if (volume !== null) {
     assertVolume(volume, layout, retry.inspect)
@@ -160,7 +165,7 @@ export function planOf(observation: Observation, request: PlanRequest): Configur
     assertInstance(instance.value, fingerprint, inputs, retry.configure)
   }
   const mode = credentialsPlan(observation, roster, retry.configure)
-  const values = delivery(observation)
+  const values = delivery(observation, inputs)
   const plan: ConfigurePlan = {
     kind: 'configure',
     fingerprint,
@@ -168,6 +173,7 @@ export function planOf(observation: Observation, request: PlanRequest): Configur
     image: imagePlan(observation, inputs, retry.configure),
     pin: pin !== fingerprint,
     network: network === null,
+    acl: acl === null,
     volume: volume === null,
     instance: instance === null,
     publish: instance !== null && !publishedFits(instance.value, inputs),
@@ -202,6 +208,7 @@ export function firstGate(plan: ConfigurePlan): ConfigurePlan | null {
     image: { replace: null, import: true, alias: false },
     pin: false,
     network: false,
+    acl: false,
     volume: false,
     instance: false,
     publish: false,

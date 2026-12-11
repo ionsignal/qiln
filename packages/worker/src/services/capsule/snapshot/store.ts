@@ -9,7 +9,7 @@ import {
   type CapsuleTables,
 } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
-import { readPins } from '../pins'
+import { readPins, readPlacement } from '../pins'
 import { volumeResourceKey } from '../resource/identity'
 import { parseVolumeResourceMetadata } from '../resource/metadata'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
@@ -143,9 +143,9 @@ export class CapsuleSnapshotStore<
     ) {
       conflict(snapshot.id, 'Snapshot does not resolve a completed, owned Create Snapshot operation.')
     }
-    const versionedVolumes = readPins(capsule)
-      .blueprint.blueprint.provisioning.volumes.filter(isManagedVolume)
-      .filter(isVersionedVolume)
+    const blueprint = readPins(capsule).blueprint.blueprint
+    const { pool } = readPlacement(capsule)
+    const versionedVolumes = blueprint.provisioning.volumes.filter(isManagedVolume).filter(isVersionedVolume)
     if ((versionedVolumes.length > 0) !== (operation.providerMutationStartedAt !== null)) {
       conflict(snapshot.id, 'Snapshot provider intent does not agree with its versioned-volume coverage.')
     }
@@ -181,7 +181,7 @@ export class CapsuleSnapshotStore<
       if (
         metadata.namespace !== `user-${capsule.ownerId}` ||
         metadata.namespace !== reference.project ||
-        metadata.pool !== volume.pool ||
+        metadata.pool !== pool ||
         metadata.pool !== reference.pool ||
         metadata.volumeName !== reference.sourceVolume ||
         metadata.mountPath !== volume.mount_path ||
@@ -209,6 +209,7 @@ export class CapsuleSnapshotStore<
     }
     return {
       ...snapshot,
+      blueprint,
       resources,
     }
   }

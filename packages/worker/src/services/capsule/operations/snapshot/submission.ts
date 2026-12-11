@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { createOperationRequestHash } from '../shared/requestHash'
 import type { OperationSupervisor } from '../../../../coordination'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
+import type { PlacementService } from '../../placement'
 import type { SnapshotExecutor } from './executor'
 import type { SnapshotRepository } from './persistence'
 import type { SnapshotSubmissionInput } from './types'
@@ -24,7 +25,9 @@ const SubmissionSchema = z
 /**
  * Returns durable acceptance or replay without waiting for provider execution.
  *
- * Replays never schedule a replacement executor.
+ * Pool headroom is checked before acceptance, so a full pool refuses the
+ * request instead of accepting an operation that cannot complete. Replays never
+ * schedule a replacement executor.
  */
 export class SnapshotSubmission {
   constructor(
@@ -33,6 +36,7 @@ export class SnapshotSubmission {
     private readonly supervisor: OperationSupervisor,
     private readonly operationEvents: CapsuleOperationEventPublisher,
     private readonly stateEvents: CapsuleStateEventPublisher,
+    private readonly placement: PlacementService,
   ) {}
 
   public async submit(input: SnapshotSubmissionInput): Promise<CapsuleSnapshotCreateReceipt> {
@@ -46,6 +50,7 @@ export class SnapshotSubmission {
       },
       'Create Snapshot request',
     )
+    await this.placement.assertSnapshotHeadroom()
     const acceptance = await this.repository.accept({
       ...request,
       requestHash,

@@ -59,6 +59,8 @@ const INGRESS_KEYS = Object.freeze({
   key: `${CREDENTIAL_PREFIXES.text}${INGRESS_SUFFIXES.key}`,
 } as const)
 
+const BINDINGS_KEY = `${CREDENTIAL_PREFIXES.text}qiln-host-bindings.json`
+
 /**
  * Settings shared by every layout. Resource limits belong to the layout.
  */
@@ -160,9 +162,30 @@ export const INSTALLER_SPEC = Object.freeze({
     profileNames: [] as const,
     config: ORCHESTRATOR_CONFIG,
     incusDevice: INCUS_PROXY_DEVICE,
-    credentialKeys: Object.freeze([...INSTANCE_CREDENTIAL_KEY_LIST, ...Object.values(INGRESS_KEYS)]),
+    credentialKeys: Object.freeze([
+      ...INSTANCE_CREDENTIAL_KEY_LIST,
+      ...Object.values(INGRESS_KEYS),
+      BINDINGS_KEY,
+    ]),
     sourceDeviceName: 'source',
     sourceMountPath: '/opt/qiln',
+  },
+  /**
+   * What the orchestrator provides for the capsules it hosts. `acl` is the one
+   * network ACL that every capsule NIC binds, and `directories` map the names
+   * that Blueprints bind to host paths. Every managed volume gets
+   * `volumeQuotaGiB`, so a ComfyUI capsule of four managed volumes commits
+   * 128 GiB of the pool. `reserveGiB` is pool space withheld beyond the
+   * PostgreSQL volume for orchestrator state. `bindingsSchemaVersion` must match
+   * the host bindings contract of @qiln/core.
+   */
+  capsules: {
+    acl: 'qiln-capsules',
+    bindingsKey: BINDINGS_KEY,
+    bindingsSchemaVersion: 1,
+    directories: { 'model-vault': '/srv/qiln/model-vault' },
+    volumeQuotaGiB: 32,
+    reserveGiB: 32,
   },
   credentials: {
     files: CREDENTIAL_FILES,

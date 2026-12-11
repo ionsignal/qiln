@@ -7,6 +7,7 @@ import type {
   CapsuleDestroyReceipt,
   CapsuleDestroyResourcePlan,
   CapsuleOperationRequestHash,
+  CapsulePlacementPin,
   CapsuleState,
   CapsuleTables,
 } from '@qiln/core/server'
@@ -47,12 +48,14 @@ export interface DestroyCapsuleRepositoryResult extends DestroyCapsuleTerminalRe
 
 /**
  * Immutable capsule provenance establishes the managed footprint independently
- * from the success or failure of the operation that attempted to create it.
+ * from the success or failure of the operation that attempted to create it. The
+ * placement pin, not the live host bindings, supplies the storage pool.
  */
 export interface DestroyProof {
   capsule: DestroyCapsule
   origin: DestroyOperation
   blueprint: CapsuleBlueprintPin
+  placement: CapsulePlacementPin
 }
 
 /**
