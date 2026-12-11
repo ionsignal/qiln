@@ -42,14 +42,14 @@
     "db:reset": "npm run build:server && npm run build:alias && node --import ./register.mjs app/dist/server/db/reset.js",
     "db:rebuild": "set -a && . /etc/qiln/runtime.env && set +a && : \"${QILN_HOST_CREDENTIAL_PATH:=/run/qiln/qiln-host.env}\" && export QILN_HOST_CREDENTIAL_PATH && npm run db:reset && rimraf app/server/db/migrations && npm run db:generate && npm run db:migrate && npm run db:grant && npm run db:seed",
     "db:studio": "drizzle-kit studio",
-    "test": "vitest",
     "type:verify": "npm run build && npm run type:check",
     "type:check:app": "vue-tsc --noEmit -p app/tsconfig.source.json && tsc --noEmit --project ./app/server/tsconfig.source.json && npm run type:check:ssh",
     "type:check:ssh": "tsc --project ssh/tsconfig.json",
     "type:check:packages": "npm run type:check -w @qiln/core && npm run type:check -w @qiln/ssh && npm run type:check -w @qiln/cli && npm run type:check -w @qiln/engine && npm run type:check -w @qiln/worker",
     "type:check": "npm run type:check:packages && npm run type:check:app",
     "format:check": "prettier --check .",
-    "format:write": "prettier --check --write ."
+    "format:write": "prettier --check --write .",
+    "test": "vitest"
   },
   "engines": {
     "node": ">=22.22.2 <23.0.0"
@@ -85,8 +85,8 @@
     "@qiln/engine": "*",
     "@qiln/ssh": "*",
     "@qiln/worker": "*",
-    "@trpc/client": "11.36.5",
-    "@trpc/server": "11.36.5",
+    "@trpc/client": "11.36.8",
+    "@trpc/server": "11.36.8",
     "@vue-flow/core": "1.48.2",
     "bcrypt": "6.0.0",
     "c12": "4.0.0-rc.4",
@@ -102,7 +102,7 @@
     "superjson": "2.2.7",
     "vfonts": "0.0.3",
     "vike": "0.4.271",
-    "vite": "8.4.1",
+    "vite": "8.4.2",
     "vue": "3.5.47",
     "yaml": "2.9.1",
     "zod": "4.6.7"
@@ -112,7 +112,7 @@
     "@types/dom-webcodecs": "0.1.19",
     "@types/node": "22.20.4",
     "@vitejs/plugin-vue": "6.1.1",
-    "@vue/language-core": "3.4.0",
+    "@vue/language-core": "3.4.1",
     "concurrently": "10.1.0",
     "drizzle-kit": "1.0.0-rc.5",
     "nodemon": "3.1.14",
@@ -122,6 +122,6 @@
     "tsc-alias": "1.9.12",
     "typescript": "6.0.3",
     "vitest": "5.1.2",
-    "vue-tsc": "3.4.0"
+    "vue-tsc": "3.4.1"
   }
 }

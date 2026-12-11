@@ -21,8 +21,8 @@
   },
   "peerDependencies": {
     "@nats-io/transport-node": "3.5.0",
-    "@trpc/server": "11.36.5",
-    "@trpc/client": "11.36.5",
+    "@trpc/server": "11.36.8",
+    "@trpc/client": "11.36.8",
     "drizzle-orm": "1.0.0-rc.5",
     "fastify": "5.12.8",
     "fastify-plugin": "6.0.1",
@@ -32,14 +32,14 @@
   },
   "devDependencies": {
     "@nats-io/transport-node": "3.5.0",
-    "@trpc/server": "11.36.5",
-    "@trpc/client": "11.36.5",
+    "@trpc/server": "11.36.8",
+    "@trpc/client": "11.36.8",
     "@types/node": "22.20.4",
     "@vitejs/plugin-vue": "6.1.1",
     "drizzle-orm": "1.0.0-rc.5",
     "naive-ui": "2.45.3",
     "typescript": "6.0.3",
-    "vite": "8.4.1",
+    "vite": "8.4.2",
     "vite-plugin-dts": "5.1.2",
     "vue": "3.5.47",
     "@vue-flow/core": "1.48.2"
