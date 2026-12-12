@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { AWS_SPEC } from '../spec'
 import { POLICY_KEYS, policyMap, type PolicyKey } from '../permission/keys'
-import { POLICY_LIMITS, isPolicy, policyArn, type PolicyIdentity } from '../permission/policy'
+import { POLICY_LIMITS, policyArn, type PolicyIdentity } from '../permission/policy'
 import { InstallerError, type DiagnosticFact } from '../../diagnostic/error'
 import { openChildDir, type Dir } from '../../state/files'
 import { checkCancellation } from '../../terminal/prompts'
@@ -12,17 +12,14 @@ import { Session } from '../auth/session'
 import { diagnostic } from '../errors'
 import { iamRecovery, originalCode, terminationConfirmed, type RecoveryOutcomes } from '../recovery'
 import { isSpec, reconciliation, specification } from '../permission/spec'
-import { canonical, sameJson } from '../../json'
+import { sameJson } from '../../json'
 import { operatorArn } from '../operator'
 import { userId } from '../host'
+import { accept } from '../primitives'
 import { pendingFacts } from './facts'
-import { isPasswordEvidence, type PasswordAcknowledgment, type PasswordEvidence } from './password'
+import { passwordEvidenceSchema, type PasswordAcknowledgment, type PasswordEvidence } from './password'
 import { replySchema, type Action, type Request, type Result } from './protocol'
-import * as journal from './journal'
-import * as lifecycle from './lifecycle'
-import * as transitions from './transitions'
 import {
-  isInspection,
   isMutationResult,
   type Inspection,
   type MutationProgress,
@@ -31,6 +28,9 @@ import {
   type Proposal,
   type Readiness,
 } from './types'
+import * as journal from './journal'
+import * as lifecycle from './lifecycle'
+import * as transitions from './transitions'
 import type { AwsAuthentication, AwsConnection, LoginFlow } from '../types'
 
 function emitProgress(onProgress: ((event: MutationProgress) => void) | undefined, event: MutationProgress): void {
@@ -111,8 +111,6 @@ export class Bootstrap {
       ...this.current,
       ...changes,
     })
-    // A rename can precede a failed directory sync. Retain the intended record
-    // for recovery reporting without claiming that persistence succeeded.
     this.current = updated
     await journal.save(this.directory, updated)
   }
@@ -126,23 +124,18 @@ export class Bootstrap {
     return this.session.credentialEnvironment()
   }
 
-  private ownsPasswordEvidence(message: unknown): message is PasswordEvidence {
-    return (
-      isPasswordEvidence(message) &&
-      message.operationId === this.current.id &&
-      message.mutationId === this.current.mutation?.id
-    )
+  private passwordEvidence(message: unknown): PasswordEvidence | null {
+    const evidence = accept(passwordEvidenceSchema, message)
+    return evidence?.operationId === this.current.id && evidence.mutationId === this.current.mutation?.id
+      ? evidence
+      : null
   }
 
-  /**
-   * The password never leaves its child. Only the creation receipt is retained,
-   * and the child may write the password to the terminal only after the
-   * acknowledgment returned here.
-   */
   private async retainPasswordEvidence(message: unknown): Promise<PasswordAcknowledgment> {
+    const evidence = this.passwordEvidence(message)
     const mutation = this.current.mutation
     if (
-      !this.ownsPasswordEvidence(message) ||
+      !evidence ||
       !mutation ||
       mutation.action !== 'password' ||
       mutation.returned !== null ||
@@ -158,15 +151,15 @@ export class Bootstrap {
         ...mutation,
         returned: {
           kind: 'password',
-          receipt: { ...message.receipt },
+          receipt: { ...evidence.receipt },
         },
       },
-      password: { ...message.receipt },
+      password: { ...evidence.receipt },
     })
     return {
       kind: 'password-retained',
-      operationId: message.operationId,
-      mutationId: message.mutationId,
+      operationId: evidence.operationId,
+      mutationId: evidence.mutationId,
     }
   }
 
@@ -194,7 +187,7 @@ export class Bootstrap {
         ...(passwordRequest
           ? {
               evidence: {
-                accept: (message: unknown) => this.ownsPasswordEvidence(message),
+                accept: (message: unknown) => this.passwordEvidence(message) !== null,
                 retain: (message: unknown) => this.retainPasswordEvidence(message),
               },
             }
@@ -239,7 +232,6 @@ export class Bootstrap {
     const result = await this.call('inspect', signal)
     if (
       result.kind !== 'inspection' ||
-      !isInspection(result.inspection) ||
       (this.current.accountId !== null &&
         result.inspection.root.identity.accountId !== this.current.accountId) ||
       (this.current.kind === 'onboard'
@@ -263,13 +255,7 @@ export class Bootstrap {
         code: 'AWS_PERMISSION_STATE_INVALID',
       })
     }
-    const copy: unknown = JSON.parse(canonical(this.inspection))
-    if (!isInspection(copy)) {
-      throw new InstallerError({
-        code: 'AWS_PERMISSION_STATE_INVALID',
-      })
-    }
-    return copy
+    return structuredClone(this.inspection)
   }
 
   public proposal(): Proposal {
@@ -333,7 +319,6 @@ export class Bootstrap {
     if (
       !approval ||
       this.current.accountId === null ||
-      !isPolicy(policy) ||
       policy.arn !== policyArn(this.current.accountId, this.current.name, key) ||
       policy.sha256 !== approval.permission.policies[key].sha256
     ) {
@@ -558,10 +543,6 @@ export class Bootstrap {
     this.closed = true
   }
 
-  /**
-   * Approved or uncertain work retains its pending authority. Before approval,
-   * confirmed cleanup can dispose of the record because no IAM intent existed.
-   */
   public async fail(
     error: unknown,
     facts: readonly DiagnosticFact[] = [],

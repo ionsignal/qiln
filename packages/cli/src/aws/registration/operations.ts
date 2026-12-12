@@ -1,5 +1,5 @@
 import { InstallerError } from '../../diagnostic/error'
-import { armDispatch } from '../child/dispatch'
+import { armDispatch } from '../child/serve'
 import { authenticate, locate } from '../child/context'
 import { requireBound } from '../deployment/binding'
 import { subjectOf } from './subject'

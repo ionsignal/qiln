@@ -1,6 +1,6 @@
 import { expectation, matches, type Expected } from '../../deployment/observe/expect'
 import { observationsSchema, type Deployment, type Observation } from '../../deployment/types'
-import { poll, type PollOptions } from '../../observe'
+import { poll, type PollOptions } from '../../bounded'
 import { accept } from '../../primitives'
 import { AWS_SPEC } from '../../spec'
 import { hostCandidates, observeHost } from './host'

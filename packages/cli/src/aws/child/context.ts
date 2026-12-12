@@ -1,21 +1,20 @@
 import { basename, dirname } from 'node:path'
-import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts'
 import { AWS_SPEC } from '../spec'
 import { userId } from '../host'
 import { openChildDir, openDir, type Dir } from '../../state/files'
-import { configuration, credentials } from '../auth/credentials'
+import { caller, credentials, type Credentials } from '../auth/credentials'
 import { requireIdentity, verifyIdentity } from '../auth/identity'
 import { requireOperationLock } from '../root'
 import * as connections from '../connections'
 import type { AwsIdentity } from '../types'
+
+export type { Credentials }
 
 /**
  * The child's own definite "nothing was attempted" failure, raised when the
  * retained evidence or the authenticated identity does not agree.
  */
 export type Refusal = () => never
-export type Credentials = Awaited<ReturnType<typeof credentials>>
-
 
 /**
  * The child derives its location from its own HOME, `<root>/connections/<name>/auth`,
@@ -53,24 +52,9 @@ export async function authenticate(
   refuse: Refusal,
 ): Promise<Credentials> {
   const resolved = await credentials(loginRegion)
-  const sts = new STSClient({
-    ...configuration(loginRegion),
-    credentials: resolved,
-  })
-  const response = await sts
-    .send(new GetCallerIdentityCommand({}), {
-      abortSignal: AbortSignal.any([signal, AbortSignal.timeout(AWS_SPEC.requestTimeoutMs)]),
-    })
-    .finally(() => sts.destroy())
+  const found = await caller(resolved, loginRegion, signal)
   try {
-    requireIdentity(
-      verifyIdentity({
-        accountId: response.Account,
-        arn: response.Arn,
-        userId: response.UserId,
-      }),
-      expected,
-    )
+    requireIdentity(verifyIdentity(found), expected)
   } catch {
     return refuse()
   }

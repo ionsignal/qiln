@@ -1,9 +1,8 @@
 import { QUOTAS, isQuota, type Quota } from '../deployment/quota'
 import { FAILURES, requestSchema, type Code } from './protocol'
 import { execute } from './operations'
-import { undispatched } from '../child/dispatch'
 import { classifier, rejected } from '../child/classify'
-import { serveChild } from '../child/serve'
+import { serveChild, undispatched } from '../child/serve'
 import { isRecord } from '../../guards'
 import { DiscoveryError, type Issue } from '../deployment/proposal/failure'
 import type { Failure } from '../child/protocol'
@@ -27,7 +26,7 @@ const NAMES: Names = {
   'InvalidAMIID.Unavailable': rejected('AWS_DEPLOYMENT_IMAGE_UNAVAILABLE'),
 }
 
-const classify = classifier(FAILURES, NAMES, ['AWS_DEPLOYMENT_NOT_ATTEMPTED'])
+const classify = classifier({ codes: FAILURES, names: NAMES, refused: ['AWS_DEPLOYMENT_NOT_ATTEMPTED'] })
 
 serveChild({
   requestSchema,

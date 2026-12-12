@@ -1,5 +1,6 @@
 import { AWS_SPEC } from '../spec'
-import { markDispatched } from '../child/dispatch'
+import { deadline } from '../bounded'
+import { markDispatched } from '../child/serve'
 import type { EC2Client } from '@aws-sdk/client-ec2'
 
 export interface Call {
@@ -20,13 +21,7 @@ export class Ec2 {
   ) {}
 
   private call(timeoutMs: number, signal?: AbortSignal): Call {
-    return {
-      abortSignal: AbortSignal.any([
-        this.signal,
-        AbortSignal.timeout(timeoutMs),
-        ...(signal === undefined ? [] : [signal]),
-      ]),
-    }
+    return { abortSignal: deadline(timeoutMs, this.signal, signal) }
   }
 
   public read<T>(send: (client: EC2Client, call: Call) => Promise<T>, signal?: AbortSignal): Promise<T> {

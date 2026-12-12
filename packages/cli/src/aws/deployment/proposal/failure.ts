@@ -21,7 +21,7 @@ export const issueSchema = z.strictObject({
   received: z.enum(VALUE_KINDS),
 })
 
-export function kindOf(value: unknown): ValueKind {
+function kindOf(value: unknown): ValueKind {
   if (value === null) {
     return 'null'
   }
@@ -42,6 +42,27 @@ export function kindOf(value: unknown): ValueKind {
       return 'boolean'
     default:
       return 'other'
+  }
+}
+
+/**
+ * The first schema issue as authored context. The path holds schema field names
+ * and list indices only, and a message is kept only if it matches the authored
+ * pattern, so default messages that echo provider keys never pass.
+ */
+export function issueOf({ issues: [{ path, message }] }: z.ZodError, value: unknown): Issue {
+  return {
+    path: path.reduce<string>(
+      (text, key) => (typeof key === 'number' ? `${text}[${key}]` : `${text}.${String(key)}`),
+      'discovery',
+    ),
+    expected: EXPECTED.test(message) ? message : 'valid evidence',
+    received: kindOf(
+      path.reduce<unknown>(
+        (current, key) => (typeof current === 'object' && current !== null ? Reflect.get(current, key) : undefined),
+        value,
+      ),
+    ),
   }
 }
 

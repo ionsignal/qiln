@@ -17,10 +17,6 @@ export function isAccountId(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9]{12}$/.test(value)
 }
 
-/**
- * Identity inputs abort further validation, so cross-field refinements that
- * derive ARNs from them never run on an invalid account or name.
- */
 export const accountIdSchema = z.string().refine(isAccountId, { message: 'Expected an account ID.', abort: true })
 export const nameSchema = z.string().refine(validName, { message: 'Expected a name.', abort: true })
 export const regionSchema = z.string().refine(validRegion, 'Expected a region.')
@@ -51,10 +47,6 @@ const policyVerificationSchema = z.strictObject({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
 })
 
-/**
- * Durable records tolerate key-set growth: `foundation` is required, and any
- * other present key must be a known one.
- */
 function policyBindingsSchemaOf<Entry extends z.ZodType>(entry: Entry) {
   return z.strictObject({
     foundation: entry,
@@ -62,10 +54,6 @@ function policyBindingsSchemaOf<Entry extends z.ZodType>(entry: Entry) {
   } satisfies Record<PolicyKey, z.ZodType>)
 }
 
-/**
- * Last verification remains readable when permission requirements or tooling
- * pins change. It is metadata, not a reconstruction of historical authority.
- */
 export const permissionMetadataSchema = z.strictObject({
   version: z.int().min(1),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -81,11 +69,6 @@ export const managedAuthoritySchema = z.strictObject({
   verified: permissionMetadataSchema,
 })
 
-/**
- * An existing IAM user is bound to its deployment region only. Qiln neither
- * verifies its permissions nor makes IAM calls for it, so AWS enforces
- * whatever the user's own policies allow.
- */
 const existingAuthoritySchema = z.strictObject({
   kind: z.literal('existing'),
   deploymentRegion: regionSchema,
@@ -93,10 +76,6 @@ const existingAuthoritySchema = z.strictObject({
 
 export const authoritySchema = z.discriminatedUnion('kind', [managedAuthoritySchema, existingAuthoritySchema])
 
-/**
- * The ARN checks apply only to created authority, so an existing user keeps
- * its identity as AWS reported it.
- */
 export const connectionSchema = z
   .strictObject({
     version: z.literal(AWS_RECORD_VERSION.connection),
@@ -128,20 +107,5 @@ export const connectionSchema = z
 export type AwsIdentity = z.infer<typeof identitySchema>
 export type AwsAuthentication = z.infer<typeof authenticationSchema>
 export type PolicyBinding = z.infer<typeof policyBindingSchema>
-export type PolicyVerification = z.infer<typeof policyVerificationSchema>
-
-/**
- * `sha256` is the digest of the complete verified set. Each policy keeps its own
- * verified default version and document digest beside it. Keys added after a
- * verification are absent until a later verification enrolls them.
- */
-export type PermissionMetadata = z.infer<typeof permissionMetadataSchema>
-
-/**
- * `deploymentRegion` is the immutable concrete deployment target of either
- * kind. It is independent of the editable login default in
- * `AwsConnection.region`.
- */
-export type ManagedAuthority = z.infer<typeof managedAuthoritySchema>
 export type ConnectionAuthority = z.infer<typeof authoritySchema>
 export type AwsConnection = z.infer<typeof connectionSchema>

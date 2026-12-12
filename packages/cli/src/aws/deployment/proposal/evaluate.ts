@@ -1,15 +1,14 @@
-import { packageArchitectureOf, type ImagePin } from '../../ami'
 import { AWS_SPEC } from '../../spec'
 import { sameJson } from '../../../json'
-import { planOf } from '../host/plan'
-import type { Reuse } from '../volume/reuse'
 import { allocate } from '../topology'
 import { storageOf } from './storage'
+import { planOf } from '../host/plan'
+import { packageArchitectureOf, type ImagePin } from '../../ami'
+import { unmet, type Requirement } from '../../../requirements'
+import type { Reuse } from '../volume/reuse'
 import type { Discovery, Finding, HostProposal, ImageEvidence, InstanceTypeEvidence } from './types'
 
 const { compute, deployment } = AWS_SPEC
-
-type Requirement = readonly [passed: boolean, message: string]
 
 /**
  * `retained` is the package architecture of the Incus installation
@@ -32,7 +31,7 @@ export function isBlocked(proposal: HostProposal): boolean {
 }
 
 function blockers(requirements: readonly Requirement[]): Finding[] {
-  return requirements.flatMap(([passed, message]): Finding[] => (passed ? [] : [{ severity: 'blocker', message }]))
+  return unmet(requirements).map((message): Finding => ({ severity: 'blocker', message }))
 }
 
 /**

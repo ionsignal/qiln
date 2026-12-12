@@ -19,6 +19,22 @@ export function allow(actions: string[], resources: string | string[], condition
   }
 }
 
+export function scope(accountId: string) {
+  const principal = '${aws:PrincipalArn}'
+  const resource = (type: string) => `arn:aws:ec2:*:${accountId}:${type}/*`
+  const requested: Conditions = {
+    StringEquals: {
+      'aws:RequestTag/qiln:operator': principal,
+    },
+  }
+  const owned: Conditions = {
+    StringEquals: {
+      'ec2:ResourceTag/qiln:operator': principal,
+    },
+  }
+  return { principal, resource, requested, owned }
+}
+
 export function render(statements: Statement[]): string {
   return normalize(
     canonical({

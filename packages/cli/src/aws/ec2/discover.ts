@@ -8,7 +8,7 @@ import {
   type Image,
   type InstanceTypeInfo,
 } from '@aws-sdk/client-ec2'
-import { collect } from '../observe'
+import { collect } from '../bounded'
 import { InstallerError } from '../../diagnostic/error'
 import { assertDiscovery } from '../deployment/proposal/validate'
 import type { Ec2 } from './client'

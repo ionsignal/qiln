@@ -10,9 +10,9 @@ import {
   type Volume,
 } from '@aws-sdk/client-ec2'
 import { dataTags, hostSlotOf, resourceId } from '../../deployment/topology'
-import { collect } from '../../observe'
+import { collect } from '../../bounded'
 import { sameFingerprint } from '../../../transport/ssh/key'
-import { byId, judge, listed, PAGES, tagFilters, tagged, unverified } from './shared'
+import { byId, judge, listed, ofKind, PAGES, readKind, tagFilters, tagged, unverified } from './shared'
 import type { Ec2 } from '../client'
 import type { Candidate, Of } from './shared'
 import type { Expected, Mapping } from '../../deployment/observe/expect'
@@ -146,10 +146,6 @@ async function instances(
   )
   const seen = launched.find(item => item.instance.InstanceId === wanted[0].id)
   const implicit: Implicit | null = seen === undefined || isTerminated(seen) ? null : implicitOf(seen.instance)
-  // Until the launch is verified, no ledger entry names the root volume and
-  // interface, so the ones the instance reports are observed here and returned
-  // with their actual states. They face the rules they will face once recorded,
-  // so a launch is never verified around a root volume that fails them.
   if (wanted[0].present && wanted[0].implicit === null && implicit !== null && resources[0].state === 'present') {
     const discovered = await observeImplicit(ec2, target, implicit, signal)
     const fits = discovered.every(item => item.state === 'present')
@@ -190,23 +186,17 @@ function volumeMatches(target: Target, expected: Of<'volume'>, volume: Volume): 
   )
 }
 
-async function volumes(ec2: Ec2, target: Target, wanted: Of<'volume'>[], signal?: AbortSignal) {
-  if (wanted.length === 0) {
-    return []
-  }
-  const response = await ec2.read(
-    (client, call) => client.send(new DescribeVolumesCommand({ Filters: byId('volume-id', wanted) }), call),
-    signal,
-  )
-  return judge(
-    'volume',
+const volumes = (ec2: Ec2, target: Target, wanted: Of<'volume'>[], signal?: AbortSignal) =>
+  readKind(ec2, {
+    kind: 'volume',
     wanted,
-    listed(response.Volumes, response.NextToken),
-    volume => volume.VolumeId,
-    (item, volume) => volumeMatches(target, item, volume),
-    volume => volume.State === 'deleted',
-  )
-}
+    signal,
+    send: (client, call) => client.send(new DescribeVolumesCommand({ Filters: byId('volume-id', wanted) }), call),
+    items: response => listed(response.Volumes, response.NextToken),
+    idOf: volume => volume.VolumeId,
+    fits: (item, volume) => volumeMatches(target, item, volume),
+    gone: volume => volume.State === 'deleted',
+  })
 
 function interfaceMatches(target: Target, network: NetworkInterface): boolean {
   const groups = network.Groups ?? []
@@ -227,29 +217,25 @@ function interfaceMatches(target: Target, network: NetworkInterface): boolean {
   )
 }
 
-async function interfaces(ec2: Ec2, target: Target, wanted: Of<'interface'>[], signal?: AbortSignal) {
-  if (wanted.length === 0) {
-    return []
-  }
-  const subnetId = target.subnetId ?? unverified()
-  const response = await ec2.read(
-    (client, call) =>
+const interfaces = (ec2: Ec2, target: Target, wanted: Of<'interface'>[], signal?: AbortSignal) =>
+  readKind(ec2, {
+    kind: 'interface',
+    wanted,
+    signal,
+    send: (client, call) =>
       client.send(
         new DescribeNetworkInterfacesCommand({
-          Filters: [...byId('network-interface-id', wanted), { Name: 'subnet-id', Values: [subnetId] }],
+          Filters: [
+            ...byId('network-interface-id', wanted),
+            { Name: 'subnet-id', Values: [target.subnetId ?? unverified()] },
+          ],
         }),
         call,
       ),
-    signal,
-  )
-  return judge(
-    'interface',
-    wanted,
-    listed(response.NetworkInterfaces, response.NextToken),
-    network => network.NetworkInterfaceId,
-    (_, network) => interfaceMatches(target, network),
-  )
-}
+    items: response => listed(response.NetworkInterfaces, response.NextToken),
+    idOf: network => network.NetworkInterfaceId,
+    fits: (_, network) => interfaceMatches(target, network),
+  })
 
 /**
  * Observes the root volume and primary interface that a launching instance
@@ -279,49 +265,38 @@ function addressMatches(target: Target, expected: Of<'address'>, address: Addres
   )
 }
 
-async function addresses(ec2: Ec2, target: Target, wanted: Of<'address'>[], signal?: AbortSignal) {
-  if (wanted.length === 0) {
-    return []
-  }
-  const response = await ec2.read(
-    (client, call) => client.send(new DescribeAddressesCommand({ Filters: byId('allocation-id', wanted) }), call),
-    signal,
-  )
-  return judge(
-    'address',
+const addresses = (ec2: Ec2, target: Target, wanted: Of<'address'>[], signal?: AbortSignal) =>
+  readKind(ec2, {
+    kind: 'address',
     wanted,
-    response.Addresses ?? [],
-    address => address.AllocationId,
-    (item, address) => addressMatches(target, item, address),
-  )
-}
+    signal,
+    send: (client, call) =>
+      client.send(new DescribeAddressesCommand({ Filters: byId('allocation-id', wanted) }), call),
+    items: response => response.Addresses ?? [],
+    idOf: address => address.AllocationId,
+    fits: (item, address) => addressMatches(target, item, address),
+  })
 
 /**
  * The comparison is against the fingerprint recorded in the deployment, never
  * local key files, so a lost key cannot block observation or removal. Without
  * a recorded key nothing can fit.
  */
-async function keyPairs(ec2: Ec2, target: Target, wanted: Of<'key-pair'>[], signal?: AbortSignal) {
-  if (wanted.length === 0) {
-    return []
-  }
-  const response = await ec2.read(
-    (client, call) => client.send(new DescribeKeyPairsCommand({ Filters: byId('key-pair-id', wanted) }), call),
-    signal,
-  )
-  return judge(
-    'key-pair',
+const keyPairs = (ec2: Ec2, target: Target, wanted: Of<'key-pair'>[], signal?: AbortSignal) =>
+  readKind(ec2, {
+    kind: 'key-pair',
     wanted,
-    response.KeyPairs ?? [],
-    pair => pair.KeyPairId,
-    (_, pair) =>
+    signal,
+    send: (client, call) => client.send(new DescribeKeyPairsCommand({ Filters: byId('key-pair-id', wanted) }), call),
+    items: response => response.KeyPairs ?? [],
+    idOf: pair => pair.KeyPairId,
+    fits: (_, pair) =>
       target.adminKey !== null &&
       pair.KeyName === target.keyName &&
       pair.KeyType === target.plan.key.algorithm &&
       sameFingerprint(pair.KeyFingerprint, target.adminKey.fingerprint) &&
       tagged(pair.Tags, target.tags),
-  )
-}
+  })
 
 /**
  * Judges every recorded host resource against the ledger. Only the instance
@@ -334,14 +309,14 @@ export async function observeHost(
   signal?: AbortSignal,
 ): Promise<{ resources: ObservedResource[]; implicit: Implicit | null }> {
   const target = targetOf(record)
-  const pairs = await keyPairs(ec2, target, expected.filter(item => item.kind === 'key-pair'), signal)
-  const launched = await instances(ec2, target, expected.filter(item => item.kind === 'instance'), signal)
+  const pairs = await keyPairs(ec2, target, ofKind(expected, 'key-pair'), signal)
+  const launched = await instances(ec2, target, ofKind(expected, 'instance'), signal)
   const resources = [
     ...pairs,
     ...launched.resources,
-    ...(await volumes(ec2, target, expected.filter(item => item.kind === 'volume'), signal)),
-    ...(await interfaces(ec2, target, expected.filter(item => item.kind === 'interface'), signal)),
-    ...(await addresses(ec2, target, expected.filter(item => item.kind === 'address'), signal)),
+    ...(await volumes(ec2, target, ofKind(expected, 'volume'), signal)),
+    ...(await interfaces(ec2, target, ofKind(expected, 'interface'), signal)),
+    ...(await addresses(ec2, target, ofKind(expected, 'address'), signal)),
   ]
   return { resources, implicit: launched.implicit }
 }

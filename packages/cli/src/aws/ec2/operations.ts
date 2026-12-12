@@ -1,6 +1,7 @@
 import { EC2Client } from '@aws-sdk/client-ec2'
 import { Ec2 } from './client'
-import { mutate } from './mutate'
+import { isHostAction, mutateHost } from './mutate/host'
+import { mutateNetwork } from './mutate/network'
 import { discover } from './discover'
 import { observeHealth } from './health'
 import { observeHostKey } from './hostkey/observe'
@@ -8,7 +9,7 @@ import { candidates, observe } from './observe'
 import { findPin } from '../ami'
 import { configuration } from '../auth/credentials'
 import { sendEvidence } from '../child/evidence'
-import { armDispatch } from '../child/dispatch'
+import { armDispatch } from '../child/serve'
 import { expectation, matches } from '../deployment/observe/expect'
 import { readPublicKey, type PublicKeyReader } from '../ssh/store'
 import { authorizeDeployment, authorizePreparation, notAttempted } from './context'
@@ -69,7 +70,9 @@ async function run(
       if (!matches(expectation(record), await observe(ec2, record, 'none'))) {
         return notAttempted()
       }
-      const resourceId = await mutate(ec2, record, step, readKey)
+      const resourceId = isHostAction(step.action)
+        ? await mutateHost(ec2, record, step, readKey)
+        : await mutateNetwork(ec2, record, step)
       await retain(
         {
           kind: 'step-returned',

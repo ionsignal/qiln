@@ -1,37 +1,18 @@
 import { createHash } from 'node:crypto'
+import { z } from 'zod'
 import { InstallerError } from '../../diagnostic/error'
-import { hasKeys, isRecord } from '../../guards'
 import { document } from './document'
 import { invalidPermission } from './invalid'
 import { operatorName } from '../operator'
-import { POLICY_KEYS, POLICY_PATH, type PolicyKey, type PolicyMap } from './keys'
+import { POLICY_PATH, policyMap, type PolicyKey } from './keys'
+import { policyBindingSchema } from '../types'
 
 export const POLICY_LIMITS = Object.freeze({
   maximumCharacters: 6_144,
   maximumVersions: 5,
 })
 
-export interface PolicyDocument {
-  document: string
-  sha256: string
-}
-
-/**
- * Live identity of one policy's default version. The document itself lives once,
- * in the approval; prior documents stay in IAM's retained versions.
- */
-export interface PolicyIdentity {
-  arn: string
-  id: string
-  versionId: string
-  sha256: string
-}
-
-export interface PolicySnapshot {
-  policy: PolicyIdentity | null
-  versions: string[]
-  attached: boolean
-}
+const VERSION_ID = /^v[1-9][0-9]{0,9}$/
 
 export function digest(value: string): string {
   return createHash('sha256').update(value).digest('hex')
@@ -49,13 +30,11 @@ export function policyArn(accountId: string, connection: string, key: PolicyKey)
 }
 
 export function validVersionId(value: unknown): value is string {
-  return typeof value === 'string' && /^v[1-9][0-9]{0,9}$/.test(value)
+  return typeof value === 'string' && VERSION_ID.test(value)
 }
 
 export function normalize(value: string | undefined): string {
   const normalized = document(value)
-  // Canonical JSON has no formatting whitespace. Counting all remaining
-  // characters also avoids understating whitespace inside string values.
   if (!/^[\x20-\x7e]+$/.test(normalized) || normalized.length > POLICY_LIMITS.maximumCharacters) {
     throw new InstallerError({
       code: 'AWS_PERMISSION_POLICY_TOO_LARGE',
@@ -64,67 +43,54 @@ export function normalize(value: string | undefined): string {
   return normalized
 }
 
+function isCanonical(value: string): boolean {
+  try {
+    return normalize(value) === value
+  } catch {
+    return false
+  }
+}
+
+export function perPolicy<S extends z.ZodType>(schema: S) {
+  return z.strictObject(policyMap(() => schema))
+}
+
+export const policyDocumentSchema = z
+  .strictObject({
+    document: z.string(),
+    sha256: z.string(),
+  })
+  .refine(
+    ({ document: text, sha256 }) => isCanonical(text) && digest(text) === sha256,
+    'Expected a canonical policy document and its digest.',
+  )
+
+export const policyIdentitySchema = policyBindingSchema.extend({
+  versionId: z.string().regex(VERSION_ID),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+})
+
+export const policySnapshotSchema = z
+  .strictObject({
+    policy: policyIdentitySchema.nullable(),
+    versions: z.array(z.string().regex(VERSION_ID)).max(POLICY_LIMITS.maximumVersions),
+    attached: z.boolean(),
+  })
+  .refine(
+    ({ policy, versions, attached }) =>
+      new Set(versions).size === versions.length &&
+      (policy === null ? versions.length === 0 && !attached : versions.includes(policy.versionId)),
+    'Expected a consistent policy snapshot.',
+  )
+
+export type PolicyDocument = z.infer<typeof policyDocumentSchema>
+export type PolicyIdentity = z.infer<typeof policyIdentitySchema>
+export type PolicySnapshot = z.infer<typeof policySnapshotSchema>
+
 export function emptySnapshot(): PolicySnapshot {
   return {
     policy: null,
     versions: [],
     attached: false,
   }
-}
-
-export function isPolicyDocument(value: unknown): value is PolicyDocument {
-  if (
-    !isRecord(value) ||
-    !hasKeys(value, ['document', 'sha256']) ||
-    typeof value.document !== 'string' ||
-    typeof value.sha256 !== 'string'
-  ) {
-    return false
-  }
-  try {
-    return normalize(value.document) === value.document && digest(value.document) === value.sha256
-  } catch {
-    return false
-  }
-}
-
-export function isPolicy(value: unknown): value is PolicyIdentity {
-  return (
-    isRecord(value) &&
-    hasKeys(value, ['arn', 'id', 'versionId', 'sha256']) &&
-    typeof value.arn === 'string' &&
-    /^arn:aws:iam::[0-9]{12}:policy\/[A-Za-z0-9+=,.@_/-]+$/.test(value.arn) &&
-    typeof value.id === 'string' &&
-    /^[A-Za-z0-9]{1,128}$/.test(value.id) &&
-    validVersionId(value.versionId) &&
-    typeof value.sha256 === 'string' &&
-    /^[a-f0-9]{64}$/.test(value.sha256)
-  )
-}
-
-export function isIdentities(value: unknown): value is PolicyMap<PolicyIdentity> {
-  return isRecord(value) && hasKeys(value, POLICY_KEYS) && POLICY_KEYS.every(key => isPolicy(value[key]))
-}
-
-export function isSnapshot(value: unknown): value is PolicySnapshot {
-  if (
-    !isRecord(value) ||
-    !hasKeys(value, ['policy', 'versions', 'attached']) ||
-    (value.policy !== null && !isPolicy(value.policy)) ||
-    !Array.isArray(value.versions) ||
-    value.versions.some(version => !validVersionId(version)) ||
-    new Set(value.versions).size !== value.versions.length ||
-    value.versions.length > POLICY_LIMITS.maximumVersions ||
-    typeof value.attached !== 'boolean'
-  ) {
-    return false
-  }
-  if (value.policy === null) {
-    return value.versions.length === 0 && !value.attached
-  }
-  return value.versions.length > 0 && value.versions.includes(value.policy.versionId)
-}
-
-export function isSnapshots(value: unknown): value is PolicyMap<PolicySnapshot> {
-  return isRecord(value) && hasKeys(value, POLICY_KEYS) && POLICY_KEYS.every(key => isSnapshot(value[key]))
 }

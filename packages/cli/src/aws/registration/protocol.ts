@@ -26,7 +26,7 @@ export const SERVICE_CODES = [
   'upstream_failure',
 ] as const
 
-export const CODES = [...COMMON_CODES, ...FAILURES] as const
+const CODES = [...COMMON_CODES, ...FAILURES] as const
 
 export type Code = (typeof CODES)[number]
 export type ServiceCode = (typeof SERVICE_CODES)[number]
@@ -68,7 +68,6 @@ export const replySchema = z.union([childReplySchema(resultSchema, CODES), servi
 
 export type Request = z.infer<typeof requestSchema>
 export type Result = z.infer<typeof resultSchema>
-export type Reply = z.infer<typeof replySchema>
 
 export function requestDeadlineMs(request: Request): number {
   return request.kind === 'issue' ? AWS_SPEC.domain.issueTimeoutMs : AWS_SPEC.domain.registerTimeoutMs

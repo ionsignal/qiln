@@ -8,7 +8,6 @@ export const AWS_RECORD_VERSION = Object.freeze({
 
 export const AWS_SPEC = Object.freeze({
   cliVersion: '2.39.7',
-  sdkVersion: '3.1169.0',
   defaultName: 'default',
   defaultRegion: 'us-west-2',
   profile: 'qiln',
@@ -190,14 +189,10 @@ export const AWS_SPEC = Object.freeze({
       tagged: Object.freeze(['instance', 'volume', 'network-interface', 'key-pair', 'elastic-ip']),
     }),
     image: Object.freeze({
-      // name: 'ubuntu/images/hvm-ssd-gp3/ubuntu-resolute-26.04-arm64-server-20260604',
-      // release: '20260604',
-      // owner: '099720109477',
-      // architecture: 'arm64',
       name: 'ubuntu/images/hvm-ssd-gp3/ubuntu-resolute-26.04-amd64-server-20261022',
       release: '20261022',
       owner: '099720109477',
-      architecture: 'x86_64',      
+      architecture: 'x86_64',
     }),
     discovery: Object.freeze({
       maximumDevices: 32,

@@ -1,9 +1,8 @@
-
 import { DescribeInstanceStatusCommand } from '@aws-sdk/client-ec2'
 import { AWS_SPEC } from '../spec'
 import { resourceId } from '../deployment/topology'
 import { isRecord } from '../../guards'
-import { poll } from '../observe'
+import { poll } from '../bounded'
 import { unverified } from './observe/shared'
 import type { Ec2 } from './client'
 import type { Deployment, Health } from '../deployment/types'

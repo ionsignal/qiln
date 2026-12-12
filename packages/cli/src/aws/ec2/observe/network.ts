@@ -11,12 +11,12 @@ import {
   type Subnet,
   type Vpc,
 } from '@aws-sdk/client-ec2'
-import type { Expected } from '../../deployment/observe/expect'
 import { groupSpec, resourceId } from '../../deployment/topology'
-import type { Deployment, ObservedResource } from '../../deployment/types'
-import { collect } from '../../observe'
+import { collect } from '../../bounded'
+import { byId, listed, ofKind, PAGES, readKind, tagFilters, tagged, type Candidate, type Of } from './shared'
 import type { Ec2 } from '../client'
-import { byId, judge, listed, PAGES, tagFilters, tagged, type Candidate, type Of } from './shared'
+import type { Expected } from '../../deployment/observe/expect'
+import type { Deployment, ObservedResource } from '../../deployment/types'
 
 const ROUTE_FIELDS = ['DestinationCidrBlock', 'GatewayId', 'Origin', 'State']
 
@@ -137,85 +137,68 @@ function groupMatches(record: Deployment, expected: Of<'group'>, group: Security
     tagged(group.Tags, record.approval.tags) &&
     ingress.length === expected.ingress.length &&
     expected.ingress.every(rule => ingress.some(permission => allows(permission, 'tcp', rule.port, rule.cidr))) &&
-    // AWS's initial allow-all IPv4 egress rule is retained, never modified.
     egress.length === 1 &&
     allows(egress[0], '-1', undefined, '0.0.0.0/0')
   )
 }
 
-async function vpcs(ec2: Ec2, record: Deployment, wanted: Of<'vpc'>[], signal?: AbortSignal) {
-  if (wanted.length === 0) {
-    return []
-  }
-  const response = await ec2.read(
-    (client, call) => client.send(new DescribeVpcsCommand({ Filters: byId('vpc-id', wanted) }), call),
+const vpcs = (ec2: Ec2, record: Deployment, wanted: Of<'vpc'>[], signal?: AbortSignal) =>
+  readKind(ec2, {
+    kind: 'vpc',
+    wanted,
     signal,
-  )
-  return judge('vpc', wanted, listed(response.Vpcs, response.NextToken), vpc => vpc.VpcId, (_, vpc) =>
-    vpcMatches(record, vpc),
-  )
-}
+    send: (client, call) => client.send(new DescribeVpcsCommand({ Filters: byId('vpc-id', wanted) }), call),
+    items: response => listed(response.Vpcs, response.NextToken),
+    idOf: vpc => vpc.VpcId,
+    fits: (_, vpc) => vpcMatches(record, vpc),
+  })
 
-async function subnets(ec2: Ec2, record: Deployment, wanted: Of<'subnet'>[], signal?: AbortSignal) {
-  if (wanted.length === 0) {
-    return []
-  }
-  const response = await ec2.read(
-    (client, call) => client.send(new DescribeSubnetsCommand({ Filters: byId('subnet-id', wanted) }), call),
+const subnets = (ec2: Ec2, record: Deployment, wanted: Of<'subnet'>[], signal?: AbortSignal) =>
+  readKind(ec2, {
+    kind: 'subnet',
+    wanted,
     signal,
-  )
-  return judge('subnet', wanted, listed(response.Subnets, response.NextToken), subnet => subnet.SubnetId, (item, subnet) =>
-    subnetMatches(record, item, subnet),
-  )
-}
+    send: (client, call) => client.send(new DescribeSubnetsCommand({ Filters: byId('subnet-id', wanted) }), call),
+    items: response => listed(response.Subnets, response.NextToken),
+    idOf: subnet => subnet.SubnetId,
+    fits: (item, subnet) => subnetMatches(record, item, subnet),
+  })
 
-async function gateways(ec2: Ec2, record: Deployment, wanted: Of<'gateway'>[], signal?: AbortSignal) {
-  if (wanted.length === 0) {
-    return []
-  }
-  const response = await ec2.read(
-    (client, call) =>
+const gateways = (ec2: Ec2, record: Deployment, wanted: Of<'gateway'>[], signal?: AbortSignal) =>
+  readKind(ec2, {
+    kind: 'gateway',
+    wanted,
+    signal,
+    send: (client, call) =>
       client.send(new DescribeInternetGatewaysCommand({ Filters: byId('internet-gateway-id', wanted) }), call),
-    signal,
-  )
-  return judge(
-    'gateway',
-    wanted,
-    listed(response.InternetGateways, response.NextToken),
-    gateway => gateway.InternetGatewayId,
-    (item, gateway) => gatewayMatches(record, item, gateway),
-  )
-}
+    items: response => listed(response.InternetGateways, response.NextToken),
+    idOf: gateway => gateway.InternetGatewayId,
+    fits: (item, gateway) => gatewayMatches(record, item, gateway),
+  })
 
-async function routeTables(ec2: Ec2, record: Deployment, wanted: Of<'route-table'>[], signal?: AbortSignal) {
-  if (wanted.length === 0) {
-    return []
-  }
-  const response = await ec2.read(
-    (client, call) => client.send(new DescribeRouteTablesCommand({ Filters: byId('route-table-id', wanted) }), call),
-    signal,
-  )
-  return judge(
-    'route-table',
+const routeTables = (ec2: Ec2, record: Deployment, wanted: Of<'route-table'>[], signal?: AbortSignal) =>
+  readKind(ec2, {
+    kind: 'route-table',
     wanted,
-    listed(response.RouteTables, response.NextToken),
-    table => table.RouteTableId,
-    (item, table) => routeTableMatches(record, item, table),
-  )
-}
-
-async function groups(ec2: Ec2, record: Deployment, wanted: Of<'group'>[], signal?: AbortSignal) {
-  if (wanted.length === 0) {
-    return []
-  }
-  const response = await ec2.read(
-    (client, call) => client.send(new DescribeSecurityGroupsCommand({ Filters: byId('group-id', wanted) }), call),
     signal,
-  )
-  return judge('group', wanted, listed(response.SecurityGroups, response.NextToken), group => group.GroupId, (item, group) =>
-    groupMatches(record, item, group),
-  )
-}
+    send: (client, call) =>
+      client.send(new DescribeRouteTablesCommand({ Filters: byId('route-table-id', wanted) }), call),
+    items: response => listed(response.RouteTables, response.NextToken),
+    idOf: table => table.RouteTableId,
+    fits: (item, table) => routeTableMatches(record, item, table),
+  })
+
+const groups = (ec2: Ec2, record: Deployment, wanted: Of<'group'>[], signal?: AbortSignal) =>
+  readKind(ec2, {
+    kind: 'group',
+    wanted,
+    signal,
+    send: (client, call) =>
+      client.send(new DescribeSecurityGroupsCommand({ Filters: byId('group-id', wanted) }), call),
+    items: response => listed(response.SecurityGroups, response.NextToken),
+    idOf: group => group.GroupId,
+    fits: (item, group) => groupMatches(record, item, group),
+  })
 
 export async function observeNetwork(
   ec2: Ec2,
@@ -224,11 +207,11 @@ export async function observeNetwork(
   signal?: AbortSignal,
 ): Promise<ObservedResource[]> {
   return [
-    ...(await vpcs(ec2, record, expected.filter(item => item.kind === 'vpc'), signal)),
-    ...(await subnets(ec2, record, expected.filter(item => item.kind === 'subnet'), signal)),
-    ...(await gateways(ec2, record, expected.filter(item => item.kind === 'gateway'), signal)),
-    ...(await routeTables(ec2, record, expected.filter(item => item.kind === 'route-table'), signal)),
-    ...(await groups(ec2, record, expected.filter(item => item.kind === 'group'), signal)),
+    ...(await vpcs(ec2, record, ofKind(expected, 'vpc'), signal)),
+    ...(await subnets(ec2, record, ofKind(expected, 'subnet'), signal)),
+    ...(await gateways(ec2, record, ofKind(expected, 'gateway'), signal)),
+    ...(await routeTables(ec2, record, ofKind(expected, 'route-table'), signal)),
+    ...(await groups(ec2, record, ofKind(expected, 'group'), signal)),
   ]
 }
 

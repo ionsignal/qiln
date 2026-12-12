@@ -1,12 +1,11 @@
 import { AWS_SPEC } from '../../spec'
 import { isSnapshotId } from '../../ami'
+import { unmet, type Requirement } from '../../../requirements'
 import type { RootSource } from '../host/types'
 import type { Finding, ImageDevice, ImageEvidence } from './types'
 
 const INSTANCE_STORE_NAME = /^ephemeral[0-9]+$/
 const { storage: defaults, launch } = AWS_SPEC.compute
-
-type Requirement = readonly [passed: boolean, message: string]
 
 /**
  * - root: the one EBS mapping at the advertised root device name.
@@ -78,9 +77,7 @@ export function storageOf(image: ImageEvidence | null): ImageStorage {
       `An image block device mapping already uses the data volume device name ${launch.dataDeviceName}.`,
     ],
   ]
-  const findings = requirements.flatMap(([passed, message]): Finding[] =>
-    passed ? [] : [{ severity: 'blocker', message }],
-  )
+  const findings = unmet(requirements).map((message): Finding => ({ severity: 'blocker', message }))
   return {
     root: rootDevice !== undefined && snapshotId !== null ? { deviceName: rootDevice.deviceName, snapshotId } : null,
     instanceStore: devicesOf('instance-store'),

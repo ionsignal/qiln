@@ -1,21 +1,9 @@
-/**
- * Import-free leaf so record types can name policies without importing the
- * modules that build them. Declaration order is execution order: a policy is
- * reconciled only after every earlier policy is verified. The list is
- * append-only and `foundation` stays first. Durable records tolerate later
- * keys, and appending keeps a narrowing repartition ahead of the policy that
- * gains authority.
- */
 export const POLICY_KEYS = ['foundation', 'compute'] as const
 export const POLICY_PATH = '/qiln/policies/'
 
 export type PolicyKey = (typeof POLICY_KEYS)[number]
 export type PolicyMap<T> = Record<PolicyKey, T>
 export type PolicyBindings<T> = Pick<PolicyMap<T>, 'foundation'> & Partial<PolicyMap<T>>
-
-export function isPolicyKey(value: unknown): value is PolicyKey {
-  return POLICY_KEYS.some(key => key === value)
-}
 
 export function policyMap<T>(build: (key: PolicyKey) => T): PolicyMap<T> {
   return Object.fromEntries(POLICY_KEYS.map(key => [key, build(key)])) as PolicyMap<T>

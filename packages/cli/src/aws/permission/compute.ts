@@ -1,36 +1,17 @@
 import { AWS_SPEC } from '../spec'
-import { allow, render, type Conditions, type Statement } from './statement'
+import { allow, render, scope, type Conditions, type Statement } from './statement'
 
 /**
  * This document prepares compute authority across all commercial AWS regions,
  * not a launch request. The deployment region recorded by Qiln is an execution
  * gate, not an IAM boundary. Exact AMI, placement, counts, egress, volume
  * settings, and retention still require a separately approved immutable
- * deployment intent. Volume type, size, IOPS, and throughput are ceilings on
- * each individual request, not aggregate storage or spending limits, and they
- * are the only volume values this document reads. Changing deployment defaults
- * within them leaves this document and its digest unchanged. Qiln gets no
- * DeleteVolume, DetachVolume, volume modification, snapshot, or KMS authority.
- * Terminating an instance can still delete its attached volumes according to
- * DeleteOnTermination, so that flag is verified in the launch request, not
- * here. Reads live in the foundation policy and the two documents must not
- * overlap.
+ * deployment intent.
  */
 export function computePolicy(accountId: string): string {
   const { volumes } = AWS_SPEC.permission
-  const resource = (type: string) => `arn:aws:ec2:*:${accountId}:${type}/*`
-  const principal = '${aws:PrincipalArn}'
+  const { resource, requested, owned } = scope(accountId)
   const launchTypes = [...AWS_SPEC.permission.instanceTypes]
-  const requested: Conditions = {
-    StringEquals: {
-      'aws:RequestTag/qiln:operator': principal,
-    },
-  }
-  const owned: Conditions = {
-    StringEquals: {
-      'ec2:ResourceTag/qiln:operator': principal,
-    },
-  }
   const volumeCeilings = (maximumGiB: number): Conditions => ({
     StringEquals: {
       ...requested.StringEquals,
@@ -43,8 +24,6 @@ export function computePolicy(accountId: string): string {
     },
   })
   const statements: Statement[] = [
-    // Shared launch inputs cannot require Qiln-owned resource tags. Image-only
-    // conditions must not be applied to snapshot authorization.
     allow(['RunInstances'], 'arn:aws:ec2:*::image/*', {
       StringEquals: {
         'ec2:ImageType': 'machine',

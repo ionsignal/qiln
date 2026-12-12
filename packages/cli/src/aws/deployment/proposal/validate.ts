@@ -1,187 +1,111 @@
 import { z } from 'zod'
 import { AWS_SPEC } from '../../spec'
 import { isImageId, isSnapshotId } from '../../ami'
-import { hasKeys, isRecord, isTimestamp } from '../../../guards'
+import { isTimestamp } from '../../../guards'
 import { isAccountId } from '../../types'
 import { placementSchema } from '../layout'
-import { DiscoveryError, kindOf, type Issue } from './failure'
+import { DiscoveryError, issueOf } from './failure'
 import type { Discovery } from './types'
+
+const { maximumDevices, maximumZones } = AWS_SPEC.compute.discovery
 
 /**
  * Structural validation only. A passing discovery has the expected shape and
  * bounds; it is not established to be compatible or internally consistent.
- * Those judgements belong to `evaluate`.
- *
- * A check returns the first issue it finds, or null. Paths are built only from
- * schema field names and list indices, never from provider-supplied keys.
+ * Those judgements belong to `evaluate`. Every leaf carries an authored
+ * message, because that message is the only schema text that reaches a
+ * diagnostic.
  */
-type Check = (value: unknown, path: string) => Issue | null
-
-function isText(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= 256
-}
-
-function isCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-}
-
-function isFlag(value: unknown): value is boolean {
-  return typeof value === 'boolean'
-}
-
-function fail(path: string, expected: string, value: unknown): Issue {
-  return { path, expected, received: kindOf(value) }
-}
-
-function scalar(expected: string, accepts: (value: unknown) => boolean): Check {
-  return (value, path) => (accepts(value) ? null : fail(path, expected, value))
-}
-
-function nullable(check: Check): Check {
-  return (value, path) => {
-    if (value === null) {
-      return null
-    }
-    const issue = check(value, path)
-    // Only a failure of the value itself, not of a nested field, widens to null.
-    return issue?.path === path ? { ...issue, expected: `${issue.expected} or null` } : issue
-  }
-}
-
-function list(check: Check, maximum: number): Check {
-  return (value, path) => {
-    if (!Array.isArray(value) || value.length > maximum) {
-      return fail(path, `list of at most ${maximum}`, value)
-    }
-    const items: unknown[] = value
-    for (const [index, item] of items.entries()) {
-      const issue = check(item, `${path}[${index}]`)
-      if (issue !== null) {
-        return issue
-      }
-    }
-    return null
-  }
-}
-
-function record(shape: Readonly<Record<string, Check>>): Check {
-  const keys = Object.keys(shape)
-  return (value, path) => {
-    if (!isRecord(value) || !hasKeys(value, keys)) {
-      return fail(path, 'record with exact keys', value)
-    }
-    for (const [key, check] of Object.entries(shape)) {
-      const issue = check(value[key], `${path}.${key}`)
-      if (issue !== null) {
-        return issue
-      }
-    }
-    return null
-  }
-}
-
-const text = scalar('text', isText)
-const count = scalar('count', isCount)
-const flag = scalar('boolean', isFlag)
-const timestamp = scalar('timestamp', isTimestamp)
-const nullableText = nullable(text)
-const nullableCount = nullable(count)
-const nullableFlag = nullable(flag)
+const text = z.custom<string>(
+  value => typeof value === 'string' && value.length >= 1 && value.length <= 256,
+  'text',
+)
+const count = z.custom<number>(value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0, 'count')
+const flag = z.custom<boolean>(value => typeof value === 'boolean', 'boolean')
+const timestamp = z.custom<string>(isTimestamp, 'timestamp')
 const texts = list(text, 32)
 
-const imageEbs = record({
-  snapshotId: nullable(scalar('snapshot ID', isSnapshotId)),
-  volumeSizeGiB: nullableCount,
-  volumeType: nullableText,
-  iops: nullableCount,
-  throughput: nullableCount,
-  encrypted: nullableFlag,
-  deleteOnTermination: nullableFlag,
+function list<Item extends z.ZodType>(item: Item, maximum: number) {
+  return z.array(item).max(maximum, 'list within its bound')
+}
+
+const ebs = z.strictObject({
+  snapshotId: z.custom<string>(isSnapshotId, 'snapshot ID').nullable(),
+  volumeSizeGiB: count.nullable(),
+  volumeType: text.nullable(),
+  iops: count.nullable(),
+  throughput: count.nullable(),
+  encrypted: flag.nullable(),
+  deleteOnTermination: flag.nullable(),
 })
 
-const imageDevice = record({
+const device = z.strictObject({
   deviceName: text,
-  virtualName: nullableText,
+  virtualName: text.nullable(),
   noDevice: flag,
-  ebs: nullable(imageEbs),
+  ebs: ebs.nullable(),
 })
 
-const image = record({
-  id: scalar('image ID', isImageId),
-  ownerId: scalar('account ID', isAccountId),
+const image = z.strictObject({
+  id: z.custom<string>(isImageId, 'image ID'),
+  ownerId: z.custom<string>(isAccountId, 'account ID'),
   name: text,
   createdAt: timestamp,
   architecture: text,
   state: text,
   imageType: text,
   rootDeviceType: text,
-  rootDeviceName: nullableText,
+  rootDeviceName: text.nullable(),
   virtualizationType: text,
-  enaSupport: nullableFlag,
-  bootMode: nullableText,
-  deprecationTime: nullable(timestamp),
+  enaSupport: flag.nullable(),
+  bootMode: text.nullable(),
+  deprecationTime: timestamp.nullable(),
   productCodes: texts,
-  devices: list(imageDevice, AWS_SPEC.compute.discovery.maximumDevices),
+  devices: list(device, maximumDevices),
 })
 
-const gpu = record({
+const gpu = z.strictObject({
   manufacturer: text,
   name: text,
   count,
   memoryMiB: count,
 })
 
-const instanceType = record({
+const instanceType = z.strictObject({
   name: text,
   architectures: texts,
   usageClasses: texts,
   rootDeviceTypes: texts,
   virtualizationTypes: texts,
   bootModes: texts,
-  enaSupport: nullableText,
+  enaSupport: text.nullable(),
   gpus: list(gpu, 16),
-  gpuMemoryMiB: nullableCount,
+  gpuMemoryMiB: count.nullable(),
   vcpus: count,
   memoryMiB: count,
-  instanceStorageGB: nullableCount,
-  ebsSupport: nullableText,
+  instanceStorageGB: count.nullable(),
+  ebsSupport: text.nullable(),
 })
 
-const zoneFields = record({
-  id: text,
-  name: text,
-  state: text,
-})
+const zone = z
+  .strictObject({
+    id: text,
+    name: text,
+    state: text,
+  })
+  .refine(({ id, name }) => placementSchema.safeParse({ id, name }).success, 'zone ID and name')
 
-const zone: Check = (value, path) => {
-  const issue = zoneFields(value, path)
-  if (issue !== null || !isRecord(value)) {
-    return issue
-  }
-  return placementSchema.safeParse({ id: value.id, name: value.name }).success ? null : fail(path, 'zone ID and name', value)
-}
-
-const discovery = record({
+export const discoverySchema: z.ZodType<Discovery> = z.strictObject({
   discoveredAt: timestamp,
-  image: nullable(image),
-  instanceType: nullable(instanceType),
-  zones: list(zone, AWS_SPEC.compute.discovery.maximumZones),
-  offeredZoneIds: list(text, AWS_SPEC.compute.discovery.maximumZones),
+  image: image.nullable(),
+  instanceType: instanceType.nullable(),
+  zones: list(zone, maximumZones),
+  offeredZoneIds: list(text, maximumZones),
 })
-
-function discoveryIssue(value: unknown): Issue | null {
-  return discovery(value, 'discovery')
-}
-
-/**
- * A permanent bridge: the checker above is authored to name the first failing
- * field, which a native schema cannot do.
- */
-export const discoverySchema = z.custom<Discovery>(value => discoveryIssue(value) === null)
 
 export function assertDiscovery(value: unknown): asserts value is Discovery {
-  const issue = discoveryIssue(value)
-  if (issue !== null) {
-    throw new DiscoveryError(issue)
+  const parsed = discoverySchema.safeParse(value)
+  if (!parsed.success) {
+    throw new DiscoveryError(issueOf(parsed.error, value))
   }
 }

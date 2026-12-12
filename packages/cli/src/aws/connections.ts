@@ -7,7 +7,7 @@ import { Session } from './auth/session'
 import { userId } from './host'
 import { stateFailure } from './errors'
 import { isErrorCode } from '../guards'
-import { isPending, type Pending } from './iam/types'
+import { pendingSchema, type Pending } from './iam/types'
 import { encodeRecord, sameJson } from '../json'
 import { accept } from './primitives'
 import { inspectChild, openChildDir, readChild, writeChild, type Dir } from '../state/files'
@@ -61,12 +61,13 @@ export async function pending(directory: Dir): Promise<Pending | null> {
   if (value === null) {
     return null
   }
-  if (!isPending(value) || value.name !== basename(directory.path)) {
+  const operation = accept(pendingSchema, value)
+  if (operation === null || operation.name !== basename(directory.path)) {
     throw new InstallerError({
       code: 'AWS_PERMISSION_STATE_INVALID',
     })
   }
-  return value
+  return operation
 }
 
 function sameBinding(left: PolicyBinding, right: PolicyBinding): boolean {
@@ -258,7 +259,7 @@ export async function save(directory: Dir, connection: AwsConnection): Promise<v
     })
   }
   try {
-    await writeChild(directory, AWS_SPEC.state.connection, encodeRecord(connection, 'AWS_STATE_INVALID', AWS_SPEC.limits.record), 0o600) 
+    await writeChild(directory, AWS_SPEC.state.connection, encodeRecord(connection, 'AWS_STATE_INVALID', AWS_SPEC.limits.record), 0o600)
   } catch (error: unknown) {
     throw stateFailure(error)
   }

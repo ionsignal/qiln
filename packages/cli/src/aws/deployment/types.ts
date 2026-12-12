@@ -33,8 +33,6 @@ import {
   type Kind,
 } from './graph'
 
-export type { Ingress, Placement, Tag, Zone } from './layout'
-
 const FAILURE_OUTCOMES = ['unattempted', 'rejected', 'blocked', 'uncertain'] as const
 const MAXIMUM_OBSERVED = resourceCount({ zones: AWS_SPEC.deployment.maximumZones, ingress: 0 })
 
@@ -360,17 +358,12 @@ export type FailureOutcome = (typeof FAILURE_OUTCOMES)[number]
 export type Failure = z.infer<typeof failureSchema>
 export type AdminKey = z.infer<typeof adminKeySchema>
 export type Step = z.infer<typeof stepSchema>
-export type Removal = z.infer<typeof removalSchema>
 export type ObservedResource = z.infer<typeof observedResourceSchema>
 export type ObservedState = ObservedResource['state']
 export type Implicit = z.infer<typeof implicitSchema>
-export type ImplicitEvidence = z.infer<typeof implicitEvidenceSchema>
 export type Observation = z.infer<typeof observationSchema>
 export type Health = z.infer<typeof healthSchema>
 export type Successor = z.infer<typeof successorSchema>
-export type Abandonment = z.infer<typeof abandonmentSchema>
-export type VolumeSource = z.infer<typeof volumeSourceSchema>
-export type HostIntent = z.infer<typeof hostIntentSchema>
 export type Approval = z.infer<typeof approvalSchema>
 export type DeploymentBinding = z.infer<typeof deploymentBindingSchema>
 export type Deployment = z.infer<typeof deploymentSchema>

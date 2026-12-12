@@ -1,5 +1,7 @@
 import { fromLoginCredentials } from '@aws-sdk/credential-providers'
+import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts'
 import { AWS_SPEC } from '../spec'
+import { deadline } from '../bounded'
 import { InstallerError } from '../../diagnostic/error'
 import { openDir, readChild } from '../../state/files'
 import { readProfile } from './profile'
@@ -87,4 +89,25 @@ export async function credentials(region: string) {
   })()
   expiresAt(resolved)
   return resolved
+}
+
+export type Credentials = Awaited<ReturnType<typeof credentials>>
+
+/**
+ * The raw STS caller identity of resolved credentials. Judging it is left to
+ * the caller, because root, user, and mismatched identities differ per child.
+ */
+export async function caller(resolved: Credentials, region: string, signal?: AbortSignal) {
+  const sts = new STSClient({
+    ...configuration(region),
+    credentials: resolved,
+  })
+  try {
+    const response = await sts.send(new GetCallerIdentityCommand({}), {
+      abortSignal: deadline(AWS_SPEC.requestTimeoutMs, signal),
+    })
+    return { accountId: response.Account, arn: response.Arn, userId: response.UserId }
+  } finally {
+    sts.destroy()
+  }
 }

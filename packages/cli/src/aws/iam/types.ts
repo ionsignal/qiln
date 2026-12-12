@@ -1,31 +1,24 @@
+import { z } from 'zod'
 import { isInstallerErrorCode, type InstallerErrorCode } from '../../diagnostic/error'
-import { hasKeys, isOperationId, isRecord, isTimestamp } from '../../guards'
+import { operationId, timestamp } from '../../journal/step'
 import { sameJson } from '../../json'
 import { operatorArn } from '../operator'
-import { isPolicyKey, POLICY_KEYS, type PolicyKey, type PolicyMap } from '../permission/keys'
-import { isPolicy, isSnapshots, policyArn, type PolicyIdentity, type PolicySnapshot } from '../permission/policy'
-import { isEvidence, type PermissionEvidence, type PermissionSpec } from '../permission/spec'
+import { POLICY_KEYS, type PolicyKey } from '../permission/keys'
+import { perPolicy, policyArn, policyIdentitySchema, policySnapshotSchema } from '../permission/policy'
+import { permissionEvidenceSchema, type PermissionSpec } from '../permission/spec'
+import { count } from '../primitives'
 import { AWS_RECORD_VERSION } from '../spec'
 import {
+  accountIdSchema,
   identitySchema,
-  isAccountId,
+  nameSchema,
   permissionMetadataSchema,
-  validName,
-  validRegion,
+  regionSchema,
   type AwsIdentity,
-  type PermissionMetadata,
 } from '../types'
-import { isReview } from './policy'
+import { reviewSchema } from './documents'
 
-// Phase 1b converts this file. Until then these adapt the shared schemas to the
-// narrowing that the guards below rely on.
-function isIdentity(value: unknown): value is AwsIdentity {
-  return identitySchema.safeParse(value).success
-}
-
-function isPermissionMetadata(value: unknown): value is PermissionMetadata {
-  return permissionMetadataSchema.safeParse(value).success
-}
+export type { PolicyReview } from './documents'
 
 export interface Target {
   accountId: string
@@ -37,57 +30,69 @@ export interface Binding extends Target {
   operator: AwsIdentity
 }
 
-export interface PolicyReview {
-  versionId: string
-  document: string
-  sha256: string
-}
+const loginObservationSchema = z.strictObject({
+  createdAt: timestamp,
+  passwordResetRequired: z.boolean().nullable(),
+})
 
-export interface LoginObservation {
-  createdAt: string
-  passwordResetRequired: boolean | null
-}
+export const passwordReceiptSchema = z.strictObject({
+  createdAt: timestamp,
+  delivered: z.boolean(),
+})
 
-export interface PasswordReceipt {
-  createdAt: string
-  delivered: boolean
-}
+export const readinessSchema = z.strictObject({
+  passwordResetRequired: z.boolean().nullable(),
+  mfaDevices: count,
+  accessKeys: count,
+})
 
-export interface Readiness {
-  passwordResetRequired: boolean | null
-  mfaDevices: number
-  accessKeys: number
-}
+const permissionInspectionSchema = z.strictObject({
+  signIn: reviewSchema,
+  login: loginObservationSchema.nullable(),
+  policies: perPolicy(policySnapshotSchema),
+})
 
-export interface PermissionInspection {
-  signIn: PolicyReview
-  login: LoginObservation | null
-  policies: PolicyMap<PolicySnapshot>
-}
+export const rootIdentitySchema = z
+  .strictObject({
+    accountId: accountIdSchema,
+    arn: z.string(),
+  })
+  .refine(({ accountId, arn }) => arn === `arn:aws:iam::${accountId}:root`, 'Expected the account root ARN.')
 
-export interface RootIdentity {
-  accountId: string
-  arn: string
-}
+const rootInspectionSchema = z.strictObject({
+  identity: rootIdentitySchema,
+  expiresAt: timestamp,
+  mfaConfigured: z.boolean(),
+})
 
-export interface RootInspection {
-  identity: RootIdentity
-  expiresAt: string
-  mfaConfigured: boolean
-}
+export const inspectionSchema = z
+  .strictObject({
+    root: rootInspectionSchema,
+    signIn: reviewSchema,
+    before: permissionInspectionSchema.nullable(),
+  })
+  .refine(({ signIn, before }) => before === null || sameJson(before.signIn, signIn), 'Expected one sign-in review.')
 
-export interface Inspection {
-  root: RootInspection
-  signIn: PolicyReview
-  before: PermissionInspection | null
-}
+const approvalSchema = z
+  .strictObject({
+    approvedAt: timestamp,
+    inspection: inspectionSchema,
+    permission: permissionEvidenceSchema,
+  })
+  .refine(({ inspection }) => inspection.root.mfaConfigured, 'Expected root MFA at approval.')
 
-export type OperationKind = 'onboard' | 'maintain'
+const operationKindSchema = z.enum(['onboard', 'maintain'])
 
-/**
- * `deploymentRegion` is the target the connection will record. It is displayed
- * independently of the permission scope, which is not regional.
- */
+export type LoginObservation = z.infer<typeof loginObservationSchema>
+export type PasswordReceipt = z.infer<typeof passwordReceiptSchema>
+export type Readiness = z.infer<typeof readinessSchema>
+export type PermissionInspection = z.infer<typeof permissionInspectionSchema>
+export type RootIdentity = z.infer<typeof rootIdentitySchema>
+export type RootInspection = z.infer<typeof rootInspectionSchema>
+export type Inspection = z.infer<typeof inspectionSchema>
+export type Approval = z.infer<typeof approvalSchema>
+export type OperationKind = z.infer<typeof operationKindSchema>
+
 export interface Proposal {
   operationId: string
   kind: OperationKind
@@ -97,13 +102,7 @@ export interface Proposal {
   permission: PermissionSpec
 }
 
-export interface Approval {
-  approvedAt: string
-  inspection: Inspection
-  permission: PermissionEvidence
-}
-
-export const MUTATIONS = [
+const MUTATIONS = [
   'create-user',
   'attach-signin',
   'grant-self',
@@ -113,18 +112,17 @@ export const MUTATIONS = [
   'password',
 ] as const
 
-export type MutationAction = (typeof MUTATIONS)[number]
+const POLICY_ACTIONS = ['create-policy', 'attach-policy', 'replace-policy'] as const
 
-export const POLICY_ACTIONS = ['create-policy', 'attach-policy', 'replace-policy'] as const
+const mutationActionSchema = z.enum(MUTATIONS)
+const policyActionSchema = z.enum(POLICY_ACTIONS)
+const policyKeySchema = z.enum(POLICY_KEYS)
 
-export type PolicyAction = (typeof POLICY_ACTIONS)[number]
+type PolicyAction = z.infer<typeof policyActionSchema>
+export type MutationAction = z.infer<typeof mutationActionSchema>
 
-export function isMutationAction(value: unknown): value is MutationAction {
-  return MUTATIONS.some(action => action === value)
-}
-
-export function isPolicyAction(action: MutationAction): action is PolicyAction {
-  return POLICY_ACTIONS.some(candidate => candidate === action)
+function isPolicyAction(action: MutationAction): action is PolicyAction {
+  return policyActionSchema.safeParse(action).success
 }
 
 export interface MutationProgress {
@@ -133,145 +131,29 @@ export interface MutationProgress {
   phase: 'started' | 'verified'
 }
 
-export type MutationResult =
-  | {
-      kind: 'operator'
-      identity: AwsIdentity
-    }
-  | {
-      kind: 'done'
-      action: 'attach-signin' | 'grant-self'
-    }
-  | {
-      kind: 'policy'
-      action: PolicyAction
-      key: PolicyKey
-      policy: PolicyIdentity
-    }
-  | {
-      kind: 'password'
-      receipt: PasswordReceipt
-    }
+export const mutationResultSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('operator'), identity: identitySchema }),
+  z.strictObject({ kind: z.literal('done'), action: z.enum(['attach-signin', 'grant-self']) }),
+  z.strictObject({ kind: z.literal('policy'), action: policyActionSchema, key: policyKeySchema, policy: policyIdentitySchema }),
+  z.strictObject({ kind: z.literal('password'), receipt: passwordReceiptSchema }),
+])
+
+export type MutationResult = z.infer<typeof mutationResultSchema>
 
 /**
- * This is the outstanding mutation, not a history. Returned evidence is saved
- * before read verification; an unresolved intent is never resumed automatically.
- * `key` names the policy of a policy action and is null otherwise.
+ * Whether a validated result answers the mutation that was approved.
  */
-export interface Mutation {
-  id: string
-  action: MutationAction
-  key: PolicyKey | null
-  approvedAt: string
-  returned: MutationResult | null
-  verifiedAt: string | null
-}
-
-export interface Pending {
-  version: typeof AWS_RECORD_VERSION.pending
-  id: string
-  name: string
-  kind: OperationKind
-  region: string
-  accountId: string | null
-  creationId: string
-  operator: AwsIdentity | null
-  policies: PolicyMap<PolicyIdentity | null>
-  approval: Approval | null
-  mutation: Mutation | null
-  password: PasswordReceipt | null
-  verified: PermissionMetadata | null
-  termination: 'confirmed' | 'unconfirmed'
-  cleanup: 'pending' | 'completed' | 'unconfirmed'
-  failureCode: InstallerErrorCode | null
-  startedAt: string
-}
-
-export function isLoginObservation(value: unknown): value is LoginObservation {
-  return (
-    isRecord(value) &&
-    hasKeys(value, ['createdAt', 'passwordResetRequired']) &&
-    isTimestamp(value.createdAt) &&
-    (value.passwordResetRequired === null || typeof value.passwordResetRequired === 'boolean')
-  )
-}
-
-export function isPasswordReceipt(value: unknown): value is PasswordReceipt {
-  return (
-    isRecord(value) &&
-    hasKeys(value, ['createdAt', 'delivered']) &&
-    isTimestamp(value.createdAt) &&
-    typeof value.delivered === 'boolean'
-  )
-}
-
-export function isReadiness(value: unknown): value is Readiness {
-  return (
-    isRecord(value) &&
-    hasKeys(value, ['passwordResetRequired', 'mfaDevices', 'accessKeys']) &&
-    (value.passwordResetRequired === null || typeof value.passwordResetRequired === 'boolean') &&
-    typeof value.mfaDevices === 'number' &&
-    Number.isSafeInteger(value.mfaDevices) &&
-    value.mfaDevices >= 0 &&
-    typeof value.accessKeys === 'number' &&
-    Number.isSafeInteger(value.accessKeys) &&
-    value.accessKeys >= 0
-  )
-}
-
-export function ready(value: Readiness): boolean {
-  return value.passwordResetRequired === false && value.accessKeys === 0
-}
-
-export function isRootIdentity(value: unknown): value is RootIdentity {
-  return (
-    isRecord(value) &&
-    hasKeys(value, ['accountId', 'arn']) &&
-    isAccountId(value.accountId) &&
-    value.arn === `arn:aws:iam::${value.accountId}:root`
-  )
-}
-
-function isRootInspection(value: unknown): value is RootInspection {
-  return (
-    isRecord(value) &&
-    hasKeys(value, ['identity', 'expiresAt', 'mfaConfigured']) &&
-    isRootIdentity(value.identity) &&
-    isTimestamp(value.expiresAt) &&
-    typeof value.mfaConfigured === 'boolean'
-  )
-}
-
-function isPermissionInspection(value: unknown): value is PermissionInspection {
-  return (
-    isRecord(value) &&
-    hasKeys(value, ['signIn', 'login', 'policies']) &&
-    isReview(value.signIn) &&
-    (value.login === null || isLoginObservation(value.login)) &&
-    isSnapshots(value.policies)
-  )
-}
-
-export function isInspection(value: unknown): value is Inspection {
-  return (
-    isRecord(value) &&
-    hasKeys(value, ['root', 'signIn', 'before']) &&
-    isRootInspection(value.root) &&
-    isReview(value.signIn) &&
-    (value.before === null ||
-      (isPermissionInspection(value.before) && sameJson(value.before.signIn, value.signIn)))
-  )
-}
-
-function isApproval(value: unknown): value is Approval {
-  return (
-    isRecord(value) &&
-    hasKeys(value, ['approvedAt', 'inspection', 'permission']) &&
-    isTimestamp(value.approvedAt) &&
-    isInspection(value.inspection) &&
-    value.inspection.root.mfaConfigured &&
-    isEvidence(value.permission)
-  )
+function answers(result: MutationResult, action: MutationAction, key: PolicyKey | null): boolean {
+  switch (result.kind) {
+    case 'operator':
+      return action === 'create-user'
+    case 'done':
+      return result.action === action
+    case 'policy':
+      return result.action === action && result.key === key
+    case 'password':
+      return action === 'password'
+  }
 }
 
 export function isMutationResult(
@@ -279,188 +161,134 @@ export function isMutationResult(
   action: MutationAction,
   key: PolicyKey | null = null,
 ): value is MutationResult {
-  if (!isRecord(value)) {
-    return false
-  }
-  switch (action) {
-    case 'create-user':
-      return hasKeys(value, ['kind', 'identity']) && value.kind === 'operator' && isIdentity(value.identity)
-    case 'attach-signin':
-    case 'grant-self':
-      return hasKeys(value, ['kind', 'action']) && value.kind === 'done' && value.action === action
-    case 'create-policy':
-    case 'attach-policy':
-    case 'replace-policy':
-      return (
-        hasKeys(value, ['kind', 'action', 'key', 'policy']) &&
-        value.kind === 'policy' &&
-        value.action === action &&
-        key !== null &&
-        value.key === key &&
-        isPolicy(value.policy)
-      )
-    case 'password':
-      return hasKeys(value, ['kind', 'receipt']) && value.kind === 'password' && isPasswordReceipt(value.receipt)
-  }
+  const parsed = mutationResultSchema.safeParse(value)
+  return parsed.success && answers(parsed.data, action, key)
 }
 
-function isMutation(value: unknown): value is Mutation {
-  if (
-    !isRecord(value) ||
-    !hasKeys(value, ['id', 'action', 'key', 'approvedAt', 'returned', 'verifiedAt']) ||
-    !isOperationId(value.id) ||
-    !isMutationAction(value.action) ||
-    (value.key !== null && !isPolicyKey(value.key)) ||
-    !isTimestamp(value.approvedAt) ||
-    (value.verifiedAt !== null && !isTimestamp(value.verifiedAt))
-  ) {
-    return false
-  }
-  const key = value.key
-  if (
-    (key !== null) !== isPolicyAction(value.action) ||
-    (value.returned !== null && !isMutationResult(value.returned, value.action, key)) ||
-    (value.verifiedAt !== null && value.returned === null)
-  ) {
-    return false
-  }
-  return (
-    value.verifiedAt === null ||
-    !isRecord(value.returned) ||
-    value.returned.kind !== 'password' ||
-    (isPasswordReceipt(value.returned.receipt) && value.returned.receipt.delivered)
+/**
+ * This is the outstanding mutation, not a history. Returned evidence is saved
+ * before read verification; an unresolved intent is never resumed automatically.
+ * `key` names the policy of a policy action and is null otherwise.
+ */
+const mutationSchema = z
+  .strictObject({
+    id: operationId,
+    action: mutationActionSchema,
+    key: policyKeySchema.nullable(),
+    approvedAt: timestamp,
+    returned: mutationResultSchema.nullable(),
+    verifiedAt: timestamp.nullable(),
+  })
+  .refine(
+    ({ action, key, returned, verifiedAt }) =>
+      (key !== null) === isPolicyAction(action) &&
+      (returned === null ? verifiedAt === null : answers(returned, action, key)) &&
+      (verifiedAt === null || returned?.kind !== 'password' || returned.receipt.delivered),
+    'Expected a consistent mutation.',
   )
-}
 
-function isRetainedPolicies(value: unknown): value is PolicyMap<PolicyIdentity | null> {
+export type Mutation = z.infer<typeof mutationSchema>
+
+const pendingShape = z.strictObject({
+  version: z.literal(AWS_RECORD_VERSION.pending),
+  id: operationId,
+  name: nameSchema,
+  kind: operationKindSchema,
+  region: regionSchema,
+  accountId: accountIdSchema.nullable(),
+  creationId: operationId,
+  operator: identitySchema.nullable(),
+  policies: perPolicy(policyIdentitySchema.nullable()),
+  approval: approvalSchema.nullable(),
+  mutation: mutationSchema.nullable(),
+  password: passwordReceiptSchema.nullable(),
+  verified: permissionMetadataSchema.nullable(),
+  termination: z.enum(['confirmed', 'unconfirmed']),
+  cleanup: z.enum(['pending', 'completed', 'unconfirmed']),
+  failureCode: z.custom<InstallerErrorCode>(isInstallerErrorCode).nullable(),
+  startedAt: timestamp,
+})
+
+export type Pending = z.infer<typeof pendingShape>
+
+/**
+ * Identity inputs abort further validation, so the ARNs derived here are never
+ * built from an invalid account or name.
+ */
+function isIdentified({ id, name, kind, accountId, creationId, operator, password, policies, termination, cleanup }: Pending): boolean {
   return (
-    isRecord(value) &&
-    hasKeys(value, POLICY_KEYS) &&
-    POLICY_KEYS.every(key => value[key] === null || isPolicy(value[key]))
-  )
-}
-
-export function isPending(value: unknown): value is Pending {
-  if (
-    !isRecord(value) ||
-    !hasKeys(value, [
-      'version',
-      'id',
-      'name',
-      'kind',
-      'region',
-      'accountId',
-      'creationId',
-      'operator',
-      'policies',
-      'approval',
-      'mutation',
-      'password',
-      'verified',
-      'termination',
-      'cleanup',
-      'failureCode',
-      'startedAt',
-    ]) ||
-    value.version !== AWS_RECORD_VERSION.pending ||
-    !isOperationId(value.id) ||
-    typeof value.name !== 'string' ||
-    !validName(value.name) ||
-    (value.kind !== 'onboard' && value.kind !== 'maintain') ||
-    typeof value.region !== 'string' ||
-    !validRegion(value.region) ||
-    (value.accountId !== null && !isAccountId(value.accountId)) ||
-    !isOperationId(value.creationId) ||
-    (value.operator !== null && !isIdentity(value.operator)) ||
-    !isRetainedPolicies(value.policies) ||
-    (value.approval !== null && !isApproval(value.approval)) ||
-    (value.mutation !== null && !isMutation(value.mutation)) ||
-    (value.password !== null && !isPasswordReceipt(value.password)) ||
-    (value.verified !== null && !isPermissionMetadata(value.verified)) ||
-    (value.termination !== 'confirmed' && value.termination !== 'unconfirmed') ||
-    !['pending', 'completed', 'unconfirmed'].includes(String(value.cleanup)) ||
-    (value.failureCode !== null && !isInstallerErrorCode(value.failureCode)) ||
-    !isTimestamp(value.startedAt)
-  ) {
-    return false
-  }
-  const name = value.name
-  const accountId = value.accountId
-  const policies = value.policies
-  if (
-    (value.kind === 'onboard' && value.creationId !== value.id) ||
-    (value.kind === 'maintain' && (accountId === null || value.operator === null || value.password !== null)) ||
-    (value.operator !== null &&
-      (value.operator.accountId !== accountId ||
-        value.operator.arn !== operatorArn(value.operator.accountId, name))) ||
-    POLICY_KEYS.some(key => {
+    (kind === 'onboard' ? creationId === id : accountId !== null && operator !== null && password === null) &&
+    (operator === null ||
+      (operator.accountId === accountId && operator.arn === operatorArn(operator.accountId, name))) &&
+    POLICY_KEYS.every(key => {
       const policy = policies[key]
-      return policy !== null && (accountId === null || policy.arn !== policyArn(accountId, name, key))
-    }) ||
-    (value.cleanup === 'completed' && value.termination !== 'confirmed')
-  ) {
-    return false
-  }
-  const approval = value.approval
-  if (approval === null) {
-    return (
-      value.mutation === null &&
-      POLICY_KEYS.every(key => policies[key] === null) &&
-      value.password === null &&
-      value.verified === null
-    )
-  }
-  if (
-    approval.inspection.root.identity.accountId !== accountId ||
-    (value.kind === 'onboard' ? approval.inspection.before !== null : approval.inspection.before?.login == null)
-  ) {
-    return false
-  }
-  const prior = approval.inspection.before?.policies
-  if (
-    prior &&
-    POLICY_KEYS.some(key => {
-      const policy = prior[key].policy
-      return policy !== null && policy.arn !== policyArn(approval.inspection.root.identity.accountId, name, key)
-    })
-  ) {
-    return false
-  }
-  const mutation = value.mutation
-  if (mutation !== null) {
-    if (value.kind === 'maintain' && !isPolicyAction(mutation.action)) {
-      return false
-    }
-    const returned = mutation.returned
-    if (
-      (returned?.kind === 'operator' && !sameJson(returned.identity, value.operator)) ||
-      (returned?.kind === 'policy' && !sameJson(returned.policy, policies[returned.key])) ||
-      (returned?.kind === 'password' && !sameJson(returned.receipt, value.password))
-    ) {
-      return false
-    }
-  }
-  const verified = value.verified
-  if (verified !== null) {
-    if (
-      verified.version !== approval.permission.version ||
-      verified.sha256 !== approval.permission.sha256 ||
-      POLICY_KEYS.some(key => {
-        const policy = policies[key]
-        const verification = verified.policies[key]
-        return (
-          policy === null ||
-          verification === undefined ||
-          verification.policyVersion !== policy.versionId ||
-          verification.sha256 !== policy.sha256 ||
-          policy.sha256 !== approval.permission.policies[key].sha256
-        )
-      }) ||
-      (mutation !== null && mutation.verifiedAt === null) ||
-      (value.kind === 'onboard' && value.password?.delivered !== true)
-    ) {
-      return false
-    }
-  }
-  return true
+      return policy === null || (accountId !== null && policy.arn === policyArn(accountId, name, key))
+    }) &&
+    (cleanup !== 'completed' || termination === 'confirmed')
+  )
 }
+
+function hasApprovalScope({ name, kind, accountId }: Pending, { inspection }: Approval): boolean {
+  const root = inspection.root.identity.accountId
+  const prior = inspection.before?.policies
+  return (
+    root === accountId &&
+    (kind === 'onboard' ? inspection.before === null : inspection.before?.login != null) &&
+    POLICY_KEYS.every(key => {
+      const policy = prior?.[key].policy
+      return policy == null || policy.arn === policyArn(root, name, key)
+    })
+  )
+}
+
+function holdsMutation({ kind, operator, policies, password, mutation }: Pending): boolean {
+  if (mutation === null) {
+    return true
+  }
+  const { action, returned } = mutation
+  return (
+    (kind === 'onboard' || isPolicyAction(action)) &&
+    (returned?.kind !== 'operator' || sameJson(returned.identity, operator)) &&
+    (returned?.kind !== 'policy' || sameJson(returned.policy, policies[returned.key])) &&
+    (returned?.kind !== 'password' || sameJson(returned.receipt, password))
+  )
+}
+
+function isVerified({ kind, policies, mutation, password, verified }: Pending, { permission }: Approval): boolean {
+  if (verified === null) {
+    return true
+  }
+  return (
+    verified.version === permission.version &&
+    verified.sha256 === permission.sha256 &&
+    POLICY_KEYS.every(key => {
+      const policy = policies[key]
+      const verification = verified.policies[key]
+      return (
+        policy !== null &&
+        verification !== undefined &&
+        verification.policyVersion === policy.versionId &&
+        verification.sha256 === policy.sha256 &&
+        policy.sha256 === permission.policies[key].sha256
+      )
+    }) &&
+    (mutation === null || mutation.verifiedAt !== null) &&
+    (kind !== 'onboard' || password?.delivered === true)
+  )
+}
+
+function followsApproval(record: Pending): boolean {
+  const { approval, mutation, password, policies, verified } = record
+  if (approval === null) {
+    return mutation === null && password === null && verified === null && POLICY_KEYS.every(key => policies[key] === null)
+  }
+  return hasApprovalScope(record, approval) && holdsMutation(record) && isVerified(record, approval)
+}
+
+export function ready(value: Readiness): boolean {
+  return value.passwordResetRequired === false && value.accessKeys === 0
+}
+
+export const pendingSchema = pendingShape
+  .refine(isIdentified, 'Expected an operation bound to its connection and operator.')
+  .refine(followsApproval, 'Expected evidence that follows its approval.')

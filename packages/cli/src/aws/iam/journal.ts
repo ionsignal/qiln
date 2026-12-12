@@ -1,24 +1,22 @@
 import { basename, dirname } from 'node:path'
+import { AWS_SPEC } from '../spec'
+import { userId } from '../host'
+import { encodeRecord } from '../../json'
+import { accept } from '../primitives'
+import { requireOperationLock } from '../root'
+import { requireTransition } from './transitions'
+import { pendingSchema, type Pending } from './types'
+import { invalidPermission } from '../permission/invalid'
 import { openChildDir, openDir, writeChild, type Dir } from '../../state/files'
 import * as connections from '../connections'
-import { userId } from '../host'
-import { invalidPermission } from '../permission/invalid'
-import { encodeRecord } from '../../json'
-import { requireOperationLock } from '../root'
-import { AWS_SPEC } from '../spec'
 import type { AwsConnection } from '../types'
-import { requireTransition } from './transitions'
-import { isPending, type Pending } from './types'
 
 export function parse(value: unknown): Pending {
-  if (!isPending(value)) {
-    return invalidPermission()
-  }
-  return value
+  return accept(pendingSchema, value) ?? invalidPermission()
 }
 
 export function copy(record: Pending): Pending {
-  return parse(JSON.parse(JSON.stringify(record)) as unknown)
+  return parse(structuredClone(record))
 }
 
 export async function read(directory: Dir): Promise<Pending | null> {
@@ -49,10 +47,6 @@ export async function write(directory: Dir, record: Pending): Promise<void> {
   )
 }
 
-/**
- * Replaces the journal only through a permitted transition, under the
- * connection lock held by this process.
- */
 export async function save(directory: Dir, record: Pending): Promise<void> {
   await requireLock(directory)
   const current = await read(directory)
@@ -64,10 +58,6 @@ export async function save(directory: Dir, record: Pending): Promise<void> {
   await write(directory, updated)
 }
 
-/**
- * Child-side load. The credential child reads its journal and connection
- * record from the parent's locked directory, derived from its own HOME.
- */
 export async function childContext(): Promise<{
   record: Pending
   connection: AwsConnection | null

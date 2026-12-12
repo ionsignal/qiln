@@ -70,7 +70,7 @@ export const FAILURES = [
   'AWS_DEPLOYMENT_IMAGE_UNAVAILABLE',
 ] as const
 
-export const CODES = [...COMMON_CODES, ...FAILURES] as const
+const CODES = [...COMMON_CODES, ...FAILURES] as const
 export type Code = (typeof CODES)[number]
 
 /**
@@ -126,5 +126,3 @@ export const replySchema = z.union([
   discoveryFailureSchema,
   quotaFailureSchema,
 ])
-
-export type Reply = z.infer<typeof replySchema>

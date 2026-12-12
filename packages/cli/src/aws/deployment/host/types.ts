@@ -139,9 +139,4 @@ export const hostPlanSchema = z
  */
 export type HostPlan = z.infer<typeof hostPlanSchema>
 export type RootSource = z.infer<typeof rootSourceSchema>
-export type RootVolume = z.infer<typeof rootVolumeSchema>
 export type DataVolume = z.infer<typeof dataVolumeSchema>
-export type PrimaryInterface = z.infer<typeof primaryInterfaceSchema>
-export type Metadata = z.infer<typeof metadataSchema>
-export type KeyPolicy = z.infer<typeof keyPolicySchema>
-export type ElasticIp = z.infer<typeof elasticIpSchema>

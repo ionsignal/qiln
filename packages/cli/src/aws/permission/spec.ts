@@ -1,4 +1,4 @@
-import { hasKeys, isRecord } from '../../guards'
+import { z } from 'zod'
 import { canonical, sameJson } from '../../json'
 import type { AwsConnection } from '../types'
 import { computePolicy } from './compute'
@@ -7,19 +7,28 @@ import { POLICY_KEYS, policyMap, type PolicyMap } from './keys'
 import {
   digest,
   emptySnapshot,
-  isPolicyDocument,
+  perPolicy,
   policyArn,
+  policyDocumentSchema,
   type PolicyDocument,
   type PolicySnapshot,
 } from './policy'
 
 export const PERMISSION_VERSION = 1
 
-export interface PermissionEvidence {
-  version: number
-  policies: PolicyMap<PolicyDocument>
-  sha256: string
+function setDigest(policies: PolicyMap<PolicyDocument>): string {
+  return digest(canonical(policyMap(key => policies[key].sha256)))
 }
+
+export const permissionEvidenceSchema = z
+  .strictObject({
+    version: z.int().min(1),
+    policies: perPolicy(policyDocumentSchema),
+    sha256: z.string(),
+  })
+  .refine(({ policies, sha256 }) => sha256 === setDigest(policies), 'Expected the digest of the policy set.')
+
+export type PermissionEvidence = z.infer<typeof permissionEvidenceSchema>
 
 export interface PermissionSpec extends PermissionEvidence {
   version: typeof PERMISSION_VERSION
@@ -30,10 +39,6 @@ export type Mode = 'enroll' | 'replace' | 'none'
 const BUILDERS: PolicyMap<(accountId: string) => string> = {
   foundation: foundationPolicy,
   compute: computePolicy,
-}
-
-function setDigest(policies: PolicyMap<PolicyDocument>): string {
-  return digest(canonical(policyMap(key => policies[key].sha256)))
 }
 
 export function specification(accountId: string, connection: string): PermissionSpec {
@@ -54,28 +59,8 @@ export function specification(accountId: string, connection: string): Permission
   }
 }
 
-function isDocuments(value: unknown): value is PolicyMap<PolicyDocument> {
-  return isRecord(value) && hasKeys(value, POLICY_KEYS) && POLICY_KEYS.every(key => isPolicyDocument(value[key]))
-}
-
-/**
- * Historical evidence is structurally validated without reconstructing its
- * requirements. It establishes neither current compliance nor live IAM state.
- */
-export function isEvidence(value: unknown): value is PermissionEvidence {
-  return (
-    isRecord(value) &&
-    hasKeys(value, ['version', 'policies', 'sha256']) &&
-    typeof value.version === 'number' &&
-    Number.isSafeInteger(value.version) &&
-    value.version >= 1 &&
-    isDocuments(value.policies) &&
-    value.sha256 === setDigest(value.policies)
-  )
-}
-
 export function isSpec(value: unknown, accountId: string, connection: string): value is PermissionSpec {
-  if (!isEvidence(value) || value.version !== PERMISSION_VERSION) {
+  if (!permissionEvidenceSchema.safeParse(value).success) {
     return false
   }
   try {
@@ -96,11 +81,6 @@ export function reconciliation(prior: PolicyMap<PolicySnapshot> | null, desired:
   return policyMap(key => reconciliationMode(prior?.[key] ?? emptySnapshot(), desired.policies[key]))
 }
 
-/**
- * Only a Qiln-created operator has recorded verification to compare. A recorded
- * verification covers only the keys that existed when it was made, so a current
- * key without a binding or verification also requires review.
- */
 export function reviewRequired({ identity, name, authority }: AwsConnection): boolean {
   if (authority.kind !== 'created') {
     return false

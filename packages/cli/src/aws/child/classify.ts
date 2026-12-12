@@ -37,28 +37,26 @@ function lookup<Code extends InstallerErrorCode>(names: Names<Code>, name: strin
   return Object.hasOwn(names, name) ? names[name] : undefined
 }
 
+export interface ClassifierOptions<Extra extends InstallerErrorCode> {
+  codes: readonly Extra[]
+  names?: Names<Extra>
+  refused?: readonly InstallerErrorCode[]
+  fallback?: CommonCode | Extra
+}
+
 /**
  * Only allowlisted classifications leave the credential process. Provider
  * messages, request objects, and credential values are never returned.
- * `refusedCodes` lists local failures a child raises strictly before its
- * mutating call, which makes them definite refusals. `fallback` names any
- * failure that no allowlist covers, and it is always uncertain.
  */
-export function classifier<Extra extends InstallerErrorCode>(
-  extraCodes: readonly Extra[],
-  extraNames: Names<Extra> = {},
-  refusedCodes: readonly InstallerErrorCode[] = [],
-  fallback: CommonCode | Extra = 'AWS_REQUEST_FAILED',
-) {
-  const codes: readonly InstallerErrorCode[] = [...COMMON_CODES, ...extraCodes]
+export function classifier<Extra extends InstallerErrorCode>(options: ClassifierOptions<Extra>) {
+  const { names = {}, refused = [], fallback = 'AWS_REQUEST_FAILED' } = options
+  const codes: readonly InstallerErrorCode[] = [...COMMON_CODES, ...options.codes]
   const allowed = (code: InstallerErrorCode): code is CommonCode | Extra => codes.includes(code)
   return (error: unknown): Failure<CommonCode | Extra> => {
-    // A diagnostic can be thrown after a provider call, so its effect stays
-    // uncertain unless the child declared it a pre-dispatch refusal.
     if (error instanceof InstallerError && allowed(error.code)) {
-      return refusedCodes.includes(error.code) ? rejected(error.code) : uncertain(error.code)
+      return refused.includes(error.code) ? rejected(error.code) : uncertain(error.code)
     }
     const name = isRecord(error) && typeof error.name === 'string' ? error.name : ''
-    return lookup(extraNames, name) ?? lookup(COMMON_NAMES, name) ?? uncertain(fallback)
+    return lookup(names, name) ?? lookup(COMMON_NAMES, name) ?? uncertain(fallback)
   }
 }

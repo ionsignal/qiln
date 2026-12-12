@@ -1,45 +1,9 @@
 import { z } from 'zod'
-import { hasKeys, isRecord } from '../../guards'
 import { operationId } from '../../journal/step'
 import { childReplySchema, COMMON_CODES } from '../child/protocol'
-import { isPolicyKey, type PolicyMap } from '../permission/keys'
-import { isIdentities, type PolicyIdentity } from '../permission/policy'
+import { perPolicy, policyIdentitySchema } from '../permission/policy'
 import { regionSchema } from '../types'
-import {
-  isInspection,
-  isMutationResult,
-  isReadiness,
-  type Inspection,
-  type MutationResult,
-  type Readiness,
-} from './types'
-
-export const ACTIONS = ['inspect', 'mutate', 'verify-mutation', 'readiness', 'verify'] as const
-
-export type Action = (typeof ACTIONS)[number]
-
-export const requestSchema = z.strictObject({
-  kind: z.enum(ACTIONS),
-  operationId,
-  region: regionSchema,
-})
-
-export type Request = z.infer<typeof requestSchema>
-
-export type Result =
-  | {
-      kind: 'inspection'
-      inspection: Inspection
-    }
-  | MutationResult
-  | {
-      kind: 'readiness'
-      readiness: Readiness
-    }
-  | {
-      kind: 'verified'
-      policies: PolicyMap<PolicyIdentity>
-    }
+import { inspectionSchema, mutationResultSchema, readinessSchema } from './types'
 
 export const FAILURES = [
   'AWS_ROOT_REQUIRED',
@@ -65,45 +29,25 @@ export const FAILURES = [
   'AWS_IDENTITY_MISMATCH',
 ] as const
 
-export const CODES = [...COMMON_CODES, ...FAILURES] as const
+export const ACTIONS = ['inspect', 'mutate', 'verify-mutation', 'readiness', 'verify'] as const
 
-export type Code = (typeof CODES)[number]
+export const requestSchema = z.strictObject({
+  kind: z.enum(ACTIONS),
+  operationId,
+  region: regionSchema,
+})
 
-function checkResult(value: unknown): value is Result {
-  if (!isRecord(value)) {
-    return false
-  }
-  switch (value.kind) {
-    case 'inspection':
-      return hasKeys(value, ['kind', 'inspection']) && isInspection(value.inspection)
-    case 'operator':
-      return isMutationResult(value, 'create-user')
-    case 'done':
-      return (
-        (value.action === 'attach-signin' || value.action === 'grant-self') &&
-        isMutationResult(value, value.action)
-      )
-    case 'policy':
-      return (
-        (value.action === 'create-policy' ||
-          value.action === 'attach-policy' ||
-          value.action === 'replace-policy') &&
-        isPolicyKey(value.key) &&
-        isMutationResult(value, value.action, value.key)
-      )
-    case 'password':
-      return isMutationResult(value, 'password')
-    case 'readiness':
-      return hasKeys(value, ['kind', 'readiness']) && isReadiness(value.readiness)
-    case 'verified':
-      return hasKeys(value, ['kind', 'policies']) && isIdentities(value.policies)
-    default:
-      return false
-  }
-}
+const resultSchema = z.union([
+  z.strictObject({ kind: z.literal('inspection'), inspection: inspectionSchema }),
+  mutationResultSchema,
+  z.strictObject({ kind: z.literal('readiness'), readiness: readinessSchema }),
+  z.strictObject({ kind: z.literal('verified'), policies: perPolicy(policyIdentitySchema) }),
+])
 
-const resultSchema = z.custom<Result>(checkResult)
+const CODES = [...COMMON_CODES, ...FAILURES] as const
+
+export type Action = (typeof ACTIONS)[number]
+export type Result = z.infer<typeof resultSchema>
+export type Request = z.infer<typeof requestSchema>
 
 export const replySchema = childReplySchema(resultSchema, CODES)
-
-export type Reply = z.infer<typeof replySchema>

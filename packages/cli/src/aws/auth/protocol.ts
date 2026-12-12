@@ -10,9 +10,7 @@ export const FAILURES = [
   'AWS_IDENTITY_INVALID',
 ] as const
 
-export const CODES = [...COMMON_CODES, ...FAILURES] as const
-
-export type Code = (typeof CODES)[number]
+const CODES = [...COMMON_CODES, ...FAILURES] as const
 
 export const requestSchema = z.strictObject({
   kind: z.literal('identity'),
@@ -22,4 +20,3 @@ export const requestSchema = z.strictObject({
 export const replySchema = childReplySchema(authenticationSchema, CODES)
 
 export type Request = z.infer<typeof requestSchema>
-export type Reply = z.infer<typeof replySchema>

@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { AWS_SPEC } from '../spec'
-import { rejected, uncertain } from '../child/classify'
-import { markDispatched } from '../child/dispatch'
+import { deadline } from '../bounded'
 import { sign } from './proof'
+import { rejected, uncertain } from '../child/classify'
+import { markDispatched } from '../child/serve'
 import {
   certificateSchema,
   registrationSchema,
@@ -88,11 +89,9 @@ async function exchange(
 }
 
 async function nonce(signal: AbortSignal): Promise<string> {
-  const { status, reply } = await exchange(
-    'POST',
-    '/v1/nonces',
-    AbortSignal.any([signal, AbortSignal.timeout(AWS_SPEC.requestTimeoutMs)]),
-  ).catch(unavailable)
+  const { status, reply } = await exchange('POST', '/v1/nonces', deadline(AWS_SPEC.requestTimeoutMs, signal)).catch(
+    unavailable,
+  )
   const issued = nonceSchema.safeParse(reply)
   if (status !== 201 || !issued.success) {
     throw failureOf(reply)

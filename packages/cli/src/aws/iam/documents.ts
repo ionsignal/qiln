@@ -1,10 +1,9 @@
+import { z } from 'zod'
 import { createHash } from 'node:crypto'
-import { InstallerError } from '../../diagnostic/error'
-import { isRecord } from '../../guards'
-import { canonical } from '../../json'
-import { document } from '../permission/document'
 import { operatorArn, operatorName } from '../operator'
-import type { PolicyReview } from './types'
+import { InstallerError } from '../../diagnostic/error'
+import { document } from '../permission/document'
+import { canonical } from '../../json'
 
 export const POLICY = Object.freeze({
   managedArn: 'arn:aws:iam::aws:policy/SignInLocalDevelopmentAccess',
@@ -22,13 +21,21 @@ const signInDocument = {
   ],
 }
 
+const reviewShape = z.strictObject({
+  versionId: z.string(),
+  document: z.string(),
+  sha256: z.string(),
+})
+
+export type PolicyReview = z.infer<typeof reviewShape>
+
 function invalid(): never {
   throw new InstallerError({
     code: 'AWS_BOOTSTRAP_POLICY_CHANGED',
   })
 }
 
-export function review(versionId: string | undefined, value: string | undefined): PolicyReview {
+export function reviewOf(versionId: string | undefined, value: string | undefined): PolicyReview {
   if (typeof versionId !== 'string' || !/^v[1-9][0-9]{0,9}$/.test(versionId)) {
     return invalid()
   }
@@ -43,27 +50,17 @@ export function review(versionId: string | undefined, value: string | undefined)
   }
 }
 
-export function isReview(value: unknown): value is PolicyReview {
-  if (
-    !isRecord(value) ||
-    Object.keys(value).sort().join(',') !== 'document,sha256,versionId' ||
-    typeof value.versionId !== 'string' ||
-    typeof value.document !== 'string' ||
-    typeof value.sha256 !== 'string'
-  ) {
-    return false
-  }
-  try {
-    const expected = review(value.versionId, value.document)
-    return expected.document === value.document && expected.sha256 === value.sha256
-  } catch {
-    return false
-  }
-}
-
 export function sameReview(left: PolicyReview, right: PolicyReview): boolean {
   return left.versionId === right.versionId && left.document === right.document && left.sha256 === right.sha256
 }
+
+export const reviewSchema = reviewShape.refine(review => {
+  try {
+    return sameReview(reviewOf(review.versionId, review.document), review)
+  } catch {
+    return false
+  }
+}, 'Expected the reviewed sign-in policy.')
 
 export function selfService(accountId: string, connection: string): string {
   const userArn = operatorArn(accountId, connection)

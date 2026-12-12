@@ -20,6 +20,14 @@ export interface PollOptions {
 }
 
 /**
+ * One signal for a bounded provider request: its own deadline plus every
+ * caller signal that applies.
+ */
+export function deadline(timeoutMs: number, ...signals: (AbortSignal | undefined)[]): AbortSignal {
+  return AbortSignal.any([AbortSignal.timeout(timeoutMs), ...signals.filter(signal => signal !== undefined)])
+}
+
+/**
  * Reads every page of a bounded listing. Provider token styles map onto
  * `marker`; a missing or repeated marker, or too many pages, is a failure.
  */
