@@ -1,28 +1,17 @@
 import { INCUS_SUPPORT_RANGE, isSupportedIncus } from './version'
-import { REQUIRED_PACKAGES, type Architecture } from './spec'
+import { REQUIRED_PACKAGES } from './spec'
 import { candidateOf, installedPins } from './verify'
+import type { PackageArchitecture } from '../../architecture'
 import type { Observation, PackageChange } from './types'
 
 export type Selection = { pins: PackageChange[] } | { reasons: string[] }
 
-/**
- * The one version that the given pins share, or null when the required packages
- * are missing from them or differ.
- */
 export function versionOf(pins: readonly PackageChange[]): string | null {
   const [first, ...rest] = pins.filter(pin => REQUIRED_PACKAGES.includes(pin.name))
   return first !== undefined && rest.every(pin => pin.version === first.version) ? first.version : null
 }
 
-/**
- * Pure choice of the Incus build to install. When both required packages are
- * already installed their shared version is the selection, and differing or
- * unsupported versions are refused rather than upgraded or downgraded.
- * Otherwise it is APT's own candidate, which must be the same for both required
- * packages, served by the approved repository, and within the supported range.
- * No version is ranked or substituted here.
- */
-export function selectPins(observation: Observation, architecture: Architecture): Selection {
+export function selectPins(observation: Observation, architecture: PackageArchitecture): Selection {
   const installed = installedPins(observation)
   if (installed.length === REQUIRED_PACKAGES.length) {
     const version = versionOf(installed)

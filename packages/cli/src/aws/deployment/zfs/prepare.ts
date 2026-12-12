@@ -18,6 +18,8 @@ import {
 import { verify } from '../../../host/zfs/verify'
 import { StepJournal } from '../../../journal/runner'
 import { prepareRetry } from '../retry'
+import { evidence as incusEvidence } from '../incus/evidence'
+import { opened } from '../incus/facts'
 import { poolState, prepared, requireNotStuck, staged, zfsFacts } from './facts'
 import { actionsOf, establishesPool, nextApproved, type ZfsRecord } from './types'
 import * as deployments from '../records'
@@ -27,16 +29,8 @@ import type { Remote } from '../../../transport/ssh/connections'
 import type { Dir } from '../../../state/files'
 import type { Deployment } from '../types'
 
-/**
- * The plans that concern the pool itself. The software scope stops before them.
- */
 const STORAGE_PLANS: readonly Plan['kind'][] = ['create', 'import', 'ready']
 
-/**
- * The command owns presentation and consent. `show` renders every plan the
- * moment it is derived, and `approve` resolves only when the operator approved
- * the plan that was just shown. The progress sink only observes.
- */
 export interface Hooks {
   show(observation: Observation, plan: Plan): void
   approve(plan: ApprovedPlan): Promise<void>
@@ -54,11 +48,6 @@ export interface Context {
 
 type ZfsJournal = StepJournal<ZfsRecord, ApprovedPlan, StepAction>
 
-/**
- * The live approval of a prerequisite plan within one `run`, with the actions it
- * has run. It exists only for the process and is never durable authority: the
- * approved plan is read back from the retained authorization.
- */
 interface PrerequisiteApproval {
   authorization: string
   done: StepAction[]
@@ -148,10 +137,12 @@ export class ZfsPreparer {
    * next plan concerns the pool itself, without displaying it, so Incus
    * software can be prepared while no pool is mounted. The `storage` scope
    * continues until the pool is imported with its scrub timer enabled and its
-   * state dataset mounted. Returns how many steps were applied.
+   * state dataset mounted. A plan that installs packages is refused once Qiln
+   * opened Incus, because a package script could disturb the running daemon.
+   * Returns how many steps were applied.
    */
   public async run(signal: AbortSignal, scope: 'software' | 'storage'): Promise<number> {
-    const { target, hooks, deployment } = this.context
+    const { root, target, hooks, deployment } = this.context
     let observation = (await this.settleReturned()) ?? (await this.inspect())
     let applied = 0
     let approval: PrerequisiteApproval | null = null
@@ -169,6 +160,14 @@ export class ZfsPreparer {
           continue
         }
         approval = null
+      }
+      if (plan.kind === 'prerequisites' && plan.install.length > 0 && opened(await incusEvidence(root, deployment))) {
+        throw refusal(
+          [
+            'Qiln already opened Incus on this deployment, and installing ZFS packages could disturb the running daemon through package scripts, so Qiln never installs them under it.',
+          ],
+          this.retry,
+        )
       }
       hooks.show(observation, plan)
       switch (plan.kind) {

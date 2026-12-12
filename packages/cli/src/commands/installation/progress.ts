@@ -1,5 +1,5 @@
+import type { StepText } from '../../terminal/approval'
 import type { LiveRow, Outcome, Reporter } from '../../terminal/reporter'
-import type { StepText } from '../aws/deployment/prepare/steps'
 
 export interface StepEvent<Action extends string> {
   phase: 'working' | 'verified'

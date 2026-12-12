@@ -4,25 +4,37 @@ import { handedOff } from '../aws/deployment/handoff/stage'
 import { requireStorageReleased, retainedPreseedBytes } from '../aws/deployment/incus/facts'
 import { requirePoolReleased } from '../aws/deployment/zfs/facts'
 import { sameJson } from '../json'
+import { rootOf } from './checkout/judge'
 import { requireSettled } from './journal/facts'
+import { observe, type Observation } from './observe'
 import { planOf, type PlanRequest } from './plan'
+import { requireIncusExtensions } from './preflight/incus'
+import { requireInputs, type InstallationRecord } from './records'
 import { pinned, type InstallationState } from './state'
+import { inputsOf } from './types'
+import * as journal from './journal/records'
+import * as startup from './startup/records'
 import type { Deployment } from '../aws/deployment/types'
 import type { IncusRecord } from '../aws/deployment/incus/types'
 import type { ZfsRecord } from '../aws/deployment/zfs/types'
+import type { Dir } from '../state/files'
 import type { ConfigureEvidence } from './journal/types'
+import type { Retry } from './retry'
 import type { StartupEvidence } from './startup/types'
-import type { Observation } from './observe'
-import type { InstallationRecord } from './records'
+import type { HostAccess } from './target/types'
 
-/**
- * One deployment of a retained-volume chain with its preparation evidence.
- * Chains are listed newest first, so the selected deployment comes first.
- */
 export interface Link {
   deployment: Deployment
   zfs: ZfsRecord | null
   incus: IncusRecord | null
+}
+
+export interface AssignmentCheck {
+  directory: Dir
+  record: InstallationRecord
+  host: HostAccess
+  links(): Promise<Link[]>
+  retry: Retry
 }
 
 export function refusal(installation: string, reason: string, retry: string): InstallerError {
@@ -36,11 +48,6 @@ export function refusal(installation: string, reason: string, retry: string): In
   })
 }
 
-/**
- * Every deployment from the assigned host up to the one before the selected
- * deployment handed its volume to the next, was released, exported, and
- * removed.
- */
 function requireHandoffs(links: readonly Link[], assigned: number, installation: string, retry: string): void {
   for (let age = 1; age <= assigned; age++) {
     const { deployment, zfs, incus } = links[age]
@@ -65,10 +72,6 @@ function poolOf({ zfs }: Link) {
   return pool === undefined || pool === null ? null : { name: pool.name, guid: pool.guid, datasets: pool.datasets }
 }
 
-/**
- * The same Incus server identity, retained preseed, and ZFS pool. Missing
- * evidence on either side never matches.
- */
 function sameStorage(left: Link, right: Link): boolean {
   const certificate = left.incus?.identity?.certificateFingerprint
   const preseed = retainedPreseedBytes(left.incus)?.sha256
@@ -83,17 +86,10 @@ function sameStorage(left: Link, right: Link): boolean {
   )
 }
 
-/**
- * Judges retained evidence only: the installation is a configured AWS one with
- * no unsettled configuration or startup step, its assigned host is an earlier
- * deployment of the selected deployment's volume chain, every hop released and
- * handed off the volume, and the selected deployment holds the same preserved
- * installation. The live target is judged separately by `requireMatching`.
- */
-export function requireAssignable(
+function requireAssignable(
   record: InstallationRecord,
   configuration: ConfigureEvidence | null,
-  startup: StartupEvidence | null,
+  startupEvidence: StartupEvidence | null,
   links: readonly Link[],
   retry: string,
 ): InstallationState {
@@ -110,7 +106,7 @@ export function requireAssignable(
     throw refusal(name, 'The assigned deployment is not an earlier deployment of the selected deployment’s volume chain.', retry)
   }
   requireSettled(configuration, name, retry)
-  requireSettled(startup, name, retry)
+  requireSettled(startupEvidence, name, retry)
   requireHandoffs(links, assigned, name, retry)
   if (!sameStorage(links[assigned], links[0])) {
     throw refusal(
@@ -122,17 +118,7 @@ export function requireAssignable(
   return installation
 }
 
-/**
- * Uses planning only as a predicate: the live target must already match the
- * installation, so reassignment never repairs or completes a configuration. A
- * managed checkout that is absent is the one tolerated difference, because the
- * next configure restores it from the recorded restore point and reassignment
- * never clones. A checkout plan that would first record a restore point is not
- * tolerated. Published port devices are tolerated too: `plan.publish` is not
- * listed below, because they name the host address of the replacement, and the
- * next configure reconciles them.
- */
-export function requireMatching(
+function requireMatching(
   observation: Observation,
   request: PlanRequest,
   installation: string,
@@ -161,4 +147,45 @@ export function requireMatching(
       retry,
     )
   }
+}
+
+/**
+ * Judges the retained evidence and then the live target, and returns the
+ * validated installation. Nothing is created, repaired, or completed. The caller
+ * holds the installation lock.
+ */
+export async function validateAssignment({
+  directory,
+  record,
+  host,
+  links,
+  retry,
+}: AssignmentCheck): Promise<InstallationState> {
+  const installation = requireAssignable(
+    record,
+    await journal.read(directory, record, retry.inspect),
+    await startup.read(directory, retry.inspect),
+    await links(),
+    retry.reassign,
+  )
+  const inputs = inputsOf(host, await rootOf(host.checkout, record.checkoutPath, retry.reassign))
+  requireInputs(record, inputs, retry.reassign)
+  await host.withIncus(async incus => {
+    requireIncusExtensions(incus.extensions, retry.inspect)
+    await incus.verifyLayout()
+    const observation = await observe({
+      inputs,
+      retry,
+      directory,
+      installation,
+      publicName: null,
+      client: incus.client,
+      sshKeygen: host.sshKeygen,
+      checkout: host.checkout,
+      checkoutCommit: installation.checkoutCommit,
+      source: { kind: 'reference', selector: installation.imageFingerprint },
+    })
+    requireMatching(observation, { inputs, roster: null, retry }, record.name, retry.reassign)
+  })
+  return installation
 }

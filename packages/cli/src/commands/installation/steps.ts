@@ -1,11 +1,7 @@
 import type { InstallAction } from '../../installation/journal/types'
 import type { StartupAction } from '../../installation/startup/types'
-import type { StepText } from '../aws/deployment/prepare/steps'
+import type { StepText } from '../../terminal/approval'
 
-/**
- * `short` names the progress row and must fit the row label column (26
- * characters). `label` is the sentence that an approval screen lists.
- */
 export const INSTALL_STEPS: Record<InstallAction, StepText> = {
   'materialize-checkout': {
     short: 'Clone source checkout',

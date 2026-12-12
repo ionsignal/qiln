@@ -7,6 +7,11 @@ export interface ApprovalStep {
   detail?: string | undefined
 }
 
+export interface StepText {
+  short: string
+  label: string
+}
+
 /**
  * What one approval screen says. The steps come from the plan that the approval
  * authorizes, so the screen never claims more than the approval covers. `stays`
@@ -22,9 +27,6 @@ export interface ApprovalScreen {
   notEstablished?: string | undefined
 }
 
-/**
- * The fresh observation that the plan was derived from.
- */
 export interface Observed {
   label: string
   detail: string
@@ -59,10 +61,6 @@ export function reportApproval(reporter: Reporter, screen: ApprovalScreen, obser
   reporter.facts(rows.flatMap(([label, value]): DiagnosticFact[] => (value === undefined ? [] : [[label, value]])))
 }
 
-/**
- * Waits for the default-no approval, then opens the section that the applied
- * steps report under.
- */
 export async function approve(prompts: Prompts, reporter: Reporter, label: string): Promise<void> {
   await prompts.approve(label)
   reporter.section('Applying')

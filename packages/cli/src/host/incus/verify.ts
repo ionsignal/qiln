@@ -5,6 +5,7 @@ import { atLeast } from './version'
 import { manifestOf } from './artifacts'
 import { readPreseed, type PreseedDocument } from './preseed'
 import { datasetNamesOf, ZFS_SPEC } from '../zfs/spec'
+import { expecter } from '../../requirements'
 import {
   identityOf,
   instanceKey,
@@ -290,29 +291,25 @@ export function baselineDrift(
     ...stateMountReasons(observation, target),
     ...softwareReasons(observation, baseline),
   ]
-  const check = (passed: boolean, reason: string) => {
-    if (!passed) {
-      reasons.push(reason)
-    }
-  }
+  const expect = expecter(reasons)
   const [pool] = document.storage_pools
   const [network] = document.networks
-  check(
+  expect(
     incusInstalled(observation),
     'The required Incus packages are not installed at one version on the native architecture.',
   )
-  check(
+  expect(
     poolImported(observation, target.pool, target.guid),
     `The recorded pool ${target.pool} (GUID ${target.guid}) is not imported on the host.`,
   )
-  check(
+  expect(
     api.pools.length === 1 &&
       api.pools.every(
         found => found.name === pool.name && found.driver === pool.driver && covers(found.config, pool.config),
       ),
     'The Incus storage pool does not match the approved configuration.',
   )
-  check(
+  expect(
     api.networks.some(
       found =>
         found.managed &&
@@ -322,11 +319,11 @@ export function baselineDrift(
     ),
     'The managed bridge does not match the approved configuration.',
   )
-  check(
+  expect(
     api.projects.length === 1 && api.projects.every(name => name === 'default'),
     'Incus has projects other than default.',
   )
-  check(observation.system.ipForward, 'IPv4 forwarding is not enabled on the host.')
+  expect(observation.system.ipForward, 'IPv4 forwarding is not enabled on the host.')
   return reasons
 }
 

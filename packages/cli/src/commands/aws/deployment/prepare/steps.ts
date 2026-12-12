@@ -1,10 +1,6 @@
 import type { IncusAction } from '../../../../host/incus/spec'
 import type { StepAction } from '../../../../host/zfs/spec'
-
-export interface StepText {
-  short: string
-  label: string
-}
+import type { StepText } from '../../../../terminal/approval'
 
 export const ZFS_STEPS: Record<StepAction, StepText> = {
   'install-packages': { short: 'Install ZFS packages', label: 'Install the approved ZFS packages' },

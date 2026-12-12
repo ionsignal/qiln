@@ -2,6 +2,7 @@ import { ACTION_LABELS, progressSink } from './progress'
 import { resolveAccess, withRemote } from './access'
 import { requireBaseline } from './baseline'
 import { assignedTo, confirmCheckpoint, installationOf, planCheckpoint } from './checkpoint'
+import { openIncus, openZfs } from './preparers'
 import { observationSummary, reportDeployment, reportResources } from './report'
 import { authenticateDeployer, openTarget, type Target } from './shared'
 import { withConfirmedOperation } from '../../../aws/operation'
@@ -11,7 +12,6 @@ import { expectation, matches } from '../../../aws/deployment/observe/expect'
 import { canSettle, cleanup, deploymentFacts } from '../../../aws/deployment/observe/facts'
 import { removalPlan, retained, sshReady, unreleased } from '../../../aws/deployment/topology'
 import { evidence as incusEvidence } from '../../../aws/deployment/incus/evidence'
-import { IncusPreparer } from '../../../aws/deployment/incus/prepare'
 import {
   poolReturned,
   poolState,
@@ -19,19 +19,10 @@ import {
   requirePoolNotStuck,
   requirePoolReleased,
 } from '../../../aws/deployment/zfs/facts'
-import { ZfsPreparer } from '../../../aws/deployment/zfs/prepare'
-import { targetOf } from '../../../aws/deployment/zfs/target'
 import { requireAwsHost } from '../../../aws/host'
 import { requireSettled } from '../../../installation/journal/facts'
 import { Prompts, withCancellation } from '../../../terminal/prompts'
-import { approve, reportApproval, type ApprovalScreen, type ApprovalStep } from '../../../terminal/approval'
-import {
-  BUNDLE_APPROVAL,
-  approvalLabel as incusApproval,
-  reportBundle as reportIncusBundle,
-  reportPlan as reportIncusPlan,
-} from './prepare/incus'
-import { approvalLabel as zfsApproval, reportPlan as reportZfsPlan } from './prepare/zfs'
+import { reportApproval, type ApprovalScreen, type ApprovalStep } from '../../../terminal/approval'
 import {
   requireNotStuck as requireIncusNotStuck,
   requireStorageNotStuck,
@@ -48,31 +39,17 @@ import type { Reporter } from '../../../terminal/reporter'
 import type { Deployment, Observation } from '../../../aws/deployment/types'
 import type { AwsDeploymentOptions } from '../../../input'
 
-/**
- * Only the removals whose effect is easy to misread carry a caveat. The row
- * label already says what the other removals do.
- */
 const CAVEATS: Partial<Record<Action, string>> = {
   'terminate-instance': 'AWS deletes the root volume and primary interface with it',
   'delete-key-pair': 'not guest SSH revocation; guest authorized keys and the local key files are unaffected',
 }
 
-/**
- * What the host may still need before AWS removal: a pool step that returned
- * but was never verified, Incus initialized by Qiln, which is inspected freshly
- * even when an earlier release is retained because it may have been restarted
- * since, and a ZFS pool recorded as imported or exported.
- */
 interface Holds {
   returned: boolean
   incus: boolean
   pool: boolean
 }
 
-/**
- * Read from the retained evidence on every call, because settling a returned
- * step can change the recorded pool state.
- */
 async function holdsOf(root: Dir, record: Deployment): Promise<Holds> {
   const zfs = await lineage.evidence(root, record)
   const pool = poolState(zfs)
@@ -83,15 +60,6 @@ async function holdsOf(root: Dir, record: Deployment): Promise<Holds> {
   }
 }
 
-/**
- * Stopping the workloads or terminating the instance would strand a
- * configuration or startup step that is still unresolved on it, so both
- * journals of the installation assigned to this deployment must be settled. An
- * installation assigned to another deployment belongs to that host and is not
- * judged here. Neither journal is settled or cleared by removal: `configure`
- * verifies a returned step. The journals are read without a lock, like status
- * does.
- */
 async function requireInstallationSettled(record: Deployment): Promise<void> {
   const retry = `qiln installation status --id ${record.id}`
   const entry = await installationOf(record)
@@ -102,12 +70,6 @@ async function requireInstallationSettled(record: Deployment): Promise<void> {
   requireSettled(await startupJournal.read(entry.directory, retry), entry.name, retry)
 }
 
-/**
- * Releasing the host writes to the ZFS journal, and to the Incus journal once
- * Incus was initialized. Neither journal accepts new work after an unresolved
- * step, whatever its action, so such a step refuses removal here, before any
- * connection or AWS call, instead of after the host was reached.
- */
 async function requireReleaseJournals(root: Dir, record: Deployment, holds: Holds): Promise<void> {
   requireZfsNotStuck(await lineage.evidence(root, record), record.id)
   if (holds.incus) {
@@ -115,10 +77,6 @@ async function requireReleaseJournals(root: Dir, record: Deployment, holds: Hold
   }
 }
 
-/**
- * The termination deletes the root volume, and the source checkout with it, so
- * once the instance is verified gone there is nothing left to protect.
- */
 function terminationPending(record: Deployment): boolean {
   return removalPlan(record).some(({ action }) => action === 'terminate-instance')
 }
@@ -135,10 +93,6 @@ function refusal(record: Deployment, reason: string, observation?: Observation):
   })
 }
 
-/**
- * One row per run of consecutive identical actions, so a deployment with three
- * subnets lists one subnet row. The calls themselves stay separate fenced steps.
- */
 function removalSteps(record: Deployment): ApprovalStep[] {
   const groups: { action: Action; count: number }[] = []
   for (const { action } of removalPlan(record)) {
@@ -212,13 +166,6 @@ async function releaseHost(
 ): Promise<Target> {
   const { record } = target
   const retry = `qiln aws deployment remove --id ${record.id}`
-  const zfsTarget = targetOf(record)
-  if (zfsTarget === null) {
-    throw new InstallerError({
-      code: 'INTERNAL_ERROR',
-      retry,
-    })
-  }
   const access = await resolveAccess(root, target, retry, reporter, signal)
   const { username } = access.options
   await withRemote(root, access, signal, async remote => {
@@ -227,18 +174,8 @@ async function releaseHost(
       'no Incus or ZFS settlement, release, check, or export was completed and no AWS resource was changed',
     ])
     reporter.section('Host release')
-    const zfsPreparer = await ZfsPreparer.open({
-      root,
-      deployment: record,
-      target: zfsTarget,
-      recorded: await lineage.pool(root, record),
-      remote,
-      hooks: {
-        show: (observation, plan) => reportZfsPlan(reporter, { observation, plan, target: zfsTarget }),
-        approve: plan => approve(prompts, reporter, zfsApproval(plan)),
-        progress: progressSink(reporter),
-      },
-    })
+    const context = { root, record, remote, prompts, reporter, retry }
+    const zfsPreparer = await openZfs(context)
     if (await zfsPreparer.settle()) {
       reporter.row('verified', 'ZFS step', 'a returned step was verified by fresh inspection; nothing was rerun')
     }
@@ -252,18 +189,7 @@ async function releaseHost(
           retry,
         })
       }
-      const incusPreparer = await IncusPreparer.open({
-        root,
-        deployment: record,
-        remote,
-        hooks: {
-          show: (observation, plan) => reportIncusPlan(reporter, { observation, plan }),
-          approve: plan => approve(prompts, reporter, incusApproval(plan)),
-          showBundle: bundle => reportIncusBundle(reporter, bundle),
-          approveBundle: () => approve(prompts, reporter, BUNDLE_APPROVAL),
-          progress: progressSink(reporter),
-        },
-      })
+      const incusPreparer = await openIncus(context)
       await incusPreparer.release({ pool: recorded.name, guid: recorded.guid, account: username }, signal)
     }
     await checkpoint?.pin()
@@ -274,11 +200,6 @@ async function releaseHost(
   return { ...target, record: access.record }
 }
 
-/**
- * Judges a fresh observation against the deployer's record, shows the removal,
- * and runs it only after a default-no approval. Returns false when the operator
- * declines, and then nothing was removed.
- */
 export async function removeOnApproval(
   root: Dir,
   deployer: Deployer,

@@ -1,7 +1,7 @@
 import { InstallerError } from '../../diagnostic/error'
 import { INSTALLER_SPEC } from '../spec'
 import { isIncusApiStatus, toInstallerError } from '../../transport/incus/errors'
-import type { Architecture } from '../architecture'
+import type { Architecture } from '../../architecture'
 import type { InstallationState } from '../state'
 import type { IncusClient } from '../../transport/incus/client'
 import type { IncusImage, IncusImageAlias } from '../../transport/incus/types'

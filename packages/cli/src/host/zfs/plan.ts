@@ -1,5 +1,8 @@
+import { STATE_MOUNTPOINT } from '../mount'
 import { arcFileMatches, datasetNamesOf, scrubTimerOf, ZFS_SPEC } from './spec'
 import { diskOf, layers, memberOf } from './disk'
+import { transactionViolations } from '../apt'
+import { expecter } from '../../requirements'
 import {
   holdsLayout,
   isLivePool,
@@ -9,8 +12,6 @@ import {
   scrubTimerRunning,
   stateMountOf,
 } from './live'
-import { transactionViolations } from '../apt'
-import { STATE_MOUNTPOINT } from '../mount'
 import type {
   AbsentPlan,
   BlockDevice,
@@ -103,11 +104,7 @@ export function planOf(
 ): PreparationPlan {
   const { system, module: zfsModule, arc, pools } = observation
   const refusals: string[] = []
-  const expect = (passed: boolean, reason: string) => {
-    if (!passed) {
-      refusals.push(reason)
-    }
-  }
+  const expect = expecter(refusals)
   expect(zfsModule !== null, 'No ZFS kernel module was found for the running kernel. Qiln does not install or build one.')
   if (zfsModule !== null) {
     expect(zfsModule.package !== null, 'The ZFS kernel module is not owned by an installed package.')

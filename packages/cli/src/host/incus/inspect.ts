@@ -1,11 +1,12 @@
 import { z } from 'zod'
 import { SCRIPTS } from './recipe'
-import { ARCHITECTURES, INCUS_SPEC } from './spec'
+import { INCUS_SPEC } from './spec'
 import { PACKAGE_SPEC, transactionOf } from '../apt'
+import { ARCHITECTURES } from '../../architecture'
+import { ARTIFACTS_MOUNTPOINT, mountOf, STATE_MOUNTPOINT } from '../mount'
 import { shellCommand } from '../shell'
 import { datasetsOf } from '../zfs/dataset'
 import { InstallerError } from '../../diagnostic/error'
-import { ARTIFACTS_MOUNTPOINT, mountOf, STATE_MOUNTPOINT } from '../mount'
 import { outputOf, tagged, type Section } from '../output'
 import { observationSchema, type IdRange, type InspectTarget, type Observation } from './types'
 import type { Remote } from '../../transport/ssh/connections'
@@ -415,7 +416,7 @@ export async function inspectHost(
     stageDirectory,
   } = INCUS_SPEC
   const architectureResult = await remote.exec('dpkg --print-architecture', inspect)
-  const architecture = ARCHITECTURES.find(name => name === architectureResult.stdout.trim())
+  const architecture = ARCHITECTURES.find(row => row.package === architectureResult.stdout.trim())
   if (architectureResult.exitCode !== 0 || architecture === undefined) {
     throw inspectionFailure('The native package architecture is neither amd64 nor arm64 or could not be read.')
   }
@@ -492,7 +493,7 @@ export async function inspectHost(
     const field = parsed.error.issues[0]?.path.map(String).join('.') ?? 'observation'
     throw inspectionFailure(`The field ${field} was missing or out of range.`)
   }
-  if (parsed.data.system.packageArchitecture !== architecture) {
+  if (parsed.data.system.packageArchitecture !== architecture.package) {
     throw inspectionFailure('The native package architecture changed during inspection.')
   }
   return parsed.data

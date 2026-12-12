@@ -1,19 +1,5 @@
 import { InstallerError, type DiagnosticFact } from '../diagnostic/error'
-
-/**
- * One native pairing of the names that Debian packages, Node, and Incus use for
- * the same CPU architecture. Machine architecture (`uname -m`) uses the Incus name.
- */
-export interface Architecture {
-  package: 'amd64' | 'arm64'
-  node: 'x64' | 'arm64'
-  incus: 'x86_64' | 'aarch64'
-}
-
-const SUPPORTED: readonly Architecture[] = [
-  { package: 'amd64', node: 'x64', incus: 'x86_64' },
-  { package: 'arm64', node: 'arm64', incus: 'aarch64' },
-]
+import { ARCHITECTURES, type Architecture } from '../architecture'
 
 export interface ObservedArchitecture {
   packageArchitecture: string
@@ -27,7 +13,7 @@ export interface ObservedArchitecture {
  * runtime, are refused rather than reconciled.
  */
 export function architectureOf(observed: ObservedArchitecture, retry: string): Architecture {
-  const found = SUPPORTED.find(item => item.package === observed.packageArchitecture)
+  const found = ARCHITECTURES.find(item => item.package === observed.packageArchitecture)
   if (
     found !== undefined &&
     found.incus === observed.machine &&
@@ -42,7 +28,7 @@ export function architectureOf(observed: ObservedArchitecture, retry: string): A
   if (observed.node !== undefined) {
     facts.push(['Node architecture', observed.node])
   }
-  facts.push(['Supported', SUPPORTED.map(item => `${item.package}/${item.incus}`).join(', ')])
+  facts.push(['Supported', ARCHITECTURES.map(item => `${item.package}/${item.incus}`).join(', ')])
   throw new InstallerError({
     code: 'UNSUPPORTED_HOST_ARCHITECTURE',
     facts,

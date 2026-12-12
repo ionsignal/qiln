@@ -5,18 +5,13 @@ import {
   type RegistrationProgress,
   type RegistrationStep,
 } from '../../installation/registration/acquire'
-import { reportApproval, stepsOf } from '../../terminal/approval'
+import { reportApproval, stepsOf, type StepText } from '../../terminal/approval'
 import * as records from '../../installation/registration/records'
+import type { Dir } from '../../state/files'
 import type { DiagnosticFact } from '../../diagnostic/error'
 import type { RegistrationAccess } from '../../installation/target/types'
-import type { Dir } from '../../state/files'
 import type { LiveRow, Reporter } from '../../terminal/reporter'
-import type { StepText } from '../aws/deployment/prepare/steps'
 
-/**
- * `short` names the progress row and must fit the row label column (26
- * characters). `label` is the sentence that an approval screen lists.
- */
 const REGISTRATION_STEPS: Record<RegistrationStep, StepText> = {
   register: {
     short: 'Register domain',

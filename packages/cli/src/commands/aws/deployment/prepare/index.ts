@@ -3,25 +3,14 @@ import { RECIPE as ZFS_RECIPE } from '../../../../host/zfs/recipe'
 import { openTarget } from '../shared'
 import { requireBaseline } from '../baseline'
 import { resolveAccess, withRemote } from '../access'
-import { progressSink } from '../progress'
+import { openIncus, openZfs } from '../preparers'
 import { InstallerError, type DiagnosticFact } from '../../../../diagnostic/error'
 import { requireAwsHost } from '../../../../aws/host'
-import { targetOf } from '../../../../aws/deployment/zfs/target'
 import { requireNotStuck } from '../../../../aws/deployment/zfs/facts'
 import { Prompts, withCancellation } from '../../../../terminal/prompts'
-import { approve } from '../../../../terminal/approval'
-import { IncusPreparer } from '../../../../aws/deployment/incus/prepare'
-import { ZfsPreparer } from '../../../../aws/deployment/zfs/prepare'
 import { withConfirmedOperation } from '../../../../aws/operation'
 import { evidence as incusEvidence } from '../../../../aws/deployment/incus/evidence'
-import { opened, requireNotStuck as requireIncusNotStuck } from '../../../../aws/deployment/incus/facts'
-import { approvalLabel as zfsApproval, reportPlan as reportZfsPlan } from './zfs'
-import {
-  BUNDLE_APPROVAL,
-  approvalLabel as incusApproval,
-  reportBundle as reportIncusBundle,
-  reportPlan as reportIncusPlan,
-} from './incus'
+import { requireNotStuck as requireIncusNotStuck } from '../../../../aws/deployment/incus/facts'
 import * as incusLineage from '../../../../aws/deployment/lineage/incus'
 import * as zfsLineage from '../../../../aws/deployment/lineage/zfs'
 import type { AwsDeploymentOptions } from '../../../../input'
@@ -41,10 +30,6 @@ function recipeFact(): DiagnosticFact {
   ]
 }
 
-/**
- * Titles one phase and reports how many approved steps it applied. The count
- * comes from the preparer, so a phase that changed nothing says so.
- */
 async function phase(reporter: Reporter, number: number, title: string, run: () => Promise<number>): Promise<number> {
   reporter.section(`Phase ${number}/${PHASE_COUNT} · ${title}`)
   const applied = await run()
@@ -80,58 +65,15 @@ export async function prepare(options: AwsDeploymentOptions, reporter: Reporter)
       requireIncusNotStuck(await incusEvidence(root, record), record.id)
       const preserved = await incusLineage.retained(root, record)
       const access = await resolveAccess(root, deployment, retry, reporter, signal)
-      const target = targetOf(record)
-      if (target === null) {
-        throw new InstallerError({
-          code: 'INTERNAL_ERROR',
-          retry,
-        })
-      }
-      const recorded = await zfsLineage.pool(root, record)
       const { username } = access.options
       return await withRemote(root, access, signal, async remote => {
         await requireBaseline(reporter, remote, username, record.id, [
           'Preparation',
           'no ZFS or Incus inspection was performed',
         ])
-        const zfsPreparer = await ZfsPreparer.open({
-          root,
-          deployment: record,
-          target,
-          recorded,
-          remote,
-          hooks: {
-            show: (observation, plan) => reportZfsPlan(reporter, { observation, plan, target }),
-            approve: async plan => {
-              if (plan.kind === 'prerequisites' && plan.install.length > 0 && opened(await incusEvidence(root, record))) {
-                throw new InstallerError({
-                  code: 'ZFS_PLAN_REFUSED',
-                  facts: [
-                    [
-                      'Reason',
-                      'Qiln already opened Incus on this deployment, and installing ZFS packages could disturb the running daemon through package scripts, so Qiln never installs them under it.',
-                    ],
-                  ],
-                  retry,
-                })
-              }
-              await approve(prompts, reporter, zfsApproval(plan))
-            },
-            progress: progressSink(reporter),
-          },
-        })
-        const incusPreparer = await IncusPreparer.open({
-          root,
-          deployment: record,
-          remote,
-          hooks: {
-            progress: progressSink(reporter),
-            show: (observation, plan) => reportIncusPlan(reporter, { observation, plan }),
-            approve: plan => approve(prompts, reporter, incusApproval(plan)),
-            showBundle: bundle => reportIncusBundle(reporter, bundle),
-            approveBundle: () => approve(prompts, reporter, BUNDLE_APPROVAL),
-          },
-        })
+        const context = { root, record, remote, prompts, reporter, retry }
+        const zfsPreparer = await openZfs(context)
+        const incusPreparer = await openIncus(context)
         let applied = 0
         applied += await phase(reporter, 1, 'Incus close and repository', () =>
           incusPreparer.prepareSoftware({ account: username, retained: preserved }, signal, 'repository'),

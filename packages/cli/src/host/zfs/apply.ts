@@ -25,7 +25,7 @@ function argumentsOf(action: StepAction, plan: ApprovedPlan, pool: PoolIdentity 
       if (!packages.every(item => PACKAGE_SPEC.test(item))) {
         return defect()
       }
-      return packages
+      return ['', ...packages]
     }
     case 'write-arc':
       return plan.kind === 'prerequisites' ? ['write', ZFS_SPEC.arc.file, arcLine(plan.arc.maxBytes)] : defect()

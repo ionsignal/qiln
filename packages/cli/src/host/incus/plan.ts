@@ -1,17 +1,15 @@
+import { ARCHITECTURES } from '../../architecture'
+import { INCUS_SPEC, REQUIRED_PACKAGES, repositoryPreferences, repositorySource, sysctlOverride } from './spec'
 import { guardOf } from './activation'
 import { manifestOf } from './artifacts'
 import { compareSoftware, isPinned } from './baseline'
 import { allocationReasons } from './idmap'
 import { sha256Of } from './recipe'
 import { selectPins, versionOf } from './select'
-import {
-  ARCHITECTURES,
-  INCUS_SPEC,
-  REQUIRED_PACKAGES,
-  repositoryPreferences,
-  repositorySource,
-  sysctlOverride,
-} from './spec'
+import { transactionViolations } from '../apt'
+import { datasetNamesOf } from '../zfs/spec'
+import { expecter } from '../../requirements'
+import { instanceKey, type InstanceRef } from './types'
 import {
   artifactsReasons,
   baselineDrift,
@@ -27,9 +25,6 @@ import {
   stateMountReasons,
   toolchainReasons,
 } from './verify'
-import { transactionViolations } from '../apt'
-import { datasetNamesOf } from '../zfs/spec'
-import { instanceKey, type InstanceRef } from './types'
 import type { Preseed } from './preseed'
 import type {
   AccessPlan,
@@ -63,18 +58,6 @@ const OPENED_MISSING =
  * the open, and the initialization, in the order they run.
  */
 export type Bundle = readonly [CapturePlan, OpenPlan, InitializePlan]
-
-/**
- * Collects the reasons of failed requirements, so one run reports everything
- * that blocks.
- */
-function expecter(reasons: string[]): (passed: boolean, reason: string) => void {
-  return (passed, reason) => {
-    if (!passed) {
-      reasons.push(reason)
-    }
-  }
-}
 
 /**
  * An absent file will be written. A present one must hold exactly the approved
@@ -235,7 +218,7 @@ export function softwarePlanOf(observation: Observation, target: SoftwareTarget,
   if (refusals.length > 0) {
     return refused()
   }
-  const architecture = ARCHITECTURES.find(name => name === system.packageArchitecture)
+  const architecture = ARCHITECTURES.find(row => row.package === system.packageArchitecture)?.package
   const sourceDigest = architecture === undefined ? null : sha256Of(repositorySource(architecture))
   expect(architecture !== undefined, 'The host package architecture is neither amd64 nor arm64.')
   refusals.push(...kernelReasons(observation))

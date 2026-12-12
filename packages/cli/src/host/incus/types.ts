@@ -1,7 +1,8 @@
 import { z } from 'zod'
-import { ARCHITECTURES, REQUIRED_PACKAGES, type IncusAction } from './spec'
-import { operationId } from '../../journal/step'
+import { REQUIRED_PACKAGES, type IncusAction } from './spec'
+import { PACKAGE_ARCHITECTURES } from '../../architecture'
 import { mountSchema } from '../mount'
+import { operationId } from '../../journal/step'
 import { datasetSchema, poolDatasetsSchema, poolNameSchema, type PoolDatasets } from '../zfs/types'
 import type { PreseedDocument } from './preseed'
 
@@ -77,7 +78,7 @@ export type Allocations = z.infer<typeof allocationsSchema>
 
 export const baselineSchema = z
   .strictObject({
-    architecture: z.enum(ARCHITECTURES),
+    architecture: z.enum(PACKAGE_ARCHITECTURES),
     packages: z.array(packageChangeSchema).min(1).max(256),
     allocations: allocationsSchema,
   })
@@ -346,7 +347,7 @@ const digestSchema = z.strictObject({ sha256 })
  */
 export const repositoryPlanSchema = z.strictObject({
   kind: z.literal('repository'),
-  architecture: z.enum(ARCHITECTURES),
+  architecture: z.enum(PACKAGE_ARCHITECTURES),
   add: z.boolean(),
   key: z.strictObject({ url: text, sha256 }),
   source: digestSchema,

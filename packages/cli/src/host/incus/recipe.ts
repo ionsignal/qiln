@@ -7,7 +7,7 @@ import closeScript from './scripts/close.sh?raw'
 import guardScript from './scripts/guard.sh?raw'
 import initScript from './scripts/init.sh?raw'
 import inspectScript from './scripts/inspect.sh?raw'
-import installScript from './scripts/install.sh?raw'
+import packagesScript from '../scripts/packages.sh?raw'
 import openScript from './scripts/open.sh?raw'
 import pinScript from './scripts/pin.sh?raw'
 import refreshScript from './scripts/refresh.sh?raw'
@@ -33,7 +33,7 @@ export const SCRIPTS = Object.freeze({
   guard: guardScript,
   init: initScript,
   inspect: inspectScript,
-  install: installScript,
+  install: packagesScript,
   open: openScript,
   pin: pinScript,
   refresh: refreshScript,

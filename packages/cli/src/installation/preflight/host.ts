@@ -3,10 +3,12 @@ import { readFile } from 'node:fs/promises'
 import { INSTALLER_SPEC } from '../spec'
 import { REQUIRED_PACKAGES } from '../../host/incus/spec'
 import { INCUS_SUPPORT_RANGE, isSupportedIncus } from '../../host/incus/version'
+import { parseOsRelease } from '../../host/parse'
 import { requireSupportedRelease } from '../host'
 import { InstallerError } from '../../diagnostic/error'
 import { findExecutable, runProcess } from '../../transport/process'
-import { architectureOf, type Architecture } from '../architecture'
+import { architectureOf } from '../architecture'
+import type { Architecture } from '../../architecture'
 
 type Tool = (typeof INSTALLER_SPEC.tools)[number]
 
@@ -25,56 +27,6 @@ export interface HostPreflight {
 interface InstalledPackage {
   name: string
   version: string
-}
-
-const os = {
-  parse(content: string): { id: string; version: string } {
-    const values: Partial<Record<'ID' | 'VERSION_ID', string>> = {}
-    for (const line of content.split('\n')) {
-      const trimmed = line.trim()
-      if (trimmed === '' || trimmed.startsWith('#')) {
-        continue
-      }
-      const assignment = /^(ID|VERSION_ID)=(.*)$/.exec(trimmed)
-      if (!assignment) {
-        if (/^(ID|VERSION_ID)(?:\s|$)/.test(trimmed)) {
-          throw new Error('Required OS-release field is malformed.')
-        }
-        continue
-      }
-      const key = assignment[1]
-      const rawValue = assignment[2]
-      if ((key !== 'ID' && key !== 'VERSION_ID') || rawValue === undefined) {
-        throw new Error('Required OS-release field is malformed.')
-      }
-      if (values[key] !== undefined) {
-        throw new Error('Required OS-release field is duplicated.')
-      }
-      const quote = rawValue.charAt(0)
-      let value = rawValue
-      if (quote === '"' || quote === "'") {
-        if (rawValue.length < 2 || rawValue.at(-1) !== quote) {
-          throw new Error('Required OS-release field has an unterminated quoted value.')
-        }
-        value = rawValue.slice(1, -1)
-      } else if (rawValue.includes('"') || rawValue.includes("'")) {
-        throw new Error('Required OS-release field has an invalid quoted value.')
-      }
-      if (value === '') {
-        throw new Error('Required OS-release field cannot be empty.')
-      }
-      values[key] = value
-    }
-    const id = values.ID
-    const version = values.VERSION_ID
-    if (id === undefined || version === undefined) {
-      throw new Error('Required OS-release fields are missing.')
-    }
-    return {
-      id,
-      version,
-    }
-  },
 }
 
 const tools = {
@@ -207,10 +159,9 @@ export async function validateHostPreflight(retry: string): Promise<HostPrefligh
       retry,
     })
   }
-  let release: { id: string; version: string }
-  try {
-    release = os.parse(await readFile('/etc/os-release', 'utf8'))
-  } catch (error: unknown) {
+  const content = await readFile('/etc/os-release', 'utf8').catch(() => null)
+  const release = content === null ? null : parseOsRelease(content)
+  if (release === null) {
     throw new InstallerError({
       code: 'HOST_RELEASE_UNAVAILABLE',
       facts: [
@@ -220,7 +171,7 @@ export async function validateHostPreflight(retry: string): Promise<HostPrefligh
     })
   }
   const distributionId = release.id.toLowerCase()
-  const distributionVersion = release.version
+  const distributionVersion = release.versionId
   const kernelRelease = nodeOs.release()
   requireSupportedRelease({ distributionId, distributionVersion, kernelRelease }, retry)
   const commandPaths = await tools.all(retry)

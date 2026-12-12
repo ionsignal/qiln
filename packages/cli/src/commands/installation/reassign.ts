@@ -1,12 +1,8 @@
 import { describeHost } from './host'
-import { observe } from '../../installation/observe'
 import { Prompts } from '../../terminal/prompts'
 import { reportApproval } from '../../terminal/approval'
-import { rootOf } from '../../installation/checkout/judge'
-import { requireIncusExtensions } from '../../installation/preflight/incus'
-import { refusal, requireAssignable, requireMatching } from '../../installation/assignment'
-import { inputsOf } from '../../installation/types'
-import { invalidRecord, requireInputs, sameHost, type AwsBinding, type InstallationRecord } from '../../installation/records'
+import { refusal, validateAssignment } from '../../installation/assignment'
+import { invalidRecord, sameHost, type AwsBinding, type InstallationRecord } from '../../installation/records'
 import {
   acquireInstallationLock,
   assignHost,
@@ -14,8 +10,6 @@ import {
   readInstallation,
   type InstallationState,
 } from '../../installation/state'
-import * as journal from '../../installation/journal/records'
-import * as startup from '../../installation/startup/records'
 import type { AwsHost } from '../../installation/target/aws/host'
 import type { InstallationTarget } from '../../installation/target/types'
 import type { Reporter } from '../../terminal/reporter'
@@ -69,35 +63,8 @@ export async function reassign(target: InstallationTarget, aws: AwsHost, reporte
       }
       return record
     }
-    const validate = async (record: InstallationRecord): Promise<InstallationState> => {
-      const installation = requireAssignable(
-        record,
-        await journal.read(directory, record, retry.inspect),
-        await startup.read(directory, retry.inspect),
-        await aws.links(),
-        retry.reassign,
-      )
-      const inputs = inputsOf(host, await rootOf(host.checkout, record.checkoutPath, retry.reassign))
-      requireInputs(record, inputs, retry.reassign)
-      await host.withIncus(async incus => {
-        requireIncusExtensions(incus.extensions, retry.inspect)
-        await incus.verifyLayout()
-        const observation = await observe({
-          inputs,
-          retry,
-          directory,
-          installation,
-          publicName: null,
-          client: incus.client,
-          sshKeygen: host.sshKeygen,
-          checkout: host.checkout,
-          checkoutCommit: installation.checkoutCommit,
-          source: { kind: 'reference', selector: installation.imageFingerprint },
-        })
-        requireMatching(observation, { inputs, roster: null, retry }, name, retry.reassign)
-      })
-      return installation
-    }
+    const validate = (record: InstallationRecord) =>
+      validateAssignment({ directory, record, host, links: () => aws.links(), retry })
     const lock = await acquireInstallationLock(directory, retry.reassign)
     try {
       const assigned = await load()

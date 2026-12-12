@@ -1,3 +1,5 @@
+import type { PackageArchitecture } from '../../architecture'
+
 interface RunSpec {
   script:
     | 'close'
@@ -381,14 +383,11 @@ export const INCUS_SPEC = Object.freeze({
   steps: STEPS,
 } as const)
 
-export type Architecture = (typeof ARCHITECTURES)[number]
 export type IncusAction = keyof typeof STEPS
 
-export const ARCHITECTURES = ['amd64', 'arm64'] as const
 export const INCUS_ACTIONS = Object.keys(STEPS) as IncusAction[]
 export const REQUIRED_PACKAGES: readonly string[] = [...INCUS_SPEC.packages, ...INCUS_SPEC.companions]
 export const EXCLUDED_PACKAGES: readonly string[] = INCUS_SPEC.excluded
-
 
 export function affectsStorage(action: IncusAction): boolean {
   return STEPS[action].storage
@@ -414,7 +413,7 @@ export function releases(action: IncusAction): boolean {
  * The deb822 source for the verified dpkg architecture. Its exact text is hashed
  * into the approved plan, so it is never regenerated from other inputs.
  */
-export function repositorySource(architecture: Architecture): string {
+export function repositorySource(architecture: PackageArchitecture): string {
   const { uri, suite, component, keyFile } = INCUS_SPEC.repository
   return (
     [

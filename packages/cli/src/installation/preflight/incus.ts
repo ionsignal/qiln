@@ -2,7 +2,8 @@ import { lstat } from 'node:fs/promises'
 import { INSTALLER_SPEC } from '../spec'
 import { INCUS_SUPPORT_RANGE, isSupportedIncus } from '../../host/incus/version'
 import { InstallerError } from '../../diagnostic/error'
-import { requireIncusArchitecture, type Architecture } from '../architecture'
+import { requireIncusArchitecture } from '../architecture'
+import type { Architecture } from '../../architecture'
 import {
   IncusApiError,
   IncusCancelledError,

@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises'
-import { createHash, createHmac } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { INSTALLER_SPEC } from './spec'
+import { PACKAGE_ARCHITECTURES } from '../architecture'
 import { installationRetry } from './retry'
 import { InstallerError } from '../diagnostic/error'
 import { bindingSchema } from '../aws/deployment/journal/binding'
@@ -84,7 +85,7 @@ export const installationSchema = z
     instanceName: z.literal(INSTALLER_SPEC.orchestrator.name),
     host: hostSchema,
     history: z.array(reassignmentSchema).max(32),
-    architecture: z.enum(['amd64', 'arm64']),
+    architecture: z.enum(PACKAGE_ARCHITECTURES),
     layout: sha256,
     checkoutPath: z.string().startsWith('/').max(4_096),
     checkoutCommit: commitSchema.nullable(),
@@ -115,8 +116,8 @@ function mismatch(subject: string, retry: string): InstallerError {
 }
 
 /**
- * Binds the installation to this machine through a keyed digest, so the raw
- * machine ID is never retained or displayed.
+ * Binds the installation to this machine through a domain-separated digest, so
+ * the raw machine ID is never retained or displayed.
  */
 export async function localBinding(retry: string): Promise<HostBinding> {
   let id = ''
@@ -131,7 +132,7 @@ export async function localBinding(retry: string): Promise<HostBinding> {
       retry,
     })
   }
-  return { kind: 'local', machine: createHmac('sha256', 'qiln:installation:host').update(id).digest('hex') }
+  return { kind: 'local', machine: createHash('sha256').update(`qiln:installation:host\0${id}`).digest('hex') }
 }
 
 export function sameHost(left: HostBinding, right: HostBinding): boolean {
