@@ -13,13 +13,6 @@
     "dev": "vite build --watch --mode development",
     "type:check": "tsc --project tsconfig.source.json"
   },
-  "exports": {
-    ".": {
-      "source": "./src/index.ts",
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    }
-  },
   "engines": {
     "node": ">=22.22.2 <23.0.0"
   },

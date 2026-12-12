@@ -1,9 +1,10 @@
 import { InstallerError, type InstallerErrorOptions } from '../diagnostic/error'
-import { ProcessExecutionError } from '../transport/process'
 import { FileValidationError } from '../state/files'
-import { SupervisedProcessError } from '../transport/subprocess/supervise'
+import { SupervisedProcessError, type FailureKind } from '../transport/subprocess/supervise'
 import { isRecord } from '../guards'
 import { originalCode } from './recovery'
+
+const CHECK_FAILURES: readonly FailureKind[] = ['start', 'timeout', 'output']
 
 export type AuthMode = 'login' | 'context'
 
@@ -82,7 +83,7 @@ export function diagnostic(error: unknown): InstallerError {
   if (error instanceof InstallerError) {
     return error
   }
-  if (error instanceof ProcessExecutionError) {
+  if (error instanceof SupervisedProcessError && CHECK_FAILURES.includes(error.kind)) {
     return new InstallerError({
       code: 'AWS_CLI_CHECK_FAILED',
       facts: [

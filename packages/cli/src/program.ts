@@ -9,60 +9,47 @@ import {
   convertInstallationSelector,
   convertReassignSelector,
 } from './input'
-import { configureHelp } from './terminal/help'
+import { configureHelp, type HelpContent } from './terminal/help'
 import { Reporter, type ColorMode, type OutputStream } from './terminal/reporter'
 import * as help from './commands/help'
 import * as awsHelp from './commands/aws/help'
 import * as deploymentHelp from './commands/aws/deployment/help'
 import * as installationHelp from './commands/installation/help'
-import type {
-  AwsCommandOptions,
-  AwsDeploymentCreateInput,
-  AwsDeploymentCreateOptions,
-  AwsDeploymentInput,
-  AwsDeploymentOptions,
-  AwsInput,
-  InstallationConfigureInput,
-  InstallationInput,
-} from './input'
-import type { CommanderError } from 'commander'
-import type { DeploymentSelector } from './aws/deployment/volume/alias'
-import type { ConfigureOptions } from './commands/installation/configure'
-import type { InstallationSelector } from './installation/target/types'
+import * as aws from './commands/aws'
+import * as installation from './commands/installation'
+import type { CommanderError, OptionValues } from 'commander'
+
+declare const __QILN_CLI_VERSION__: string
 
 export interface GlobalOptions {
   color: ColorMode
 }
 
-export interface ProgramHandlers {
-  installation: {
-    list(color: ColorMode): void | Promise<void>
-    status(selector: InstallationSelector, color: ColorMode): void | Promise<void>
-    inspect(selector: InstallationSelector, color: ColorMode): void | Promise<void>
-    configure(selector: InstallationSelector, options: ConfigureOptions, color: ColorMode): void | Promise<void>
-    reassign(selector: DeploymentSelector, color: ColorMode): void | Promise<void>
-  }
-  aws?: {
-    connect(options: AwsCommandOptions, color: ColorMode): void | Promise<void>
-    status(options: AwsCommandOptions, color: ColorMode): void | Promise<void>
-    disconnect(options: AwsCommandOptions, color: ColorMode): void | Promise<void>
-    deployment: {
-      create(options: AwsDeploymentCreateOptions, color: ColorMode): void | Promise<void>
-      status(options: AwsDeploymentOptions, color: ColorMode): void | Promise<void>
-      list(color: ColorMode): void | Promise<void>
-      inspect(options: AwsDeploymentOptions, color: ColorMode): void | Promise<void>
-      verify(options: AwsDeploymentOptions, color: ColorMode): void | Promise<void>
-      prepare(options: AwsDeploymentOptions, color: ColorMode): void | Promise<void>
-      ssh(options: AwsDeploymentOptions, color: ColorMode): void | Promise<void>
-      handoff(options: AwsDeploymentOptions, color: ColorMode): void | Promise<void>
-      abandon(options: AwsDeploymentOptions, color: ColorMode): void | Promise<void>
-      remove(options: AwsDeploymentOptions, color: ColorMode): void | Promise<void>
-    }
-  }
-}
-
 export interface ProgramOutput {
   write(text: string, stream: OutputStream): void
+}
+
+/**
+ * Starts one operational command: records it, prepares its reporter, refuses a
+ * privileged invocation, and prints the header.
+ */
+export type Enter = (title: string, tagline: string, color: ColorMode) => Reporter
+
+interface Entry {
+  name: string
+  description: string
+  summary: string
+  help: HelpContent
+}
+
+interface Leaf extends Entry {
+  tagline: string
+}
+
+interface Bound<Input, Options> {
+  options(command: Command): void
+  parse(input: Input): Options
+  run(options: Options, reporter: Reporter): void | Promise<void>
 }
 
 function addSingleOption(command: Command, option: Option): void {
@@ -81,22 +68,24 @@ function addSingleOption(command: Command, option: Option): void {
   })
 }
 
-function addSelectorOptions(command: Command): void {
-  addSingleOption(command, new Option('--id <deployment-id>', 'Select the deployment by the ID shown by list.'))
+function addDeploymentOptions(command: Command, defaulted = false): void {
+  addSingleOption(command, new Option('--id <deployment-id>', 'Select the AWS deployment by its immutable ID.'))
   addSingleOption(
     command,
-    new Option('--alias <alias>', `Select the deployment by its local alias (default: ${AWS_SPEC.deployment.defaultName}).`),
+    new Option(
+      '--alias <alias>',
+      `Select the AWS deployment by its local alias${defaulted ? ` (default: ${AWS_SPEC.deployment.defaultName})` : ''}.`,
+    ),
   )
-}
-
-function addDeploymentOptions(command: Command): void {
-  addSingleOption(command, new Option('--id <deployment-id>', 'Select the AWS deployment by its immutable ID.'))
-  addSingleOption(command, new Option('--alias <alias>', 'Select the AWS deployment by its local alias.'))
 }
 
 function addTargetOptions(command: Command): void {
   addSingleOption(command, new Option('--local', 'Select the installation on this machine.'))
   addDeploymentOptions(command)
+}
+
+function addDefaultedDeploymentOptions(command: Command): void {
+  addDeploymentOptions(command, true)
 }
 
 function addInstallOptions(command: Command): void {
@@ -132,18 +121,33 @@ function addInstallOptions(command: Command): void {
   )
 }
 
+function nameOption(description: string): Option {
+  return new Option('--name <name>', description)
+}
+
+/**
+ * The command path below the program, which is also its header title.
+ */
+function pathOf(command: Command): string {
+  const names: string[] = []
+  for (let current = command; current.parent; current = current.parent) {
+    names.unshift(current.name())
+  }
+  return names.join(' ')
+}
+
 /**
  * Each invocation receives a fresh program so parsed values and duplicate
- * detection cannot leak into another execution.
+ * detection cannot leak into another execution. Every leaf converts its options
+ * first and enters afterwards, so an invalid option is reported before any
+ * header is printed.
  */
-export function createProgram(handlers: ProgramHandlers, output: ProgramOutput): Command {
+export function createProgram(enter: Enter, output: ProgramOutput): Command {
   const program = new Command()
   program
     .name('qiln')
-    .description(
-      'Manage the Qiln development installation, AWS operator connections, and AWS deployments.',
-    )
-    .version('0.1.2', '-v, --version', 'Display the Qiln version.')
+    .description('Manage the Qiln development installation, AWS operator connections, and AWS deployments.')
+    .version(__QILN_CLI_VERSION__, '-v, --version', 'Display the Qiln version.')
     .helpOption('-h, --help', 'Display help.')
     .helpCommand(false)
     .allowExcessArguments(false)
@@ -159,246 +163,259 @@ export function createProgram(handlers: ProgramHandlers, output: ProgramOutput):
     program,
     new Option('--color <mode>', 'Control ANSI color output.').choices(['auto', 'always', 'never']).default('auto'),
   )
-  const describeHelp = configureHelp(
-    program,
-    () =>
-      new Reporter({
-        color: program.opts<GlobalOptions>().color,
-      }),
-  )
-  describeHelp(program, help.root(handlers.aws !== undefined))
-  const installation = program
-    .command('installation')
-    .description('Inspect and configure the Qiln development installation on this machine or on a prepared AWS deployment.')
-    .summary('Inspect and configure installations.')
-  describeHelp(installation, installationHelp.group)
-  const installationList = installation
-    .command('list')
-    .description('List registered installations from retained local records, without contacting any target.')
-    .summary('List local installation records.')
-  describeHelp(installationList, installationHelp.list)
-  installationList.action(() => handlers.installation.list(program.opts<GlobalOptions>().color))
-  const installationStatus = installation
-    .command('status')
-    .description('Report the retained evidence of one installation without contacting its target or taking a lock.')
-    .summary('Report local installation evidence.')
-  addTargetOptions(installationStatus)
-  describeHelp(installationStatus, installationHelp.status)
-  installationStatus.action(() =>
-    handlers.installation.status(
-      convertInstallationSelector(installationStatus.opts<InstallationInput>()),
-      program.opts<GlobalOptions>().color,
-    ),
-  )
-  const installationInspect = installation
-    .command('inspect')
-    .description('Inspect a target, its Incus daemon, its storage and network, and any registered installation, without changes.')
-    .summary('Inspect a target without changes.')
-  addTargetOptions(installationInspect)
-  describeHelp(installationInspect, installationHelp.inspect)
-  installationInspect.action(() =>
-    handlers.installation.inspect(
-      convertInstallationSelector(installationInspect.opts<InstallationInput>()),
-      program.opts<GlobalOptions>().color,
-    ),
-  )
-  const installationConfigure = installation
-    .command('configure')
-    .description('Configure and verify the Qiln installation on the selected target, then, after a separate approval, start the orchestrator.')
-    .summary('Configure and start the installation.')
-  addTargetOptions(installationConfigure)
-  addInstallOptions(installationConfigure)
-  describeHelp(installationConfigure, installationHelp.configure)
-  installationConfigure.action(() => {
-    const { selector, options } = convertInstallationConfigureOptions(
-      installationConfigure.opts<InstallationConfigureInput>(),
-    )
-    return handlers.installation.configure(selector, options, program.opts<GlobalOptions>().color)
-  })
-  const installationReassign = installation
-    .command('reassign')
-    .description('Validate an installation against a replacement AWS deployment that holds its retained volume and, after approval, record it as the current host.')
-    .summary('Move the installation to a replacement host.')
-  addDeploymentOptions(installationReassign)
-  describeHelp(installationReassign, installationHelp.reassign)
-  installationReassign.action(() =>
-    handlers.installation.reassign(
-      convertReassignSelector(installationReassign.opts<AwsDeploymentInput>()),
-      program.opts<GlobalOptions>().color,
-    ),
-  )
-  const awsHandlers = handlers.aws
-  if (awsHandlers) {
-    const aws = program
-      .command('aws')
-      .description('Manage Qiln-owned local AWS operator connections and approved host deployments.')
-      .summary('Manage AWS connections and deployments.')
-    describeHelp(aws, awsHelp.group)
-    const connect = aws
-      .command('connect')
-      .description(
-        'Save a verified operator login and offer approved creation or permission-only bootstrap.',
-      )
-      .summary('Connect an operator and review Qiln-managed permissions.')
-    addSingleOption(
-      connect,
-      new Option('--name <name>', `Select a connection name (default: ${AWS_SPEC.defaultName}).`),
-    )
-    describeHelp(connect, awsHelp.connect)
-    connect.action(() =>
-      awsHandlers.connect(convertAwsOptions(connect.opts<AwsInput>()), program.opts<GlobalOptions>().color),
-    )
-    const status = aws
-      .command('status')
-      .description('Verify saved AWS operator identities against their recorded account, ARN, and user ID.')
-      .summary('Verify saved connections; credentials may refresh.')
-    addSingleOption(status, new Option('--name <name>', 'Inspect one connection; otherwise inspect all.'))
-    describeHelp(status, awsHelp.status)
-    status.action(() =>
-      awsHandlers.status(convertAwsOptions(status.opts<AwsInput>()), program.opts<GlobalOptions>().color),
-    )
-    const disconnect = aws
-      .command('disconnect')
-      .description('Remove one Qiln-owned local AWS connection and authentication cache after confirmation.')
-      .summary('Remove a local connection after confirmation.')
-    addSingleOption(
-      disconnect,
-      new Option('--name <name>', `Select the local connection to remove (default: ${AWS_SPEC.defaultName}).`),
-    )
-    describeHelp(disconnect, awsHelp.disconnect)
-    disconnect.action(() =>
-      awsHandlers.disconnect(convertAwsOptions(disconnect.opts<AwsInput>()), program.opts<GlobalOptions>().color),
-    )
-    const deployment = aws
-      .command('deployment')
-      .description('Create one approved AWS host, and inspect or remove retained deployments.')
-      .summary('Create a host; manage retained deployments.')
-    describeHelp(deployment, deploymentHelp.group)
-    const create = deployment
-      .command('create')
-      .description('Review one proposed host from read-only AWS discovery and, after approval, provision it and verify AWS health.')
-      .summary('Create one approved host.')
-    addSingleOption(
-      create,
-      new Option('--name <name>', `Select the connection (default: ${AWS_SPEC.defaultName}).`),
-    )
-    addSingleOption(
-      create,
-      new Option(
-        '--alias <alias>',
-        `Select the local alias for the deployment (default: ${AWS_SPEC.deployment.defaultName}).`,
-      ),
-    )
-    describeHelp(create, deploymentHelp.create)
-    create.action(() =>
-      awsHandlers.deployment.create(
-        convertAwsDeploymentCreateOptions(create.opts<AwsDeploymentCreateInput>()),
-        program.opts<GlobalOptions>().color,
-      ),
-    )
-    const deploymentStatus = deployment
-      .command('status')
-      .description('Report the retained evidence for one deployment without authenticating or calling AWS.')
-      .summary('Report local deployment evidence.')
-    addSelectorOptions(deploymentStatus)
-    describeHelp(deploymentStatus, deploymentHelp.status)
-    deploymentStatus.action(() =>
-      awsHandlers.deployment.status(
-        convertAwsDeploymentOptions(deploymentStatus.opts<AwsDeploymentInput>()),
-        program.opts<GlobalOptions>().color,
-      ),
-    )
-    const list = deployment
-      .command('list')
-      .description('List every retained deployment with its recorded state, without authenticating or calling AWS.')
-      .summary('List local deployment evidence.')
-    describeHelp(list, deploymentHelp.list)
-    list.action(() => awsHandlers.deployment.list(program.opts<GlobalOptions>().color))
-    const inspect = deployment
-      .command('inspect')
-      .description('Authenticate as the recorded operator and retain a fresh observation and, when due, one AWS health read.')
-      .summary('Retain a fresh observation.')
-    addSelectorOptions(inspect)
-    describeHelp(inspect, deploymentHelp.inspect)
-    inspect.action(() =>
-      awsHandlers.deployment.inspect(
-        convertAwsDeploymentOptions(inspect.opts<AwsDeploymentInput>()),
-        program.opts<GlobalOptions>().color,
-      ),
-    )
-    const verify = deployment
-      .command('verify')
-      .description('Retain the host-key pin if needed, then run fixed read-only probes over the pinned SSH connection against the basic guest baseline.')
-      .summary('Verify the basic guest baseline.')
-    addSelectorOptions(verify)
-    describeHelp(verify, deploymentHelp.verify)
-    verify.action(() =>
-      awsHandlers.deployment.verify(
-        convertAwsDeploymentOptions(verify.opts<AwsDeploymentInput>()),
-        program.opts<GlobalOptions>().color,
-      ),
-    )
-    const prepare = deployment
-      .command('prepare')
-      .description('Prepare ZFS and Incus on the host over the pinned SSH connection, applying each displayed plan only after approval; a fresh installation approves its Incus capture, open, and initialization together.')
-      .summary('Prepare ZFS and Incus after approval.')
-    addSelectorOptions(prepare)
-    describeHelp(prepare, deploymentHelp.prepare)
-    prepare.action(() =>
-      awsHandlers.deployment.prepare(
-        convertAwsDeploymentOptions(prepare.opts<AwsDeploymentInput>()),
-        program.opts<GlobalOptions>().color,
-      ),
-    )
-    const ssh = deployment
-      .command('ssh')
-      .description('Reserved for an interactive administrative session. It is not available yet and stops with an explanation.')
-      .summary('Unavailable: interactive administrative SSH.')
-    addSelectorOptions(ssh)
-    describeHelp(ssh, deploymentHelp.ssh)
-    ssh.action(() =>
-      awsHandlers.deployment.ssh(
-        convertAwsDeploymentOptions(ssh.opts<AwsDeploymentInput>()),
-        program.opts<GlobalOptions>().color,
-      ),
-    )
-    const handoff = deployment
-      .command('handoff')
-      .description('Record the missing local hand-off evidence of a replacement that reuses a retained data volume, without calling AWS.')
-      .summary('Settle the retained-volume hand-off.')
-    addSelectorOptions(handoff)
-    describeHelp(handoff, deploymentHelp.handoff)
-    handoff.action(() =>
-      awsHandlers.deployment.handoff(
-        convertAwsDeploymentOptions(handoff.opts<AwsDeploymentInput>()),
-        program.opts<GlobalOptions>().color,
-      ),
-    )
-    const abandon = deployment
-      .command('abandon')
-      .description('Release a replacement’s reservation of a retained data volume after a fresh observation shows it available and unattached.')
-      .summary('Abandon a retained-volume reservation.')
-    addSelectorOptions(abandon)
-    describeHelp(abandon, deploymentHelp.abandon)
-    abandon.action(() =>
-      awsHandlers.deployment.abandon(
-        convertAwsDeploymentOptions(abandon.opts<AwsDeploymentInput>()),
-        program.opts<GlobalOptions>().color,
-      ),
-    )
-    const remove = deployment
-      .command('remove')
-      .description('Approve and remove the removable recorded resources and retain evidence of their absence; retained storage is not removed.')
-      .summary('Remove one approved deployment.')
-    addSelectorOptions(remove)
-    describeHelp(remove, deploymentHelp.remove)
-    remove.action(() =>
-      awsHandlers.deployment.remove(
-        convertAwsDeploymentOptions(remove.opts<AwsDeploymentInput>()),
-        program.opts<GlobalOptions>().color,
-      ),
-    )
+  const color = (): ColorMode => program.opts<GlobalOptions>().color
+  const describeHelp = configureHelp(program, () => new Reporter({ color: color() }))
+  describeHelp(program, help.root())
+
+  const add = (parent: Command, entry: Entry): Command => {
+    const command = parent.command(entry.name).description(entry.description).summary(entry.summary)
+    describeHelp(command, entry.help)
+    return command
   }
+  const bare = (parent: Command, entry: Leaf, run: (reporter: Reporter) => void | Promise<void>): void => {
+    const command = add(parent, entry)
+    command.action(() => run(enter(pathOf(command), entry.tagline, color())))
+  }
+  const leaf = <Input extends OptionValues, Options>(parent: Command, entry: Leaf & Bound<Input, Options>): void => {
+    const command = add(parent, entry)
+    entry.options(command)
+    command.action(() => {
+      const options = entry.parse(command.opts<Input>())
+      return entry.run(options, enter(pathOf(command), entry.tagline, color()))
+    })
+  }
+
+  const installationGroup = add(program, {
+    name: 'installation',
+    description:
+      'Inspect and configure the Qiln development installation on this machine or on a prepared AWS deployment.',
+    summary: 'Inspect and configure installations.',
+    help: installationHelp.group,
+  })
+  bare(
+    installationGroup,
+    {
+      name: 'list',
+      description: 'List registered installations from retained local records, without contacting any target.',
+      summary: 'List local installation records.',
+      tagline: 'registered installations',
+      help: installationHelp.list,
+    },
+    installation.list,
+  )
+  leaf(installationGroup, {
+    name: 'status',
+    description: 'Report the retained evidence of one installation without contacting its target or taking a lock.',
+    summary: 'Report local installation evidence.',
+    tagline: 'local installation evidence',
+    help: installationHelp.status,
+    options: addTargetOptions,
+    parse: convertInstallationSelector,
+    run: installation.status,
+  })
+  leaf(installationGroup, {
+    name: 'inspect',
+    description:
+      'Inspect a target, its Incus daemon, its storage and network, and any registered installation, without changes.',
+    summary: 'Inspect a target without changes.',
+    tagline: 'read-only target preflight',
+    help: installationHelp.inspect,
+    options: addTargetOptions,
+    parse: convertInstallationSelector,
+    run: installation.inspect,
+  })
+  leaf(installationGroup, {
+    name: 'configure',
+    description:
+      'Configure and verify the Qiln installation on the selected target, then, after a separate approval, start the orchestrator.',
+    summary: 'Configure and start the installation.',
+    tagline: 'installation configuration and startup',
+    help: installationHelp.configure,
+    options: command => {
+      addTargetOptions(command)
+      addInstallOptions(command)
+    },
+    parse: convertInstallationConfigureOptions,
+    run: ({ selector, options }, reporter) => installation.configure(selector, options, reporter),
+  })
+  leaf(installationGroup, {
+    name: 'reassign',
+    description:
+      'Validate an installation against a replacement AWS deployment that holds its retained volume and, after approval, record it as the current host.',
+    summary: 'Move the installation to a replacement host.',
+    tagline: 'approved host reassignment',
+    help: installationHelp.reassign,
+    options: command => addDeploymentOptions(command),
+    parse: convertReassignSelector,
+    run: installation.reassign,
+  })
+
+  const awsGroup = add(program, {
+    name: 'aws',
+    description: 'Manage Qiln-owned local AWS operator connections and approved host deployments.',
+    summary: 'Manage AWS connections and deployments.',
+    help: awsHelp.group,
+  })
+  leaf(awsGroup, {
+    name: 'connect',
+    description: 'Save a verified operator login and offer approved creation or permission-only bootstrap.',
+    summary: 'Connect an operator and review Qiln-managed permissions.',
+    tagline: 'guided AWS sign-in',
+    help: awsHelp.connect,
+    options: command =>
+      addSingleOption(command, nameOption(`Select a connection name (default: ${AWS_SPEC.defaultName}).`)),
+    parse: convertAwsOptions,
+    run: aws.connect,
+  })
+  leaf(awsGroup, {
+    name: 'status',
+    description: 'Verify saved AWS operator identities against their recorded account, ARN, and user ID.',
+    summary: 'Verify saved connections; credentials may refresh.',
+    tagline: 'operator identity verification',
+    help: awsHelp.status,
+    options: command => addSingleOption(command, nameOption('Inspect one connection; otherwise inspect all.')),
+    parse: convertAwsOptions,
+    run: aws.status,
+  })
+  leaf(awsGroup, {
+    name: 'disconnect',
+    description: 'Remove one Qiln-owned local AWS connection and authentication cache after confirmation.',
+    summary: 'Remove a local connection after confirmation.',
+    tagline: 'local connection removal',
+    help: awsHelp.disconnect,
+    options: command =>
+      addSingleOption(
+        command,
+        nameOption(`Select the local connection to remove (default: ${AWS_SPEC.defaultName}).`),
+      ),
+    parse: convertAwsOptions,
+    run: aws.disconnect,
+  })
+
+  const deploymentGroup = add(awsGroup, {
+    name: 'deployment',
+    description: 'Create one approved AWS host, and inspect or remove retained deployments.',
+    summary: 'Create a host; manage retained deployments.',
+    help: deploymentHelp.group,
+  })
+  leaf(deploymentGroup, {
+    name: 'create',
+    description:
+      'Review one proposed host from read-only AWS discovery and, after approval, provision it and verify AWS health.',
+    summary: 'Create one approved host.',
+    tagline: 'approved host creation',
+    help: deploymentHelp.create,
+    options: command => {
+      addSingleOption(command, nameOption(`Select the connection (default: ${AWS_SPEC.defaultName}).`))
+      addSingleOption(
+        command,
+        new Option(
+          '--alias <alias>',
+          `Select the local alias for the deployment (default: ${AWS_SPEC.deployment.defaultName}).`,
+        ),
+      )
+    },
+    parse: convertAwsDeploymentCreateOptions,
+    run: aws.deployment.create,
+  })
+  leaf(deploymentGroup, {
+    name: 'status',
+    description: 'Report the retained evidence for one deployment without authenticating or calling AWS.',
+    summary: 'Report local deployment evidence.',
+    tagline: 'local deployment evidence',
+    help: deploymentHelp.status,
+    options: addDefaultedDeploymentOptions,
+    parse: convertAwsDeploymentOptions,
+    run: aws.deployment.status,
+  })
+  bare(
+    deploymentGroup,
+    {
+      name: 'list',
+      description: 'List every retained deployment with its recorded state, without authenticating or calling AWS.',
+      summary: 'List local deployment evidence.',
+      tagline: 'retained deployments',
+      help: deploymentHelp.list,
+    },
+    aws.deployment.list,
+  )
+  leaf(deploymentGroup, {
+    name: 'inspect',
+    description:
+      'Authenticate as the recorded operator and retain a fresh observation and, when due, one AWS health read.',
+    summary: 'Retain a fresh observation.',
+    tagline: 'fresh deployment observation',
+    help: deploymentHelp.inspect,
+    options: addDefaultedDeploymentOptions,
+    parse: convertAwsDeploymentOptions,
+    run: aws.deployment.inspect,
+  })
+  leaf(deploymentGroup, {
+    name: 'verify',
+    description:
+      'Retain the host-key pin if needed, then run fixed read-only probes over the pinned SSH connection against the basic guest baseline.',
+    summary: 'Verify the basic guest baseline.',
+    tagline: 'read-only guest baseline',
+    help: deploymentHelp.verify,
+    options: addDefaultedDeploymentOptions,
+    parse: convertAwsDeploymentOptions,
+    run: aws.deployment.verify,
+  })
+  leaf(deploymentGroup, {
+    name: 'prepare',
+    description:
+      'Prepare ZFS and Incus on the host over the pinned SSH connection, applying each displayed plan only after approval; a fresh installation approves its Incus capture, open, and initialization together.',
+    summary: 'Prepare ZFS and Incus after approval.',
+    tagline: 'approved ZFS and Incus preparation',
+    help: deploymentHelp.prepare,
+    options: addDefaultedDeploymentOptions,
+    parse: convertAwsDeploymentOptions,
+    run: aws.deployment.prepare,
+  })
+  leaf(deploymentGroup, {
+    name: 'ssh',
+    description:
+      'Reserved for an interactive administrative session. It is not available yet and stops with an explanation.',
+    summary: 'Unavailable: interactive administrative SSH.',
+    tagline: 'interactive session (unavailable)',
+    help: deploymentHelp.ssh,
+    options: addDefaultedDeploymentOptions,
+    parse: convertAwsDeploymentOptions,
+    run: () => aws.deployment.ssh(),
+  })
+  leaf(deploymentGroup, {
+    name: 'handoff',
+    description:
+      'Record the missing local hand-off evidence of a replacement that reuses a retained data volume, without calling AWS.',
+    summary: 'Settle the retained-volume hand-off.',
+    tagline: 'local retained-volume hand-off evidence',
+    help: deploymentHelp.handoff,
+    options: addDefaultedDeploymentOptions,
+    parse: convertAwsDeploymentOptions,
+    run: aws.deployment.handoff,
+  })
+  leaf(deploymentGroup, {
+    name: 'abandon',
+    description:
+      'Release a replacement’s reservation of a retained data volume after a fresh observation shows it available and unattached.',
+    summary: 'Abandon a retained-volume reservation.',
+    tagline: 'approved reservation release',
+    help: deploymentHelp.abandon,
+    options: addDefaultedDeploymentOptions,
+    parse: convertAwsDeploymentOptions,
+    run: aws.deployment.abandon,
+  })
+  leaf(deploymentGroup, {
+    name: 'remove',
+    description:
+      'Approve and remove the removable recorded resources and retain evidence of their absence; retained storage is not removed.',
+    summary: 'Remove one approved deployment.',
+    tagline: 'approved deployment removal',
+    help: deploymentHelp.remove,
+    options: addDefaultedDeploymentOptions,
+    parse: convertAwsDeploymentOptions,
+    run: aws.deployment.remove,
+  })
   return program
 }
 

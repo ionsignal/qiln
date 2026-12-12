@@ -2,6 +2,7 @@ import { constants } from 'node:fs'
 import { access, realpath, stat } from 'node:fs/promises'
 import { basename, delimiter, isAbsolute, join } from 'node:path'
 import { spawn } from 'node:child_process'
+import { SupervisedProcessError, supervise } from './subprocess/supervise'
 
 const DEFAULT_PROCESS_TIMEOUT_MS = 15_000
 const DEFAULT_MAX_OUTPUT_BYTES = 1_048_576
@@ -17,24 +18,13 @@ export interface ProcessResult {
 export interface ProcessOptions {
   timeoutMs?: number
   maxOutputBytes?: number
-}
-
-export type ProcessFailureKind = 'start' | 'timeout' | 'output'
-
-export interface ProcessExecutionErrorOptions {
-  kind: ProcessFailureKind
-  command: string
-}
-
-export class ProcessExecutionError extends Error {
-  public readonly kind: ProcessFailureKind
-  public readonly command: string
-
-  constructor(message: string, options: ProcessExecutionErrorOptions) {
-    super(message)
-    this.name = 'ProcessExecutionError'
-    this.kind = options.kind
-    this.command = options.command
+  environment?: NodeJS.ProcessEnv
+  signal?: AbortSignal
+  cwd?: string
+  failOnExit?: boolean
+  umask?: {
+    shell: string
+    mask: number
   }
 }
 
@@ -73,103 +63,88 @@ export async function findExecutable(command: string): Promise<string | null> {
   return null
 }
 
+/**
+ * Every process is supervised and leads its own Unix process group, so a
+ * timeout, an output overflow, or a cancellation terminates it and confirms that
+ * termination. A group is not containment: descendants that escape it, and work
+ * delegated to operating-system services, are not owned.
+ */
 export async function runProcess(
   executable: string,
   argumentsList: readonly string[],
   options: ProcessOptions = {},
 ): Promise<ProcessResult> {
-  if (!isAbsolute(executable)) {
-    throw new RangeError('Processes must be started through an absolute executable path.')
+  const { timeoutMs = DEFAULT_PROCESS_TIMEOUT_MS, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES, umask } = options
+  if (!isAbsolute(executable) || (process.platform !== 'linux' && process.platform !== 'darwin')) {
+    throw new RangeError('Processes require an absolute executable path on Linux or macOS.')
   }
-  const timeoutMs = options.timeoutMs ?? DEFAULT_PROCESS_TIMEOUT_MS
-  const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
     throw new RangeError('Process timeout must be a positive safe integer.')
   }
   if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes <= 0) {
     throw new RangeError('Process output limit must be a positive safe integer.')
   }
+  if (
+    umask !== undefined &&
+    (!isAbsolute(umask.shell) || !Number.isSafeInteger(umask.mask) || umask.mask < 0 || umask.mask > 0o777)
+  ) {
+    throw new RangeError('Process umasks require an absolute shell path and an integer mask between 0000 and 0777.')
+  }
   const command = basename(executable) || 'local command'
-  return await new Promise<ProcessResult>((resolve, reject) => {
-    const child = spawn(executable, [...argumentsList], {
-      env: sanitizedEnvironment(),
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    const stdoutChunks: Buffer[] = []
-    const stderrChunks: Buffer[] = []
-    let outputBytes = 0
-    let settled = false
-    let outputLimitExceeded = false
-    let timedOut = false
-    const timeout = setTimeout(() => {
-      timedOut = true
-      child.kill('SIGKILL')
-    }, timeoutMs)
-    const appendChunk = (chunks: Buffer[], chunk: Buffer) => {
-      if (outputLimitExceeded) {
-        return
-      }
-      outputBytes += chunk.byteLength
-      if (outputBytes > maxOutputBytes) {
-        outputLimitExceeded = true
-        child.kill('SIGKILL')
-        return
-      }
-      chunks.push(Buffer.from(chunk))
-    }
-    child.stdout.on('data', (chunk: Buffer) => {
-      appendChunk(stdoutChunks, chunk)
-    })
-    child.stderr.on('data', (chunk: Buffer) => {
-      appendChunk(stderrChunks, chunk)
-    })
-    child.once('error', () => {
-      if (settled) {
-        return
-      }
-      settled = true
-      clearTimeout(timeout)
-      reject(
-        new ProcessExecutionError(`Could not start the required local '${command}' command.`, {
-          kind: 'start',
+  if (options.signal?.aborted) {
+    throw new SupervisedProcessError('cancelled', command, true)
+  }
+  const spawnArguments =
+    umask === undefined
+      ? [...argumentsList]
+      : [
+          '-c',
+          'umask "$1" && shift && exec "$@"',
           command,
-        }),
-      )
-    })
-    child.once('close', (exitCode, signal) => {
-      if (settled) {
-        return
-      }
-      settled = true
-      clearTimeout(timeout)
-      if (timedOut) {
-        reject(
-          new ProcessExecutionError(`The required local '${command}' command exceeded its ${timeoutMs}ms timeout.`, {
-            kind: 'timeout',
-            command,
-          }),
-        )
-        return
-      }
-      if (outputLimitExceeded) {
-        reject(
-          new ProcessExecutionError(
-            `The required local '${command}' command exceeded its ${maxOutputBytes}-byte output limit.`,
-            {
-              kind: 'output',
-              command,
-            },
-          ),
-        )
-        return
-      }
-      resolve({
-        exitCode,
-        signal,
-        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
-        stderr: Buffer.concat(stderrChunks).toString('utf8'),
-      })
-    })
+          umask.mask.toString(8).padStart(4, '0'),
+          executable,
+          ...argumentsList,
+        ]
+  const child = spawn(umask?.shell ?? executable, spawnArguments, {
+    cwd: options.cwd,
+    env: { ...(options.environment ?? sanitizedEnvironment()) },
+    detached: true,
+    shell: false,
+    stdio: ['ignore', 'pipe', 'pipe'],
   })
+  const { done, fail } = supervise(child, {
+    command,
+    timeoutMs,
+    group: true,
+    signal: options.signal,
+    failOnExit: options.failOnExit ?? false,
+  })
+  const stdout: Buffer[] = []
+  const stderr: Buffer[] = []
+  let outputBytes = 0
+  const append = (chunks: Buffer[], chunk: Buffer) => {
+    if (outputBytes > maxOutputBytes) {
+      return
+    }
+    outputBytes += chunk.byteLength
+    if (outputBytes > maxOutputBytes) {
+      fail('output')
+      return
+    }
+    chunks.push(Buffer.from(chunk))
+  }
+  child.stdout.on('data', (chunk: Buffer) => append(stdout, chunk))
+  child.stderr.on('data', (chunk: Buffer) => append(stderr, chunk))
+  try {
+    const exit = await done
+    return {
+      exitCode: exit.exitCode,
+      signal: exit.signal,
+      stdout: Buffer.concat(stdout).toString('utf8'),
+      stderr: Buffer.concat(stderr).toString('utf8'),
+    }
+  } finally {
+    child.stdout.destroy()
+    child.stderr.destroy()
+  }
 }

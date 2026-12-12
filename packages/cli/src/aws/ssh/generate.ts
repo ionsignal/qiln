@@ -1,10 +1,9 @@
 import { AWS_SPEC } from '../spec'
 import { userId } from '../host'
-import { findExecutable } from '../../transport/process'
+import { findExecutable, runProcess } from '../../transport/process'
 import { InstallerError, type DiagnosticFact } from '../../diagnostic/error'
 import { inspectChild, openChildDir, readChild, syncChild, type Dir } from '../../state/files'
 import { parsePublicKey } from '../../transport/ssh/key'
-import { runSetup } from '../../transport/subprocess/setup'
 import { SupervisedProcessError } from '../../transport/subprocess/supervise'
 import type { AdminKey } from '../deployment/types'
 
@@ -49,10 +48,6 @@ function exactly(entries: readonly string[], expected: readonly string[]): boole
   return entries.length === wanted.length && entries.every((name, index) => name === wanted[index])
 }
 
-/**
- * No AWS credentials, operator HOME, or other ambient state reaches the
- * subprocess. Only the executable lookup path and a fixed locale are needed.
- */
 function keygenEnvironment(): NodeJS.ProcessEnv {
   return {
     PATH: process.env.PATH || DEFAULT_PATH,
@@ -77,8 +72,6 @@ export async function requireKeygen(location?: string): Promise<string> {
 async function generate(directory: Dir, deploymentId: string, location: string, signal: AbortSignal): Promise<AdminKey> {
   const { state, limits } = AWS_SPEC
   const keygen = await requireKeygen(location)
-  // Existing SSH storage, either key half, or any abandoned-work file is
-  // evidence. It is refused, never filled in, reused, or replaced.
   if (!exactly(await directory.list(), [state.deployment])) {
     throw failure(
       'The deployment directory holds more than its approval record, so no key was generated and no existing key storage was reused.',
@@ -90,12 +83,15 @@ async function generate(directory: Dir, deploymentId: string, location: string, 
     throw failure('The protected SSH directory was not empty when generation began.', location)
   }
   const privatePath = ssh.child(state.privateKey)
-  const environment = keygenEnvironment()
-  await runSetup(keygen, ['-q', '-t', 'ed25519', '-N', '', '-C', `qiln-${deploymentId}`, '-f', privatePath], {
-    environment,
+  const run = {
+    environment: keygenEnvironment(),
     signal,
     timeoutMs: GENERATION_TIMEOUT_MS,
     maxOutputBytes: OUTPUT_LIMIT_BYTES,
+    failOnExit: true,
+  }
+  await runProcess(keygen, ['-q', '-t', 'ed25519', '-N', '', '-C', `qiln-${deploymentId}`, '-f', privatePath], {
+    ...run,
     umask: { shell: '/bin/sh', mask: 0o077 },
   })
   if (!exactly(await ssh.list(), [state.privateKey, state.publicKey])) {
@@ -119,12 +115,7 @@ async function generate(directory: Dir, deploymentId: string, location: string, 
   if (parsed === null) {
     throw failure('The generated public key is not a canonical Ed25519 OpenSSH public key.', location)
   }
-  const derived = await runSetup(keygen, ['-y', '-P', '', '-f', privatePath], {
-    environment,
-    signal,
-    timeoutMs: GENERATION_TIMEOUT_MS,
-    maxOutputBytes: OUTPUT_LIMIT_BYTES,
-  })
+  const derived = await runProcess(keygen, ['-y', '-P', '', '-f', privatePath], run)
   const derivedKey = parsePublicKey(derived.stdout.trim())
   if (derivedKey === null || !derivedKey.blob.equals(parsed.blob)) {
     throw failure('The private and public key halves do not agree.', location)

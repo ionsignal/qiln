@@ -1,17 +1,19 @@
 import { diagnostic as awsDiagnostic, isCancellation } from './aws/errors'
 import { CommanderError } from 'commander'
-import { InstallerError } from './diagnostic/error'
-import { ProcessExecutionError } from './transport/process'
+import { InstallerError, type InstallerErrorCode } from './diagnostic/error'
+import { SupervisedProcessError, type FailureKind } from './transport/subprocess/supervise'
 import { createProgram, parserFailure, type GlobalOptions } from './program'
-import { Reporter, type ColorMode, type OutputStream } from './terminal/reporter'
-import * as aws from './commands/aws'
-import * as installation from './commands/installation'
-
-type OperationalCommand = 'installation' | 'aws'
+import { Reporter, type OutputStream } from './terminal/reporter'
 
 interface OutputChunk {
   text: string
   stream: OutputStream
+}
+
+const PREFLIGHT_CODES: Partial<Record<FailureKind, InstallerErrorCode>> = {
+  start: 'PREFLIGHT_PROCESS_START_FAILED',
+  timeout: 'PREFLIGHT_PROCESS_TIMEOUT',
+  output: 'PREFLIGHT_PROCESS_OUTPUT_LIMIT_EXCEEDED',
 }
 
 function assertUnprivilegedInvocation(): void {
@@ -36,141 +38,32 @@ function assertUnprivilegedInvocation(): void {
   }
 }
 
-function rerun(command: OperationalCommand | undefined): string {
-  return command === 'aws' ? 'qiln aws connect' : 'qiln installation --help'
+function rerun(area: string | undefined): string {
+  return area === 'aws' ? 'qiln aws connect' : 'qiln installation --help'
 }
 
-function processFailure(error: ProcessExecutionError, command: OperationalCommand | undefined): InstallerError {
-  if (command === 'aws') {
+function processFailure(error: SupervisedProcessError, area: string | undefined): InstallerError {
+  if (area === 'aws') {
     return awsDiagnostic(error)
   }
-  const codes = {
-    start: 'PREFLIGHT_PROCESS_START_FAILED',
-    timeout: 'PREFLIGHT_PROCESS_TIMEOUT',
-    output: 'PREFLIGHT_PROCESS_OUTPUT_LIMIT_EXCEEDED',
-  } as const
   return new InstallerError({
-    code: codes[error.kind],
+    code: PREFLIGHT_CODES[error.kind] ?? 'INTERNAL_ERROR',
     facts: [['Command', error.command]],
-    retry: rerun(command),
+    retry: rerun(area),
   })
 }
 
 export async function run(argumentsList: readonly string[]): Promise<number> {
   let reporter = new Reporter()
-  let command: OperationalCommand | undefined
+  let area: string | undefined
   const output: OutputChunk[] = []
-
-  /**
-   * Every operational handler starts the same way: record the command kind,
-   * bind a reporter to the color mode, refuse a privileged invocation, and
-   * print the header.
-   */
-  function begin(kind: OperationalCommand, color: ColorMode, name: string, description: string): Reporter {
-    command = kind
-    reporter = new Reporter({ color })
-    assertUnprivilegedInvocation()
-    reporter.header(name, description)
-    return reporter
-  }
-
   const program = createProgram(
-    {
-      installation: {
-        async list(color) {
-          await installation.list(begin('installation', color, 'installation list', 'registered installations'))
-        },
-        async status(selector, color) {
-          await installation.status(
-            selector,
-            begin('installation', color, 'installation status', 'local installation evidence'),
-          )
-        },
-        async inspect(selector, color) {
-          await installation.inspect(
-            selector,
-            begin('installation', color, 'installation inspect', 'read-only target preflight'),
-          )
-        },
-        async configure(selector, options, color) {
-          await installation.configure(
-            selector,
-            options,
-            begin('installation', color, 'installation configure', 'installation configuration and startup'),
-          )
-        },
-        async reassign(selector, color) {
-          await installation.reassign(
-            selector,
-            begin('installation', color, 'installation reassign', 'approved host reassignment'),
-          )
-        },
-      },
-      aws: {
-        async connect(options, color) {
-          await aws.connect(options, begin('aws', color, 'aws connect', 'guided AWS sign-in'))
-        },
-        async status(options, color) {
-          await aws.status(options, begin('aws', color, 'aws status', 'operator identity verification'))
-        },
-        async disconnect(options, color) {
-          await aws.disconnect(options, begin('aws', color, 'aws disconnect', 'local connection removal'))
-        },
-        deployment: {
-          async create(options, color) {
-            await aws.deployment.create(options, begin('aws', color, 'aws deployment create', 'approved host creation'))
-          },
-          async status(options, color) {
-            await aws.deployment.status(
-              options,
-              begin('aws', color, 'aws deployment status', 'local deployment evidence'),
-            )
-          },
-          async list(color) {
-            await aws.deployment.list(begin('aws', color, 'aws deployment list', 'retained deployments'))
-          },
-          async inspect(options, color) {
-            await aws.deployment.inspect(
-              options,
-              begin('aws', color, 'aws deployment inspect', 'fresh deployment observation'),
-            )
-          },
-          async verify(options, color) {
-            await aws.deployment.verify(
-              options,
-              begin('aws', color, 'aws deployment verify', 'read-only guest baseline'),
-            )
-          },
-          async prepare(options, color) {
-            await aws.deployment.prepare(
-              options,
-              begin('aws', color, 'aws deployment prepare', 'approved ZFS and Incus preparation'),
-            )
-          },
-          ssh(_options, color) {
-            begin('aws', color, 'aws deployment ssh', 'interactive session (unavailable)')
-            aws.deployment.ssh()
-          },
-          async handoff(options, color) {
-            await aws.deployment.handoff(
-              options,
-              begin('aws', color, 'aws deployment handoff', 'local retained-volume hand-off evidence'),
-            )
-          },
-          async abandon(options, color) {
-            await aws.deployment.abandon(
-              options,
-              begin('aws', color, 'aws deployment abandon', 'approved reservation release'),
-            )
-          },
-          async remove(options, color) {
-            await aws.deployment.remove(
-              options,
-              begin('aws', color, 'aws deployment remove', 'approved deployment removal'),
-            )
-          },
-        },
-      },
+    (title, tagline, color) => {
+      area = title.split(' ')[0]
+      reporter = new Reporter({ color })
+      assertUnprivilegedInvocation()
+      reporter.header(title, tagline)
+      return reporter
     },
     {
       write(text, stream) {
@@ -184,7 +77,7 @@ export async function run(argumentsList: readonly string[]): Promise<number> {
     })
     return 0
   } catch (error: unknown) {
-    if (command === undefined) {
+    if (area === undefined) {
       reporter = new Reporter({
         color: program.opts<GlobalOptions>().color,
       })
@@ -208,7 +101,7 @@ export async function run(argumentsList: readonly string[]): Promise<number> {
       reporter.failure(parserFailure(error))
       return 1
     }
-    reporter.failure(error instanceof ProcessExecutionError ? processFailure(error, command) : error)
+    reporter.failure(error instanceof SupervisedProcessError ? processFailure(error, area) : error)
     if (isCancellation(error)) {
       return 130
     }

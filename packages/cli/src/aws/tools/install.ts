@@ -1,19 +1,18 @@
 import { constants } from 'node:fs'
 import { access, lstat, rm } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import { TOOL_SPEC, current, type Release } from './spec'
+import { setupPkg } from './pkg'
+import { download, DownloadError } from './download'
+import { userId } from '../host'
+import { toolDiagnostic } from '../errors'
 import { InstallerError } from '../../diagnostic/error'
-import { findExecutable } from '../../transport/process'
 import { openChildDir, type Dir } from '../../state/files'
 import { checkCancellation } from '../../terminal/prompts'
-import { runSetup, type SetupOptions } from '../../transport/subprocess/setup'
+import { findExecutable, runProcess, type ProcessOptions } from '../../transport/process'
 import { SupervisedProcessError } from '../../transport/subprocess/supervise'
-import { toolDiagnostic } from '../errors'
 import { toolRecovery, type ToolRecoveryOutcomes } from '../recovery'
 import { inspect, type AwsCli } from '../auth/login'
-import { userId } from '../host'
-import { download, DownloadError } from './download'
-import { setupPkg } from './pkg'
-import { current, TOOL_SPEC, type Release } from './spec'
 import * as state from './state'
 
 export type Progress =
@@ -70,13 +69,14 @@ export function environment(workspace?: string): NodeJS.ProcessEnv {
   }
 }
 
-function setupOptions(workspace: Dir, options: InstallOptions): SetupOptions {
+function setupOptions(workspace: Dir, options: InstallOptions): ProcessOptions {
   return {
     cwd: workspace.path,
     environment: environment(workspace.path),
     signal: options.signal,
     timeoutMs: TOOL_SPEC.setupTimeoutMs,
     maxOutputBytes: TOOL_SPEC.maximumOutputBytes,
+    failOnExit: true,
   }
 }
 
@@ -139,7 +139,7 @@ async function setupZip(
     },
     true,
   )
-  await runSetup(tools.unzip, ['-q', archive, '-d', extracted.path], setupOptions(workspace, options))
+  await runProcess(tools.unzip, ['-q', archive, '-d', extracted.path], setupOptions(workspace, options))
   const names = await extracted.list()
   if (names.length !== 1 || names[0] !== 'aws') {
     throw new InstallerError({
@@ -157,17 +157,13 @@ async function setupZip(
   await access(installer, constants.X_OK)
   await verify(bundled, options.signal, workspace.path)
   check(options.signal)
-  await runSetup(
-    installer,
-    ['--install-dir', target.child('aws-cli'), '--bin-dir', target.child('bin')],
-    {
-      ...setupOptions(workspace, options),
-      umask: {
-        shell: tools.shell,
-        mask: 0o077,
-      },
+  await runProcess(installer, ['--install-dir', target.child('aws-cli'), '--bin-dir', target.child('bin')], {
+    ...setupOptions(workspace, options),
+    umask: {
+      shell: tools.shell,
+      mask: 0o077,
     },
-  )
+  })
 }
 
 /**

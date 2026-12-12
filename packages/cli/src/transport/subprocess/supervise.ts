@@ -16,6 +16,7 @@ export interface SuperviseOptions {
   timeoutMs: number
   group: boolean
   signal?: AbortSignal
+  failOnExit?: boolean
   unrefUnconfirmed?: boolean
   classifyExit?(exitCode: number | null, signal: NodeJS.Signals | null): FailureKind | undefined
   onSpawn?(fail: (kind: FailureKind) => void): void
@@ -211,7 +212,9 @@ export function supervise(child: ChildProcess, options: SuperviseOptions): Super
         void stop()
         return
       }
-      const kind = options.classifyExit?.(exitCode, exitSignal) ?? (exitCode !== 0 ? 'exit' : undefined)
+      const kind =
+        options.classifyExit?.(exitCode, exitSignal) ??
+        (exitCode !== 0 && options.failOnExit !== false ? 'exit' : undefined)
       if (kind !== undefined) {
         fail(kind)
       } else if (options.accept && !options.accept()) {

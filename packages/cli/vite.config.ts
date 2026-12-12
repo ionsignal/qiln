@@ -1,7 +1,12 @@
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { chmod } from 'node:fs/promises'
 import dts from 'vite-plugin-dts'
 import { defineConfig, type Plugin } from 'vite'
+
+const { version } = JSON.parse(readFileSync(resolve(import.meta.dirname, 'package.json'), 'utf8')) as {
+  version: string
+}
 
 function isCliEntry(chunk: { name: string; isEntry: boolean }): boolean {
   return chunk.isEntry && chunk.name === 'cli'
@@ -30,10 +35,12 @@ function cli(): Plugin {
 
 export default defineConfig(() => {
   return {
+    define: {
+      __QILN_CLI_VERSION__: JSON.stringify(version),
+    },
     plugins: [
       cli(),
       dts({
-        insertTypesEntry: true,
         include: ['src/**/*.ts'],
         exclude: [
           'src/aws/auth/process.ts',
@@ -46,7 +53,6 @@ export default defineConfig(() => {
     build: {
       lib: {
         entry: {
-          index: resolve(import.meta.dirname, 'src/index.ts'),
           cli: resolve(import.meta.dirname, 'src/cli.ts'),
           aws: resolve(import.meta.dirname, 'src/aws/auth/process.ts'),
           iam: resolve(import.meta.dirname, 'src/aws/iam/process.ts'),
