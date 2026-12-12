@@ -2,6 +2,7 @@ import { deploymentName } from '../../../aws/deployment/volume/alias'
 import {
   phase,
   cleanup,
+  describe,
   resourceTally,
   keyDisclosure,
   failureDisclosure,
@@ -33,7 +34,6 @@ import type { Reporter, TableCell, Tone } from '../../../terminal/reporter'
 interface RecordedState {
   label: string
   tone: Tone
-  text: string
 }
 
 const OBSERVED_STATES: readonly ObservedState[] = ['present', 'changed', 'absent']
@@ -43,68 +43,24 @@ const LIFECYCLES: Record<Disposition, string> = {
   implicit: 'deleted with the instance',
   'handed-off': 'handed off to a later deployment',
 }
-const RECOVERY: RecordedState = {
-  label: 'Recovery required',
-  tone: 'danger',
-  text: 'A provider child process was not confirmed terminated. No further provider work runs for this deployment until that is resolved.',
-}
+const RECOVERY: RecordedState = { label: 'Recovery required', tone: 'danger' }
 const STATES: Record<Phase, RecordedState> = {
-  approved: { label: 'Approved', tone: 'neutral', text: 'Creation was approved, but no provider call was made.' },
-  unattempted: {
-    label: 'Not attempted',
-    tone: 'warning',
-    text: 'The last mutation was refused or cancelled locally before dispatch, so it changed nothing.',
-  },
-  rejected: { label: 'Rejected', tone: 'warning', text: 'AWS definitively refused the last mutation.' },
-  blocked: {
-    label: 'Blocked',
-    tone: 'warning',
-    text: 'AWS refused the last removal step because dependent resources remain.',
-  },
-  returned: {
-    label: 'Unverified',
-    tone: 'warning',
-    text: 'The last response was retained but has not been verified by observation.',
-  },
-  partial: { label: 'Partial', tone: 'warning', text: 'Creation stopped after a verified step; the deployment is incomplete.' },
-  unresolved: {
-    label: 'Uncertain',
-    tone: 'danger',
-    text: 'A mutation was fenced but its outcome is unknown. It is never repeated.',
-  },
-  uncertain: {
-    label: 'Uncertain',
-    tone: 'danger',
-    text: 'The outcome of the last mutation is unknown. It is never repeated.',
-  },
-  created: {
-    label: 'Created',
-    tone: 'warning',
-    text: 'The recorded resources were provisioned and observed, but AWS health is not verified. They remain, and keep incurring charges, until they are removed.',
-  },
-  healthy: {
-    label: 'AWS provisioning and health verified',
-    tone: 'success',
-    text: 'The recorded resources were provisioned and observed, and AWS reported the instance running with passing system, instance, and attached-EBS status. This is point-in-time evidence, not SSH access, guest compatibility, or readiness. The resources remain until they are removed.',
-  },
-  removing: { label: 'Partly removed', tone: 'warning', text: 'Removal is partly verified; recorded resources remain.' },
-  removed: { label: 'Removed', tone: 'success', text: 'All recorded resources were removed and observed absent.' },
-  retained: {
-    label: 'Retained storage',
-    tone: 'warning',
-    text: 'Removal was verified. Resources retained by design remain, are not removed by Qiln, and continue to incur charges until they are deleted outside Qiln.',
-  },
-  'handed-off': {
-    label: 'Volume handed off',
-    tone: 'neutral',
-    text: 'Removal was verified. The retained data volume was handed off to a later deployment, which now answers for it. This record no longer observes that volume.',
-  },
-  abandoned: {
-    label: 'Reservation abandoned',
-    tone: 'warning',
-    text: 'The reservation of a retained data volume was abandoned after a fresh observation found it available and unattached. This deployment holds the volume, which is not removed by Qiln and keeps incurring charges until it is deleted outside Qiln.',
-  },
-  absent: { label: 'Absent', tone: 'neutral', text: 'All recorded resources were observed absent.' },
+  approved: { label: 'Approved', tone: 'neutral' },
+  unattempted: { label: 'Not attempted', tone: 'warning' },
+  rejected: { label: 'Rejected', tone: 'warning' },
+  blocked: { label: 'Blocked', tone: 'warning' },
+  returned: { label: 'Unverified', tone: 'warning' },
+  partial: { label: 'Partial', tone: 'warning' },
+  unresolved: { label: 'Uncertain', tone: 'danger' },
+  uncertain: { label: 'Uncertain', tone: 'danger' },
+  created: { label: 'Created', tone: 'warning' },
+  healthy: { label: 'AWS provisioning and health verified', tone: 'success' },
+  removing: { label: 'Partly removed', tone: 'warning' },
+  removed: { label: 'Removed', tone: 'success' },
+  retained: { label: 'Retained storage', tone: 'warning' },
+  'handed-off': { label: 'Volume handed off', tone: 'neutral' },
+  abandoned: { label: 'Reservation abandoned', tone: 'warning' },
+  absent: { label: 'Absent', tone: 'neutral' },
 }
 
 const HANDOFF_STAGES: Record<Stage, { label: string; text: string }> = {
@@ -147,9 +103,6 @@ export function observationSummary(observation: Observation): string {
   return [`${observation.resources.length} recorded`, ...counts].join(' · ')
 }
 
-/**
- * A resource that was never targeted by a removal is present, not unconfirmed.
- */
 function recordedOutcome(record: Deployment, resource: Resource): TableCell {
   if (resource.disposition === 'handed-off') {
     return 'handed off; not observed by this record'
@@ -212,6 +165,7 @@ export function reportDeployment(reporter: Reporter, record: Deployment): void {
     ['Recorded resources', resourceTally(record)],
     ['Recorded steps', String(record.steps.length)],
     ['Last failure', failureDisclosure(record)],
+    ['Outcome', describe(record)],
   ]
   if (record.removals.length > 0) {
     facts.push(['Removal attempts', String(record.removals.length)], ['Refused removals', String(refusals(record.steps))])
@@ -229,7 +183,6 @@ export function reportDeployment(reporter: Reporter, record: Deployment): void {
   reporter.section('AWS deployment')
   reporter.state('Recorded state', state.label, state.tone)
   reporter.facts(facts)
-  reporter.info(state.text)
   reporter.notices([
     ...(unresolved
       ? [
