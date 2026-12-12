@@ -114,16 +114,6 @@ export const awsToolDiagnostics = Object.freeze({
     'Confirm that no installer process or escaping descendant remains active before removing retained inputs.',
     'Recover only the selected Qiln-owned tool state. Do not alter external AWS CLI installations or connection authentication state.',
   ),
-  AWS_CLI_MISSING: entry(
-    'AWS CLI is unavailable',
-    'No compatible external AWS CLI was found, and Qiln-managed installation is available on Linux x64 and macOS with explicit approval.',
-    'On Linux x64 or macOS, approve managed installation through qiln aws connect. Other supported operator platforms require a compatible external AWS CLI.',
-  ),
-  AWS_CLI_UNSUPPORTED: entry(
-    'AWS CLI version is outside the reviewed baseline',
-    'This release accepts only its pinned reference version, and an incompatible external installation is never modified while selection can continue to a validated managed CLI or an available installation proposal.',
-    'Use the pinned reference version or approve an available managed installation through qiln aws connect. Qiln will not update the external installation.',
-  ),
   AWS_CLI_CHECK_FAILED: entry(
     'AWS CLI compatibility check did not complete',
     'Qiln could not establish the installed CLI version through a bounded non-interactive command.',

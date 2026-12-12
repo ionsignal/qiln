@@ -35,11 +35,6 @@ export const awsConnectionDiagnostics = Object.freeze({
     'An operation or local directory exists without a completed connection record.',
     'Resume with qiln aws connect using the same name, or explicitly disconnect the local entry.',
   ),
-  AWS_DISCONNECT_INCOMPLETE: entry(
-    'Local AWS disconnect is incomplete',
-    'The journal records approved local removal, which Qiln will not reinterpret as a connection attempt.',
-    'Re-run disconnect for the same connection after inspecting local state.',
-  ),
   AWS_STATE_INVALID: entry(
     'AWS connection state is unsafe or incompatible',
     'Connection records and authentication directories must retain supported schemas, ownership, permissions, and bounded regular files.',

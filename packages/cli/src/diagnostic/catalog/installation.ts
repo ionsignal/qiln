@@ -62,26 +62,6 @@ export const installationDiagnostics = Object.freeze({
     'Qiln will not delete an unverified or ambiguous image target.',
     'Inspect the local image and alias state manually.',
   ),
-  MANAGED_IMAGE_ALIAS_CONFLICT: entry(
-    'Managed image alias points to an unexpected image',
-    'Qiln does not implicitly retarget an unexpected alias or import into conflicting alias state.',
-    'Inspect the actual image and alias state before retrying.',
-  ),
-  MANAGED_IMAGE_ALIAS_VERIFICATION_FAILED: entry(
-    'Managed image alias could not be verified',
-    'The selected content-addressed image and managed alias must both converge before installation state is committed.',
-    'Inspect local image operations and aliases before retrying.',
-  ),
-  IMPORTED_IMAGE_NOT_FOUND: entry(
-    'Computed image is absent after convergence',
-    'Qiln cannot commit a pin that does not resolve to the exact provider image.',
-    'Inspect image operations and the local image store before retrying.',
-  ),
-  FINAL_IMAGE_ALIAS_MISMATCH: entry(
-    'Managed image alias changed during convergence',
-    'Split-image convergence requires the alias and persisted image identity to remain consistent.',
-    'Inspect concurrent image and alias changes, then re-run qiln installation configure for the same target.',
-  ),
   INVALID_SOURCE_CHECKOUT: entry(
     'Source checkout is unavailable or invalid',
     'The selected source must be a readable canonical checkout directory with a supported root package descriptor.',
@@ -177,11 +157,6 @@ export const installationDiagnostics = Object.freeze({
     'Review the memory limit and the memory the target reports.',
     'Use a target with more memory. Resolve the host size outside Qiln.',
   ),
-  INSTALLATION_STATE_REQUIRED: entry(
-    'Installation image pin is unavailable',
-    'Credentials may be delivered only to an instance matching the persisted image identity.',
-    'Re-run qiln installation configure for the same target to reconcile the selected image and installation state.',
-  ),
   INSTALLATION_BINDING_MISMATCH: entry(
     'Installation record does not match this invocation',
     'A retained record binds one current host, architecture, layout, and checkout path, so Qiln refuses a different one instead of rebinding or migrating it, except that a later deployment of the same volume is handled by reassignment.',
@@ -207,27 +182,6 @@ export const installationDiagnostics = Object.freeze({
     'Run qiln aws deployment verify to retain the host-key pin, and qiln aws deployment prepare to complete ZFS and Incus preparation.',
     'Qiln never restarts Incus after removal has stopped it. Restart it outside Qiln only after review.',
   ),
-  ORCHESTRATOR_INSTANCE_REQUIRED: entry(
-    'Stopped orchestrator is unavailable',
-    'Credential delivery requires an exact compatible stopped target instance.',
-    'Re-run qiln installation configure for the same target to reconcile the development orchestrator.',
-  ),
-  ORCHESTRATOR_IMAGE_SIGNATURE_MISMATCH: entry(
-    'Orchestrator does not match the persisted image',
-    'Qiln never delivers credentials to an instance whose base-image signature differs from the installation pin.',
-    'Review and remove only the incompatible stopped instance manually, then re-run convergence.',
-    preservePostgresStep,
-  ),
-  FINAL_INSTALLATION_STATE_MISSING: entry(
-    'Installation state disappeared during convergence',
-    'A successful installation requires one authoritative persisted image identity.',
-    'Inspect the protected state directory and any concurrent changes before retrying.',
-  ),
-  FINAL_INSTANCE_STATE_MISMATCH: entry(
-    'Instance changed during credential convergence',
-    'Credential delivery must preserve unrelated writable instance configuration.',
-    'Inspect concurrent configuration changes, then re-run qiln installation configure for the same target.',
-  ),
   INCOMPATIBLE_ORCHESTRATOR_INSTANCE: entry(
     'Existing orchestrator conflicts with the installation',
     'Qiln will not start, stop, rebuild, delete, or partially repair an incompatible retained instance.',
@@ -246,11 +200,6 @@ export const installationDiagnostics = Object.freeze({
     'The record must match the supported schema exactly, and a permitted write changes only the image pin or checkout restore point or appends one host reassignment.',
     'Review the CLI version and inspect the installation record manually before recovery.',
     'Do not discard retained credentials or persistent data.',
-  ),
-  ORCHESTRATOR_INSTANCE_VERIFICATION_FAILED: entry(
-    'Orchestrator is absent after creation',
-    'Qiln cannot report success without re-reading the exact stopped instance after its operation completes.',
-    'Inspect the instance inventory and operation history before retrying.',
   ),
   INSTALLATION_PLAN_CHANGED: entry(
     'Installation changed after its plan was displayed',

@@ -13,8 +13,6 @@ import { sshDiagnostics } from './ssh'
 import { stateDiagnostics } from './state'
 import { zfsDiagnostics } from './zfs'
 
-export type { DiagnosticDefinition } from './define'
-
 export const catalog = Object.freeze({
   ...hostDiagnostics,
   ...incusDiagnostics,

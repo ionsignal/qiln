@@ -120,16 +120,6 @@ export const stateDiagnostics = Object.freeze({
     'For a new installation, supply a valid authorized-key roster.',
     'For an existing installation, recover the original complete credential set.',
   ),
-  FINAL_LOCAL_CREDENTIAL_SET_MISSING: entry(
-    'Local credentials disappeared during convergence',
-    'Delivered credentials cannot be verified without their retained local source of truth.',
-    recoverCredentialsStep,
-  ),
-  FINAL_INSTANCE_CREDENTIAL_MISMATCH: entry(
-    'Instance credentials do not match local credentials',
-    'Qiln reports success only after exact equality with the retained text and binary credentials is verified.',
-    'Inspect concurrent instance changes, then re-run qiln installation configure for the same target.',
-  ),
   AUTHORIZED_KEYS_REQUIRED: entry(
     'First credential set requires an authorized-key roster',
     'Qiln cannot generate its initial complete credential set without an explicitly selected SSH roster.',

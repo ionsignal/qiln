@@ -127,11 +127,6 @@ export const incusDiagnostics = Object.freeze({
     'Capsule NICs may already be bound to the ACL, so Qiln does not overwrite or partially repair it.',
     'Inspect the ACL and resolve the conflict manually while preserving unrelated workloads.',
   ),
-  INCUS_NETWORK_VERIFICATION_FAILED: entry(
-    'Managed network is absent after creation',
-    'Qiln cannot create the orchestrator against an unverified network.',
-    'Inspect the network inventory and daemon logs before retrying.',
-  ),
   INCUS_STORAGE_POOL_MISSING: entry(
     'Required Incus storage pool is missing',
     'The installer requires an existing reviewed ZFS storage pool and does not configure host ZFS resources.',
@@ -148,10 +143,5 @@ export const incusDiagnostics = Object.freeze({
     'Qiln never replaces or modifies an incompatible persistent data volume automatically.',
     'Inspect the volume and resolve its naming or configuration conflict manually.',
     preservePostgresStep,
-  ),
-  POSTGRES_VOLUME_VERIFICATION_FAILED: entry(
-    'PostgreSQL volume is absent after creation',
-    'Qiln cannot attach an unverified persistent volume to the orchestrator.',
-    'Inspect the storage inventory and daemon logs before retrying.',
   ),
 })

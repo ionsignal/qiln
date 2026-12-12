@@ -11,12 +11,6 @@ export const awsIamDiagnostics = Object.freeze({
     'IAM mutations require observed root MFA configuration, which does not prove that this particular session authenticated with MFA.',
     'Enroll root MFA in the AWS browser, then recheck before approving IAM changes.',
   ),
-  AWS_BOOTSTRAP_STATE_INVALID: entry(
-    'AWS bootstrap state is unsafe or incompatible',
-    'The separate bootstrap journal and root authentication subtree must match their protected schemas, ownership, operation identity, and expected phase.',
-    'Inspect the bootstrap journal, authentication subtree, and connection lock.',
-    'Do not adopt resources or replay recorded mutations automatically.',
-  ),
   AWS_BOOTSTRAP_CONFLICT: entry(
     'State conflicts with the approved bootstrap',
     'The local connection entry is not suitable for new-account setup, or the selected IAM user already exists with permissions, credentials, or login state that differ from the approved setup.',
@@ -66,21 +60,6 @@ export const awsIamDiagnostics = Object.freeze({
     'The login profile may already exist, but its successful creation response or terminal delivery was not verified, and Qiln does not retain, display, or issue the password again.',
     'Inspect the bootstrap journal and operator login profile manually.',
     'Use an explicitly reviewed administrator recovery procedure; do not rerun password creation through Qiln.',
-  ),
-  AWS_BOOTSTRAP_RECORDED: entry(
-    'A bootstrap operation is already recorded',
-    'Ordinary connection use requires a fully completed bootstrap journal bound to the saved operator, and incomplete or failed bootstrap is never automatically resumed, adopted, repaired, or overwritten.',
-    'Inspect the protected bootstrap journal and actual IAM resources.',
-    'Preserve recorded ownership and resource identities during manual recovery.',
-    'Explicit local disconnect may remove validated records only after authentication termination is confirmed and retained IAM resources are disclosed. It never deletes IAM resources.',
-  ),
-  AWS_BOOTSTRAP_RECOVERY_REQUIRED: entry(
-    'AWS bootstrap recovery remains outstanding',
-    'Authentication termination, root-context cleanup, or failure-journal persistence was not confirmed, and IAM mutations may already have completed without any automatic rollback.',
-    'Use the displayed lifecycle and journal outcomes to identify outstanding recovery.',
-    'Retain potentially active authentication inputs and the protective connection lock until authentication activity has been checked.',
-    'Inspect IAM resources against the recorded account, operation ID, ownership tags, and immutable user ID.',
-    'Do not automatically delete resources, adopt an existing user, or reissue its initial password.',
   ),
   AWS_PERMISSION_STATE_INVALID: entry(
     'Qiln permission evidence is unsafe or incompatible',
