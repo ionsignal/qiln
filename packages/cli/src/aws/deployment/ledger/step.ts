@@ -1,4 +1,5 @@
 import type { Step } from '../types'
+import type { StepState } from '../../../journal/step'
 
 /**
  * Derived from the ledger fields and never persisted. The step schema already forbids
@@ -14,8 +15,6 @@ import type { Step } from '../types'
  *
  * Child termination is independent of every state.
  */
-export type StepState = 'open' | 'uncertain' | 'refused' | 'returned' | 'verified'
-
 export function stateOf(step: Step): StepState {
   if (step.failure !== null) {
     return step.failure.outcome === 'uncertain' ? 'uncertain' : 'refused'

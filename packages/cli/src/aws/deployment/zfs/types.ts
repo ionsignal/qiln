@@ -53,7 +53,6 @@ export const zfsSchema = z.strictObject({
 })
 
 export type ZfsRecord = z.infer<typeof zfsSchema>
-export type ZfsBinding = ZfsRecord['binding']
 export type ZfsStep = ZfsRecord['steps'][number]
 export type ZfsAuthorization = ZfsRecord['authorizations'][number]
 

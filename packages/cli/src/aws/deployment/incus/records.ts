@@ -1,19 +1,18 @@
 import { AWS_RECORD_VERSION, AWS_SPEC } from '../../spec'
+import { establishes } from './facts'
+import { incusSchema, type IncusRecord } from './types'
 import { userId } from '../../host'
-import { isErrorCode } from '../../../guards'
-import { encodeRecord, sameJson } from '../../../json'
+import { sameJson } from '../../../json'
+import { bindingOf } from '../journal/binding'
 import { requireOperationLock } from '../../root'
-import { stateFailure } from '../../errors'
 import { InstallerError } from '../../../diagnostic/error'
-import { readChild, writeChild, type Dir } from '../../../state/files'
 import { readPreseed } from '../../../host/incus/preseed'
 import { sha256Of } from '../../../host/incus/recipe'
 import { opens, releases } from '../../../host/incus/spec'
 import { actionsOf } from '../../../host/incus/types'
-import { bindingOf } from '../journal/binding'
+import { readRecord, recordAt, type ReadSpec } from '../../../state/record'
 import { isAppendOnly, isHistoryConsistent } from '../../../journal/history'
-import { establishes } from './facts'
-import { incusSchema, type IncusRecord } from './types'
+import type { Dir } from '../../../state/files'
 import type { Deployment } from '../types'
 
 function invalid(): never {
@@ -90,12 +89,9 @@ function isConsistent(record: IncusRecord, deployment: Deployment): boolean {
   )
 }
 
-function parse(value: unknown, deployment: Deployment): IncusRecord {
+function accepted(value: unknown, deployment: Deployment): IncusRecord | null {
   const parsed = incusSchema.safeParse(value)
-  if (!parsed.success || !isConsistent(parsed.data, deployment)) {
-    return invalid()
-  }
-  return parsed.data
+  return parsed.success && isConsistent(parsed.data, deployment) ? parsed.data : null
 }
 
 /**
@@ -149,26 +145,23 @@ export function blank(deployment: Deployment): IncusRecord | null {
     : { version: AWS_RECORD_VERSION.incus, binding, authorizations: [], steps: [], baseline: null, identity: null }
 }
 
+function specOf(deployment: Deployment): ReadSpec<IncusRecord> {
+  return {
+    file: AWS_SPEC.state.incus,
+    limit: AWS_SPEC.limits.incus,
+    code: 'AWS_INCUS_STATE_INVALID',
+    owner: userId(),
+    parse: value => accepted(value, deployment),
+  }
+}
+
 /**
- * Lock-free so status can show evidence while an operation runs. An absent file
- * means no local evidence, never a pristine host. Any other failure fails
+ * Lock-free so status can show evidence while an operation runs. An absent
+ * file means no local evidence, never a pristine host. Any other failure fails
  * closed, because it does not establish that no host effects occurred.
  */
-export async function read(directory: Dir, deployment: Deployment): Promise<IncusRecord | null> {
-  try {
-    const snapshot = await readChild(directory, AWS_SPEC.state.incus, {
-      owner: userId(),
-      mode: 0o600,
-      minSize: 1,
-      maxSize: AWS_SPEC.limits.incus,
-    })
-    return parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(snapshot.bytes)) as unknown, deployment)
-  } catch (error: unknown) {
-    if (isErrorCode(error, 'ENOENT')) {
-      return null
-    }
-    return invalid()
-  }
+export function read(directory: Dir, deployment: Deployment): Promise<IncusRecord | null> {
+  return readRecord(directory, specOf(deployment))
 }
 
 /**
@@ -176,16 +169,10 @@ export async function read(directory: Dir, deployment: Deployment): Promise<Incu
  * lock held by this process. `directory` is the deployment's own directory.
  */
 export async function save(root: Dir, directory: Dir, deployment: Deployment, record: IncusRecord): Promise<void> {
-  await requireOperationLock(root)
-  const next = parse(record, deployment)
-  const current = (await read(directory, deployment)) ?? blank(deployment)
-  if (current === null) {
-    return invalid()
-  }
-  requireTransition(current, next)
-  try {
-    await writeChild(directory, AWS_SPEC.state.incus, encodeRecord(next, 'AWS_INCUS_STATE_INVALID', AWS_SPEC.limits.incus), 0o600)
-  } catch (error: unknown) {
-    throw stateFailure(error)
-  }
+  await recordAt(directory, {
+    ...specOf(deployment),
+    blank: blank(deployment),
+    check: requireTransition,
+    guard: () => requireOperationLock(root),
+  }).save(record)
 }

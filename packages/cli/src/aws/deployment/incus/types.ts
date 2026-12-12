@@ -63,4 +63,3 @@ export const incusSchema = z.strictObject({
 
 export type IncusRecord = z.infer<typeof incusSchema>
 export type IncusStep = IncusRecord['steps'][number]
-export type IncusAuthorization = IncusRecord['authorizations'][number]

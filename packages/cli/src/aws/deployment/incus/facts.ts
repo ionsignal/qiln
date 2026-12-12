@@ -26,10 +26,6 @@ export function stuck(record: IncusRecord | null): IncusStep[] {
   return journal.stuck(record?.steps ?? [])
 }
 
-export function returned(record: IncusRecord | null): IncusStep[] {
-  return journal.returned(record?.steps ?? [])
-}
-
 export function unsettled(record: IncusRecord | null): IncusStep[] {
   return journal.unsettled(record?.steps ?? [])
 }

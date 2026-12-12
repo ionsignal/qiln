@@ -1,14 +1,13 @@
 import { AWS_RECORD_VERSION, AWS_SPEC } from '../../spec'
 import { userId } from '../../host'
-import { isErrorCode } from '../../../guards'
-import { encodeRecord, sameJson } from '../../../json'
+import { sameJson } from '../../../json'
 import { requireOperationLock } from '../../root'
-import { stateFailure } from '../../errors'
 import { InstallerError } from '../../../diagnostic/error'
-import { readChild, writeChild, type Dir } from '../../../state/files'
 import { bindingOf } from '../journal/binding'
+import { readRecord, recordAt, type ReadSpec } from '../../../state/record'
 import { isAppendOnly, isHistoryConsistent } from '../../../journal/history'
 import { actionsOf, establishesPool, poolNameOf, zfsSchema, type ZfsRecord } from './types'
+import type { Dir } from '../../../state/files'
 import type { Deployment } from '../types'
 
 function invalid(): never {
@@ -85,12 +84,19 @@ function isConsistent(record: ZfsRecord, deployment: Deployment): boolean {
   )
 }
 
-function parse(value: unknown, deployment: Deployment): ZfsRecord {
+function accepted(value: unknown, deployment: Deployment): ZfsRecord | null {
   const parsed = zfsSchema.safeParse(value)
-  if (!parsed.success || !isConsistent(parsed.data, deployment)) {
-    return invalid()
+  return parsed.success && isConsistent(parsed.data, deployment) ? parsed.data : null
+}
+
+function specOf(deployment: Deployment): ReadSpec<ZfsRecord> {
+  return {
+    file: AWS_SPEC.state.zfs,
+    limit: AWS_SPEC.limits.zfs,
+    code: 'ZFS_STATE_INVALID',
+    owner: userId(),
+    parse: value => accepted(value, deployment),
   }
-  return parsed.data
 }
 
 /**
@@ -99,21 +105,8 @@ function parse(value: unknown, deployment: Deployment): ZfsRecord {
  * other failure fails closed, because it does not establish that no host
  * effects occurred.
  */
-export async function read(directory: Dir, deployment: Deployment): Promise<ZfsRecord | null> {
-  try {
-    const snapshot = await readChild(directory, AWS_SPEC.state.zfs, {
-      owner: userId(),
-      mode: 0o600,
-      minSize: 1,
-      maxSize: AWS_SPEC.limits.zfs,
-    })
-    return parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(snapshot.bytes)) as unknown, deployment)
-  } catch (error: unknown) {
-    if (isErrorCode(error, 'ENOENT')) {
-      return null
-    }
-    return invalid()
-  }
+export function read(directory: Dir, deployment: Deployment): Promise<ZfsRecord | null> {
+  return readRecord(directory, specOf(deployment))
 }
 
 /**
@@ -173,16 +166,10 @@ function requireTransition(before: ZfsRecord, after: ZfsRecord): void {
  * lock held by this process. `directory` is the deployment's own directory.
  */
 export async function save(root: Dir, directory: Dir, deployment: Deployment, record: ZfsRecord): Promise<void> {
-  await requireOperationLock(root)
-  const next = parse(record, deployment)
-  const current = (await read(directory, deployment)) ?? blank(deployment)
-  if (current === null) {
-    return invalid()
-  }
-  requireTransition(current, next)
-  try {
-    await writeChild(directory, AWS_SPEC.state.zfs, encodeRecord(next, 'ZFS_STATE_INVALID', AWS_SPEC.limits.zfs), 0o600)
-  } catch (error: unknown) {
-    throw stateFailure(error)
-  }
+  await recordAt(directory, {
+    ...specOf(deployment),
+    blank: blank(deployment),
+    check: requireTransition,
+    guard: () => requireOperationLock(root),
+  }).save(record)
 }

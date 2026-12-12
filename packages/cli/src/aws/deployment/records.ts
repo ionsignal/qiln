@@ -9,15 +9,15 @@ import { requireIntact, reserve } from './handoff/stage'
 import { deploymentSchema, type Deployment } from './types'
 import { notFound, type DeploymentSelector } from './volume/alias'
 import { userId } from '../host'
-import { stateFailure } from '../errors'
-import { encodeRecord } from '../../json'
 import { accept } from '../primitives'
+import { stateFailure } from '../errors'
 import { openAwsRoot, requireOperationLock } from '../root'
 import { sameIdentity } from '../auth/identity'
 import { requireStorageReleased } from './incus/facts'
 import { requirePoolReleased } from './zfs/facts'
 import { InstallerError } from '../../diagnostic/error'
-import { openChildDir, readChild, writeChild, type Dir } from '../../state/files'
+import { openChildDir, type Dir } from '../../state/files'
+import { readRecord, recordAt, type ReadSpec } from '../../state/record'
 import { isErrorCode, isOperationId } from '../../guards'
 import * as incus from './incus/records'
 import * as zfs from './zfs/records'
@@ -30,12 +30,35 @@ function ownership() {
   }
 }
 
-export function parse(value: unknown): Deployment {
+function accepted(value: unknown): Deployment | null {
   const record = accept(deploymentSchema, value)
-  if (record === null || !isConsistent(record)) {
-    return invalidDeployment()
+  return record !== null && isConsistent(record) ? record : null
+}
+
+export function parse(value: unknown): Deployment {
+  return accepted(value) ?? invalidDeployment()
+}
+
+function specOf(directory: Dir): ReadSpec<Deployment> {
+  return {
+    file: AWS_SPEC.state.deployment,
+    limit: AWS_SPEC.limits.record,
+    code: 'AWS_DEPLOYMENT_STATE_INVALID',
+    owner: userId(),
+    parse: value => {
+      const record = accepted(value)
+      return record?.id === basename(directory.path) ? record : null
+    },
   }
-  return record
+}
+
+function storeOf(root: Dir, directory: Dir) {
+  return recordAt(directory, {
+    ...specOf(directory),
+    blank: null,
+    check: requireTransition,
+    guard: () => requireOperationLock(root),
+  })
 }
 
 async function optional(open: () => Promise<Dir>, create: boolean): Promise<Dir | null> {
@@ -70,33 +93,7 @@ export async function directoryOf(root: Dir, id: string): Promise<Dir> {
 }
 
 async function load(directory: Dir): Promise<Deployment> {
-  try {
-    const snapshot = await readChild(directory, AWS_SPEC.state.deployment, {
-      owner: userId(),
-      mode: 0o600,
-      minSize: 1,
-      maxSize: AWS_SPEC.limits.record,
-    })
-    const record = parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(snapshot.bytes)) as unknown)
-    if (record.id !== basename(directory.path)) {
-      return invalidDeployment()
-    }
-    return record
-  } catch (error: unknown) {
-    if (error instanceof InstallerError) {
-      throw error
-    }
-    return invalidDeployment()
-  }
-}
-
-async function write(directory: Dir, record: Deployment): Promise<void> {
-  const bytes = encodeRecord(parse(record), 'AWS_DEPLOYMENT_STATE_INVALID', AWS_SPEC.limits.record)
-  try {
-    await writeChild(directory, AWS_SPEC.state.deployment, bytes, 0o600)
-  } catch (error: unknown) {
-    throw stateFailure(error)
-  }
+  return (await readRecord(directory, specOf(directory))) ?? invalidDeployment()
 }
 
 /**
@@ -187,8 +184,7 @@ export async function create(root: Dir, record: Deployment): Promise<void> {
   if (!directory || (await directory.list()).length !== 0) {
     return invalidDeployment()
   }
-  await write(directory, initial)
-  // Only a reservation: the volume has not been attached to the replacement yet.
+  await storeOf(root, directory).write(initial)
   if (volume.kind === 'reuse' && previous !== null) {
     await save(root, reserve(previous, initial.id))
   }
@@ -243,14 +239,12 @@ export async function selectLocal(selector: DeploymentSelector): Promise<{ root:
  * operation lock held by this process.
  */
 export async function save(root: Dir, updated: Deployment): Promise<void> {
-  await requireOperationLock(root)
   const next = parse(updated)
   const directory = await openDirectory(root, next.id)
   if (!directory) {
     return invalidDeployment()
   }
-  requireTransition(await load(directory), next)
-  await write(directory, next)
+  await storeOf(root, directory).save(next)
 }
 
 export async function list(root: Dir): Promise<Deployment[]> {
