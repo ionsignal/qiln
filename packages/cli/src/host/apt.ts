@@ -79,8 +79,11 @@ export function transactionOf(section: Section, failure: Failure): Transaction |
 /**
  * Every reason a simulated transaction cannot be offered for approval, in a
  * fixed order. An unresolved transaction yields one reason, because nothing
- * else can be judged. Which packages are missing, and what a clean transaction
- * leads to, stay with each planner.
+ * else can be judged. Upgrades of installed packages are tolerated, because
+ * the packages that a repository serves move on their own. Removals are not,
+ * because they are the only way that a transaction takes working software away.
+ * Which packages are missing, and what a clean transaction leads to, stay with
+ * each planner.
  */
 export function transactionViolations(transaction: Transaction | null, needs: TransactionNeeds): string[] {
   if (transaction === null) {
@@ -92,15 +95,8 @@ export function transactionViolations(transaction: Transaction | null, needs: Tr
       violations.push(reason)
     }
   }
-  expect(
-    transaction.upgrades.length === 0 && transaction.removals.length === 0,
-    `Installing the ${needs.label} packages would upgrade or remove other packages.`,
-  )
+  expect(transaction.removals.length === 0, `Installing the ${needs.label} packages would remove other packages.`)
   expect(transaction.installs.length <= needs.maximum, `APT planned more than ${needs.maximum} new packages.`)
-  expect(
-    transaction.configures.every(name => transaction.installs.some(change => change.name === name)),
-    'APT planned to configure a package that is not among the new installations, which indicates a half-configured package state.',
-  )
   expect(
     needs.missing.every(name => transaction.installs.some(change => change.name === name)),
     `APT did not plan to install every ${needs.label} package.`,

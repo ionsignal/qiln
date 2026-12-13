@@ -1,16 +1,16 @@
 # Initializes Incus from the approved preseed, which arrives as base64 with its
 # expected SHA-256, verified after decoding. Initialization merges into existing
 # state and is not atomic, so the script refuses before any effect unless Incus
-# is pristine (no server configuration, extra project, profile content, storage
-# pool, managed network, instance, image, TCP listener, or host route in the
-# bridge subnet) and the recorded ZFS pool is still imported with the approved
-# GUID, holding exactly its root, state dataset, an empty storage dataset, and
-# the artifacts dataset, with only the state dataset mounted at the state
-# directory. These repeat the planning checks just before the effect and cannot
-# exclude a concurrent administrator. GUIDs are decimal strings that awk could
-# compare as doubles, so identity comparisons use shell text tests or
-# concatenate an empty string to force a text comparison. Every Incus failure
-# exits 100, so it never reads as a refusal.
+# has no server configuration, storage pool, managed network, instance, image,
+# TCP listener, or host route in the bridge subnet, and the recorded ZFS pool is
+# still imported with the approved GUID, holding exactly its root, state
+# dataset, an empty storage dataset, and the artifacts dataset, with only the
+# state dataset mounted at the state directory. Projects and profiles are judged
+# by the planner from the Incus API. These checks repeat the planning checks
+# just before the effect and cannot exclude a concurrent administrator. GUIDs
+# are decimal strings that awk could compare as doubles, so identity comparisons
+# use shell text tests or concatenate an empty string to force a text
+# comparison. Every Incus failure exits 100, so it never reads as a refusal.
 LC_ALL=C
 export LC_ALL
 PATH=/usr/sbin:/usr/bin:/sbin:/bin:/opt/incus/bin
@@ -61,11 +61,6 @@ INCUS_CONF=$conf
 export INCUS_DIR INCUS_CONF
 unset INCUS_REMOTE INCUS_PROJECT INCUS_GLOBAL_CONF
 
-# The number of non-empty lines in a listing.
-rows() {
-  printf '%s\n' "$1" | awk 'NF > 0 { n++ } END { print n + 0 }'
-}
-
 # Every listing is captured first, so a failed command is never mistaken for an
 # empty result.
 systemctl is-active --quiet incus.socket || systemctl is-active --quiet incus.service || exit 23
@@ -73,10 +68,6 @@ server=$(incus --force-local query /1.0) || exit 27
 config=$(incus --force-local config show) || exit 27
 test "$config" = 'config: {}' || exit 29
 printf '%s\n' "$server" | grep -q '"storage_zfs_export"' || exit 30
-projects=$(incus --force-local project list --format csv) || exit 27
-profiles=$(incus --force-local --project default profile list --format csv) || exit 27
-devices=$(incus --force-local --project default profile device list default) || exit 27
-test "$(rows "$projects")" -eq 1 && test "$(rows "$profiles")" -eq 1 && test -z "$devices" || exit 31
 pools=$(incus --force-local --project default storage list --format csv) || exit 27
 test -z "$pools" || exit 24
 networks=$(incus --force-local --project default network list --format csv) || exit 27
