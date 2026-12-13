@@ -67,8 +67,8 @@ export const RELEASES: Readonly<Record<TargetId, Release>> = Object.freeze({
     artifact: Object.freeze({
       url: artifactUrl('linux-x64'),
       format: 'zip',
-      bytes: 74874980,
-      sha256: '707a900fde102f486d92e79f979493c747f475b9e2b94f2a42687d5d95129fb7',
+      bytes: 80177285,
+      sha256: '9308a3d27aa5f34985ed59ff79bfd29b5378d407eee9d507f86e8f8da5a17919',
     }),
     executable: 'bin/aws',
     roots: Object.freeze(['aws-cli', 'bin']),
@@ -105,8 +105,8 @@ export const RELEASES: Readonly<Record<TargetId, Release>> = Object.freeze({
     artifact: Object.freeze({
       url: artifactUrl('darwin-universal'),
       format: 'pkg',
-      bytes: 61120704,
-      sha256: 'a6d419ec5ce460101499246c9ee8a8a6020e43b7cf6355a388274f5127f2e99f',
+      bytes: 66195473,
+      sha256: 'b71cb83e77382ae06700840a2ee647550637d437e0b42a72ddb2c4769000d20a',
     }),
     executable: 'aws-cli/aws',
     roots: Object.freeze(['aws-cli']),
