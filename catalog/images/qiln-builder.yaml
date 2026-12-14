@@ -36,21 +36,35 @@ packages:
         - vim
         - git
         - rsync
+        - bash-completion
+        - eza
+        - jq
+        - file
+        # Compression and extraction tools.
         - tar
         - gzip
         - bzip2
         - unzip
         - zstd
         - xz-utils
-        # Rootfs and image-construction dependencies.
+        # Rootfs construction and archive signature verification.
         - debootstrap
+        - dirmngr
+        - gpgv
         - squashfs-tools
         - squashfuse
-        # Distrobuilder is installed from Snap on first boot.
-        - snapd
       action: install
 
+    # Install Distrobuilder at image construction time without pulling in
+    # optional VM and Windows image tooling.
+    - packages:
+        - distrobuilder
+      action: install
+      flags:
+        - --no-install-recommends
+
   repositories:
+    # Standard Ubuntu repositories.
     - name: sources.list
       url: |-
         deb https://archive.ubuntu.com/ubuntu {{ image.release }} main restricted universe multiverse
@@ -68,54 +82,33 @@ actions:
 
       # This is general builder output, distinct from the instance-local
       # seed-workspace mount used to edit future capsule branch baselines.
-      mkdir -p /workspace
+      install -d -o root -g root -m 0755 /workspace
 
-      DAGGER_VERSION='1.0.0-beta.13'
-      DAGGER_ARCHIVE="dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz"
-      DAGGER_RELEASE_URL="https://dl.dagger.io/dagger/releases/${DAGGER_VERSION}"
+  # Validate the installed toolchain before packaging the reusable image.
+  - trigger: post-files
+    action: |-
+      #!/bin/sh
+      set -eux
 
-      dagger_tmpdir="$(mktemp -d)"
-      trap 'rm -rf -- "${dagger_tmpdir}"' 0
-      trap 'exit 1' HUP INT TERM
+      # Report the packaged version without starting a nested Distrobuilder
+      # process inside the build chroot.
+      dpkg-query -W distrobuilder
+      test "$(dpkg-query -W -f='${Status}' distrobuilder)" = 'install ok installed'
 
-      curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
-        "${DAGGER_RELEASE_URL}/${DAGGER_ARCHIVE}" \
-        --output "${dagger_tmpdir}/${DAGGER_ARCHIVE}"
+      for tool in distrobuilder debootstrap mksquashfs unsquashfs squashfuse \
+        gpg gpgv dirmngr rsync tar gzip bzip2 unzip zstd xz; do
+        command -v "${tool}"
+      done
 
-      # Match the upstream installer's checksum source while selecting exactly
-      # one checksum for the pinned archive before extraction.
-      curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
-        "${DAGGER_RELEASE_URL}/checksums.txt" \
-        --output "${dagger_tmpdir}/checksums.txt"
+      # Both Ubuntu releases used by the Qiln image catalog must be supported.
+      test -r /usr/share/debootstrap/scripts/noble
+      test -r /usr/share/debootstrap/scripts/resolute
+      test "$(stat --format='%u:%g:%a' /workspace)" = '0:0:755'
 
-      (
-        cd "${dagger_tmpdir}"
-
-        awk -v archive="${DAGGER_ARCHIVE}" '
-          $2 == archive || $2 == "*" archive {
-            if (length($1) != 64 || $1 ~ /[^0-9a-fA-F]/) {
-              invalid = 1
-            }
-            print $1 "  " archive
-            matches++
-          }
-          END {
-            if (matches != 1 || invalid) {
-              exit 1
-            }
-          }
-        ' checksums.txt > dagger.sha256
-
-        sha256sum --check --strict dagger.sha256
-        tar --no-same-owner -xzf "${DAGGER_ARCHIVE}" dagger
-      )
-
-      install -d -m 0755 /usr/local/bin
-      install -o root -g root -m 0755 "${dagger_tmpdir}/dagger" /usr/local/bin/dagger
-      /usr/local/bin/dagger version --quiet
-
-      rm -rf -- "${dagger_tmpdir}"
-      trap - 0 HUP INT TERM
+      # Leave a genuinely empty machine ID so each builder instance generates
+      # its own identity without inheriting one from the build environment.
+      truncate -s 0 /etc/machine-id
+      test ! -s /etc/machine-id
 
 files:
   # Incus/cloud-init image templates.
@@ -129,16 +122,15 @@ files:
     generator: cloud-init
 
   # Prevent derived builder instances from sharing machine identity.
-  - path: /etc/machine-id
-    generator: dump
-    content: ''
-
   - path: /var/lib/dbus/machine-id
     generator: remove
 
   # Builder networking remains profile-independent and uses the Incus NIC.
   - path: /etc/netplan/10-incus.yaml
     generator: dump
+    uid: 0
+    gid: 0
+    mode: '0600'
     content: |-
       network:
         version: 2
@@ -146,14 +138,3 @@ files:
           eth0:
             dhcp4: true
             dhcp-identifier: mac
-
-  # Distrobuilder remains a first-boot installation because it is distributed
-  # as a classic Snap rather than an APT package.
-  - path: /var/lib/cloud/scripts/per-instance/qiln-install-distrobuilder
-    generator: dump
-    mode: '0755'
-    content: |-
-      #!/bin/sh
-      set -eu
-
-      snap install distrobuilder --classic
