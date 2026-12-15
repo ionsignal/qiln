@@ -2,7 +2,7 @@ schema_version: 1
 name: comfyui-capsule
 display_name: AI Workflow Capsule (ComfyUI)
 description: ComfyUI capsule with versioned app and data storage, fresh branch outputs, and a read-only shared model vault.
-image_alias: qiln-noble-python-node
+image_alias: qiln-resolute-python-node
 
 provisioning:
   volumes:

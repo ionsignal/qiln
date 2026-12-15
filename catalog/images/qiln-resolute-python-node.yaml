@@ -1,0 +1,855 @@
+# Qiln's application-independent capsule runtime.
+#
+# Reference seed construction and capsule execution use the same immutable
+# image fingerprint, so application environments are built against the system
+# libraries and language runtimes that will subsequently execute them.
+#
+# Application source, virtual environments, and application dependencies
+# belong to seed volumes. Workspace topology, application services, and
+# accelerator requirements belong to Blueprints. Host placement and GPU
+# driver integration remain outside the image.
+image:
+  distribution: ubuntu
+  release: resolute
+  architecture: amd64
+  description: 'Qiln Capsule Runtime Image (Python 3.13 / Node.js 22)'
+
+source:
+  downloader: debootstrap
+  url: https://archive.ubuntu.com/ubuntu
+  keyserver: keyserver.ubuntu.com
+  keys:
+    - 0xF6ECB3762474EDA9D21B7022871920D1991BC93C # Ubuntu Archive Automatic Signing Key (2018)
+
+packages:
+  manager: apt
+  update: true
+  cleanup: true
+  sets:
+    - packages:
+        # Repository bootstrap dependencies must be available before APT
+        # reads the Deadsnakes and NodeSource repository metadata.
+        - ca-certificates
+        - curl
+        - gnupg
+      action: install
+      early: true
+
+    - packages:
+        # Container initialization, networking, and Incus provisioning.
+        - systemd
+        - systemd-sysv
+        - systemd-resolved
+        - netplan.io
+        - iproute2
+        - util-linux
+        - locales
+        - tzdata
+        - cloud-init
+        - unattended-upgrades
+        - openssh-server
+
+        # Interactive development and general filesystem utilities.
+        - git
+        - vim
+        - wget
+        - rsync
+        - bash-completion
+        - eza
+        - jq
+        - file
+        - less
+        - ripgrep
+
+        # Native development tools remain available inside editable capsules.
+        # Installing a published seed does not require these tools to run.
+        - build-essential
+        - cmake
+        - pkg-config
+        - ninja-build
+
+        # Compression and extraction utilities.
+        - tar
+        - gzip
+        - bzip2
+        - unzip
+        - zstd
+        - xz-utils
+
+        # General media and native runtime dependencies. Accelerator drivers
+        # are supplied by the host, and application-specific CUDA libraries
+        # belong to the seed.
+        - libgl1
+        - libglx-mesa0
+        - libglib2.0-0t64
+        - libgomp1
+        - ffmpeg
+
+        # The application interpreter is independent of Ubuntu's system
+        # Python. Never replace /usr/bin/python3 or redirect it through
+        # update-alternatives.
+        - python3.13
+        - python3.13-dev
+        - python3.13-venv
+      flags:
+        - --no-install-recommends
+
+        # NodeSource supplies Node.js and its initial npm installation.
+        - nodejs
+      action: install
+
+  repositories:
+    # Standard Ubuntu repositories.
+    - name: sources.list
+      url: |-
+        deb https://archive.ubuntu.com/ubuntu {{ image.release }} main restricted universe multiverse
+        deb https://archive.ubuntu.com/ubuntu {{ image.release }}-updates main restricted universe multiverse
+        deb https://security.ubuntu.com/ubuntu {{ image.release }}-security main restricted universe multiverse
+
+    # Deadsnakes supplies the application Python interpreter without replacing
+    # the system interpreter that Ubuntu and cloud-init depend on.
+    - name: deadsnakes.list
+      url: |-
+        deb [arch=amd64 signed-by=/etc/apt/keyrings/deadsnakes.gpg] https://ppa.launchpadcontent.net/deadsnakes/ppa/ubuntu {{ image.release }} main
+
+    # NodeSource Node.js v22 repository.
+    - name: nodesource.list
+      url: |-
+        deb [arch=amd64 signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main
+
+actions:
+  # Bootstrap isolated repository keyrings before package installation.
+  # A signing-key rotation requires review rather than silently extending
+  # the set of publishers that the image trusts.
+  - trigger: post-unpack
+    action: |-
+      #!/bin/sh
+      set -eux
+
+      install -d -o root -g root -m 0755 /etc/apt/keyrings
+      install -d -o root -g root -m 0755 /etc/apt/preferences.d
+
+      work="$(mktemp -d /tmp/qiln-keyrings.XXXXXX)"
+      trap 'rm -rf -- "$work"' EXIT
+
+      export GNUPGHOME="${work}/gnupg"
+      install -d -o root -g root -m 0700 "${GNUPGHOME}"
+
+      install_keyring() {
+        name=$1
+        url=$2
+        fingerprint=$3
+
+        curl --disable --fail --show-error --silent --location \
+          --proto '=https' --proto-redir '=https' --tlsv1.2 \
+          --connect-timeout 15 --max-time 60 --max-filesize 1048576 \
+          --output "${work}/${name}.asc" "${url}"
+
+        gpg --no-options --batch --no-tty \
+          --dearmor --output "${work}/${name}.gpg" \
+          "${work}/${name}.asc"
+
+        test -s "${work}/${name}.gpg"
+
+        gpg --no-options --batch --no-tty \
+          --with-colons --with-fingerprint \
+          --show-keys "${work}/${name}.gpg" \
+          > "${work}/${name}.keys"
+
+        # Require exactly one primary public key with the reviewed
+        # fingerprint. A matching key alongside another primary key must
+        # not authorize that additional publisher.
+        if ! awk -F: -v expected="${fingerprint}" '
+          $1 == "pub" {
+            count++
+            primary = 1
+            next
+          }
+          $1 == "sec" || $1 == "ssb" {
+            invalid = 1
+            next
+          }
+          $1 == "sub" {
+            primary = 0
+            next
+          }
+          $1 == "fpr" && primary {
+            fingerprint = $10
+            primary = 0
+          }
+          END {
+            exit (invalid || count != 1 || fingerprint != expected)
+          }
+        ' "${work}/${name}.keys"; then
+          echo "Unexpected signing key for ${name}." >&2
+          exit 1
+        fi
+
+        install -o root -g root -m 0644 \
+          "${work}/${name}.gpg" "/etc/apt/keyrings/${name}.gpg"
+      }
+
+      install_keyring \
+        nodesource \
+        'https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key' \
+        '6F71F525282841EEDAF851B42F59B5F99B1BE0B4'
+
+      install_keyring \
+        deadsnakes \
+        'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF23C5A6CF475977595C89F51BA6932366A755776' \
+        'F23C5A6CF475977595C89F51BA6932366A755776'
+
+      # The preference must exist before APT selects the initial Node.js
+      # package. A files-section generator would run too late.
+      cat > /etc/apt/preferences.d/nodejs <<'EOF'
+      Package: nodejs
+      Pin: origin deb.nodesource.com
+      Pin-Priority: 600
+      EOF
+
+      chmod 0644 /etc/apt/preferences.d/nodejs
+
+      # A partial repository refresh must not silently produce an image
+      # from incomplete package indexes.
+      printf '%s\n' 'APT::Update::Error-Mode "any";' \
+        > /etc/apt/apt.conf.d/99-qiln-build
+
+      chmod 0644 /etc/apt/apt.conf.d/99-qiln-build
+
+  # Establish the language runtime, development identity, and interactive
+  # environment. No application checkout or virtual environment is created.
+  - trigger: post-packages
+    action: |-
+      #!/bin/sh
+      set -eux
+
+      rm -f /etc/apt/apt.conf.d/99-qiln-build
+
+      locale-gen en_US.UTF-8
+      update-locale LANG=en_US.UTF-8
+
+      # Seed volumes and Blueprint-provisioned files rely on this numeric
+      # identity. A collision is a build failure, not an invitation to select
+      # another UID or GID.
+      groupadd -g 1000 qiln
+      useradd -u 1000 -g 1000 -m -s /bin/bash -d /home/qiln qiln
+
+      cat >> /home/qiln/.bashrc <<'EOF'
+
+      # Qiln interactive shell conveniences.
+      if [[ $- == *i* ]]; then
+        if [[ -z ${BASH_COMPLETION_VERSINFO:-} ]] && [[ -r /usr/share/bash-completion/bash_completion ]]; then
+          . /usr/share/bash-completion/bash_completion
+        fi
+        alias ll='eza -lah --group-directories-first'
+        alias lt='eza -lah --sort=modified --group-directories-first'
+      fi
+      EOF
+
+      chown qiln:qiln /home/qiln/.bashrc
+
+      # The static runtime inventory is generated after the remaining image
+      # files have been installed and the runtime has been validated.
+      install -d -o root -g root -m 0755 /etc/qiln
+
+      # The repository selects the Node.js release within the supported major
+      # version. npm is pinned independently, matching Qiln's tooling baseline.
+      node_version="$(/usr/bin/node -p 'process.versions.node')"
+
+      dpkg --compare-versions "${node_version}" ge 22.22.2
+      dpkg --compare-versions "${node_version}" lt 23.0.0
+
+      # Keep npm's installation cache and logs out of the reusable image.
+      npm_home="$(mktemp -d /tmp/qiln-npm.XXXXXX)"
+      trap 'rm -rf -- "$npm_home"' EXIT
+
+      env -i \
+        HOME="${npm_home}" \
+        PATH=/usr/local/bin:/usr/bin:/bin \
+        LANG=C.UTF-8 \
+        npm_config_cache="${npm_home}/cache" \
+        npm_config_update_notifier=false \
+        /usr/bin/npm install --global --prefix /usr \
+          --no-audit --no-fund --ignore-scripts \
+          npm@12.2.2
+
+      test "$(env -i HOME="${npm_home}" PATH=/usr/bin:/bin /usr/bin/npm --version)" = '12.2.2'
+
+      # Package installation may have generated SSH host keys. They identify
+      # the build environment, not any future capsule instance.
+      rm -f /etc/ssh/ssh_host_*
+
+      # The capsule's authorized-key file is a root-owned availability
+      # substrate. SSH grants, access fences, ticket redemption, and relay
+      # closure remain the authorization authority.
+      install -d -o root -g qiln -m 0710 /etc/ssh/qiln
+      install -o root -g qiln -m 0640 /dev/null /etc/ssh/qiln/authorized_keys
+
+  # Validate the packaged environment before producing the reusable image.
+  # These checks require neither a GPU nor application-specific dependencies.
+  - trigger: post-files
+    action: |-
+      #!/bin/sh
+      set -eux
+
+      work="$(mktemp -d /tmp/qiln-validation.XXXXXX)"
+
+      cleanup() {
+        rm -f /etc/ssh/ssh_host_*
+        rm -rf -- "${work}"
+      }
+
+      trap cleanup EXIT
+
+      # Confirm the release independently of the requested image metadata.
+      . /etc/os-release
+
+      test "${ID}" = ubuntu
+      test "${VERSION_ID}" = '26.04'
+      test "${VERSION_CODENAME}" = resolute
+      test "$(dpkg --print-architecture)" = amd64
+
+      # The reference environment must not silently acquire packages built
+      # for a newer CPU baseline merely because the builder supports it.
+      dpkg-query -W \
+        -f='${db:Status-Status}\t${Package}\t${Architecture-Variant}\n' \
+        > "${work}/architectures"
+
+      awk -F '\t' '
+        $1 == "installed" && $3 == "amd64v3" {
+          print "Unexpected amd64v3 package: " $2
+          invalid = 1
+        }
+        END {
+          exit invalid
+        }
+      ' "${work}/architectures"
+
+      test "$(LC_ALL=en_US.UTF-8 locale charmap)" = UTF-8
+
+      # The runtime account is deliberately not an administrator.
+      test "$(id -u qiln)" = 1000
+      test "$(id -g qiln)" = 1000
+      test "$(id -gn qiln)" = qiln
+      test "$(id -G qiln)" = 1000
+      test "$(stat --format='%u:%g' /home/qiln)" = '1000:1000'
+      test "$(stat --format='%u:%g' /home/qiln/.bashrc)" = '1000:1000'
+
+      /bin/bash -n /home/qiln/.bashrc
+
+      # Verify the tools used by capsule provisioning, interactive
+      # development, source maintenance, and native extension construction.
+      for tool in systemctl cloud-init netplan ip mount mountpoint findmnt \
+        ssh ssh-keygen sshd git vim curl wget rsync eza jq file less rg \
+        gcc g++ make cmake pkg-config ninja tar gzip bzip2 unzip zstd xz \
+        ffmpeg ffprobe python3 python3.13 node npm; do
+        command -v "${tool}"
+      done
+
+      test -r /usr/share/bash-completion/bash_completion
+
+      ffmpeg -version >/dev/null
+      ffprobe -version >/dev/null
+
+      # Ubuntu's system interpreter must remain independent of the Python
+      # interpreter selected for application environments.
+      /usr/bin/python3 -I -B -c \
+        'import sys; sys.exit(0 if sys.version_info[:2] == (3, 14) else 1)'
+
+      # Validate the application environment as the account that will
+      # actually use it. The temporary virtual environment is constructed
+      # without contacting a Python package index.
+      #
+      # The resulting inventory describes the packaged runtime only. It is
+      # diagnostic metadata, not provenance or compatibility authority. The
+      # immutable image fingerprint belongs to the external artifact manifest.
+      runuser -u qiln -- env -i \
+        HOME=/home/qiln \
+        USER=qiln \
+        LOGNAME=qiln \
+        PATH=/usr/local/bin:/usr/bin:/bin \
+        LANG=en_US.UTF-8 \
+        PIP_NO_INDEX=1 \
+        PIP_DISABLE_PIP_VERSION_CHECK=1 \
+        npm_config_update_notifier=false \
+        /usr/bin/python3.13 -I -B - > "${work}/runtime.json" <<'PY'
+      import bz2
+      import ctypes
+      import json
+      import lzma
+      import os
+      import platform
+      import pwd
+      import sqlite3
+      import ssl
+      import subprocess
+      import sys
+      import sysconfig
+      import tempfile
+      import venv
+      import zlib
+      from pathlib import Path
+
+
+      def require(condition, message):
+          if not condition:
+              raise RuntimeError(message)
+
+
+      def output(*arguments):
+          return subprocess.check_output(arguments, text=True).strip()
+
+
+      account = pwd.getpwuid(os.getuid())
+
+      require(account.pw_name == 'qiln', 'Unexpected runtime username')
+      require(account.pw_uid == 1000, 'Unexpected runtime UID')
+      require(account.pw_gid == 1000, 'Unexpected runtime GID')
+      require(account.pw_dir == '/home/qiln', 'Unexpected runtime home')
+      require(account.pw_shell == '/bin/bash', 'Unexpected runtime shell')
+
+      require(sys.version_info[:2] == (3, 13), 'Python 3.13 is required')
+      require(sys.executable == '/usr/bin/python3.13', 'Unexpected Python executable')
+      require(not sysconfig.get_config_var('Py_GIL_DISABLED'), 'A GIL-enabled Python build is required')
+
+      python_abi = sysconfig.get_config_var('SOABI')
+      require(python_abi, 'Python did not report its ABI')
+
+      include = Path(sysconfig.get_path('include'))
+      require((include / 'Python.h').is_file(), 'Python development headers are missing')
+
+      # Loading these shared libraries requires no display server or GPU.
+      for library in ('libGL.so.1', 'libGLX.so.0', 'libglib-2.0.so.0', 'libgomp.so.1'):
+          ctypes.CDLL(library)
+
+      with tempfile.TemporaryDirectory(prefix='.qiln-runtime-', dir=account.pw_dir) as temporary:
+          directory = Path(temporary)
+          environment = directory / 'venv'
+
+          venv.EnvBuilder(with_pip=True, symlinks=True).create(environment)
+
+          interpreter = environment / 'bin' / 'python'
+
+          require(interpreter.is_file(), 'Virtual environment interpreter is missing')
+          require(
+              output(str(interpreter), '-I', '-c', 'import sys; print(sys.prefix)') == str(environment),
+              'The virtual environment does not use its own installation prefix',
+          )
+
+          pip_version = output(str(interpreter), '-I', '-m', 'pip', '--version')
+          require(pip_version.startswith('pip '), 'Virtual environment pip is unavailable')
+
+          # Keep the unprivileged npm validation cache out of the account's
+          # permanent home directory.
+          os.environ['npm_config_cache'] = str(directory / 'npm-cache')
+
+          node_version = output('/usr/bin/node', '-p', 'process.versions.node')
+          node_abi = output('/usr/bin/node', '-p', 'process.versions.modules')
+          npm_version = output('/usr/bin/npm', '--version')
+
+          version = tuple(int(part) for part in node_version.split('.'))
+
+          require((22, 22, 2) <= version < (23, 0, 0), 'Unsupported Node.js version')
+          require(node_abi.isdigit(), 'Node.js did not report its module ABI')
+          require(npm_version == '12.2.2', 'Unexpected npm version')
+
+      release = platform.freedesktop_os_release()
+      glibc = os.confstr('CS_GNU_LIBC_VERSION')
+
+      require(glibc and glibc.startswith('glibc '), 'The glibc version is unavailable')
+
+      inventory = {
+          'imageFamily': 'qiln-resolute-python-node',
+          'distribution': {
+              'id': release['ID'],
+              'version': release['VERSION_ID'],
+              'codename': release['VERSION_CODENAME'],
+              'architecture': output('dpkg', '--print-architecture'),
+          },
+          'python': {
+              'version': platform.python_version(),
+              'executable': sys.executable,
+              'abi': python_abi,
+          },
+          'node': {
+              'version': node_version,
+              'moduleAbi': node_abi,
+              'npmVersion': npm_version,
+          },
+          'glibc': glibc.split(' ', 1)[1],
+          'user': {
+              'name': account.pw_name,
+              'uid': account.pw_uid,
+              'gid': account.pw_gid,
+          },
+      }
+
+      print(json.dumps(inventory, indent=2))
+      PY
+
+      jq -e '
+        .imageFamily == "qiln-resolute-python-node" and
+        .distribution.id == "ubuntu" and
+        .distribution.version == "26.04" and
+        .distribution.codename == "resolute" and
+        .distribution.architecture == "amd64" and
+        .python.executable == "/usr/bin/python3.13" and
+        .node.npmVersion == "12.2.2" and
+        .user.name == "qiln" and
+        .user.uid == 1000 and
+        .user.gid == 1000
+      ' "${work}/runtime.json" >/dev/null
+
+      install -o root -g root -m 0644 \
+        "${work}/runtime.json" /etc/qiln/runtime.json
+
+      test "$(stat --format='%u:%g:%a' /etc/qiln/runtime.json)" = '0:0:644'
+
+      # Include the observed runtime versions in the image build output.
+      cat /etc/qiln/runtime.json
+
+      # Confirm that the runtime user can read the synchronized authorized
+      # keys but cannot modify the file or replace it through its directory.
+      test "$(stat --format='%u:%g:%a' /etc/ssh/qiln)" = '0:1000:710'
+      test "$(stat --format='%u:%g:%a' /etc/ssh/qiln/authorized_keys)" = '0:1000:640'
+      test ! -s /etc/ssh/qiln/authorized_keys
+
+      runuser -u qiln -- /usr/bin/test -r /etc/ssh/qiln/authorized_keys
+
+      if runuser -u qiln -- /usr/bin/test -w /etc/ssh/qiln/authorized_keys; then
+        echo 'The runtime user must not be able to modify authorized_keys.' >&2
+        exit 1
+      fi
+
+      if runuser -u qiln -- /usr/bin/test -w /etc/ssh/qiln; then
+        echo 'The runtime user must not be able to replace authorized_keys.' >&2
+        exit 1
+      fi
+
+      # Validate the packaged host-key generation dependency before relying
+      # on it at runtime.
+      test -f /usr/lib/systemd/system/sshd-keygen.service
+
+      grep -Eq '^[[:space:]]*ExecStart=.*ssh-keygen[[:space:]]+-A([[:space:]]|$)' \
+        /usr/lib/systemd/system/sshd-keygen.service
+
+      /bin/sh -n /usr/local/sbin/qiln-sshd-bootstrap
+
+      # Temporary host keys allow complete sshd validation inside the build
+      # chroot. They are removed before the image is packaged.
+      ssh-keygen -A
+
+      /usr/local/sbin/qiln-sshd-bootstrap
+
+      /usr/sbin/sshd -T -f /etc/ssh/sshd_config > "${work}/sshd-effective"
+
+      # Validate the effective configuration, not merely the contents of the
+      # drop-in. OpenSSH can accept a syntax-valid directive without making
+      # it effective when an earlier configuration already selected a value.
+      for setting in \
+        'passwordauthentication no' \
+        'kbdinteractiveauthentication no' \
+        'permitemptypasswords no' \
+        'permitrootlogin no' \
+        'pubkeyauthentication yes' \
+        'authenticationmethods publickey' \
+        'authorizedkeysfile /etc/ssh/qiln/authorized_keys' \
+        'strictmodes yes' \
+        'hostbasedauthentication no' \
+        'ignorerhosts yes' \
+        'permituserenvironment no' \
+        'allowagentforwarding no' \
+        'allowtcpforwarding no' \
+        'gatewayports no' \
+        'permittunnel no' \
+        'x11forwarding no' \
+        'usedns no' \
+        'maxauthtries 3' \
+        'allowusers qiln'; do
+        if ! grep -Fqx "${setting}" "${work}/sshd-effective"; then
+          echo "The effective SSH configuration does not contain: ${setting}" >&2
+          exit 1
+        fi
+      done
+
+      # AllowUsers is cumulative, unlike most sshd directives.
+      test "$(grep -c '^allowusers ' "${work}/sshd-effective")" -eq 1
+
+      rm -f /etc/ssh/ssh_host_*
+      rmdir /run/sshd
+
+      # Start the daemon explicitly during boot. Qiln needs a predictable
+      # initialization failure rather than a failure on the first connection.
+      systemctl disable ssh.socket
+      rm -f /etc/systemd/system/ssh.service.d/00-socket.conf
+      rm -f /etc/systemd/system/ssh.socket.d/addresses.conf
+      systemctl mask ssh.socket
+
+      # systemd's separate SSH generator can create additional socket-
+      # activated endpoints independently of the packaged ssh.socket unit.
+      # The capsule uses only the explicitly started SSH daemon.
+      install -d -o root -g root -m 0755 /etc/systemd/system-generators
+      ln -sfn /dev/null /etc/systemd/system-generators/systemd-ssh-generator
+
+      systemctl enable ssh.service
+      systemctl enable systemd-networkd.service
+      systemctl enable systemd-resolved.service
+
+      systemctl is-enabled --quiet ssh.service
+      systemctl is-enabled --quiet systemd-networkd.service
+      systemctl is-enabled --quiet systemd-resolved.service
+
+      test "$(readlink /etc/systemd/system/ssh.socket)" = /dev/null
+      test "$(readlink /etc/systemd/system-generators/systemd-ssh-generator)" = /dev/null
+
+      test "$(stat --format='%u:%g:%a' /etc/netplan/10-incus.yaml)" = '0:0:600'
+
+      # Distrobuilder supplies its own resolver through a temporary bind
+      # mount. The packaged image must use the resolver populated by its
+      # own DHCP configuration, never a builder-specific nameserver.
+      if [ ! -L /etc/resolv.conf ] && findmnt --kernel --mountpoint /etc/resolv.conf >/dev/null; then
+        umount /etc/resolv.conf
+      fi
+
+      ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+
+      test "$(readlink /etc/resolv.conf)" = '../run/systemd/resolve/stub-resolv.conf'
+
+      # No reusable machine identity, random seed, or SSH host identity
+      # may survive the image construction environment.
+      rm -f /var/lib/systemd/random-seed
+
+      truncate -s 0 /etc/machine-id
+
+      test -f /etc/machine-id
+      test ! -s /etc/machine-id
+      test ! -e /var/lib/dbus/machine-id
+      test ! -L /var/lib/dbus/machine-id
+      test ! -s /etc/ssh/qiln/authorized_keys
+
+      for key in /etc/ssh/ssh_host_*; do
+        if [ -e "${key}" ] || [ -L "${key}" ]; then
+          echo 'An SSH host identity remains in the reusable image.' >&2
+          exit 1
+        fi
+      done
+
+files:
+  # Incus/cloud-init image templates.
+  - name: meta-data
+    generator: cloud-init
+  - name: network-config
+    generator: cloud-init
+  - name: user-data
+    generator: cloud-init
+  - name: vendor-data
+    generator: cloud-init
+
+  # Prevent cloned containers from sharing the build environment's D-Bus
+  # machine identity. /etc/machine-id is truncated during post-files.
+  - path: /var/lib/dbus/machine-id
+    generator: remove
+
+  # Avoid retaining the Distrobuilder container hostname before cloud-init
+  # applies the concrete Incus instance hostname.
+  - path: /etc/hostname
+    generator: dump
+    uid: 0
+    gid: 0
+    mode: '0644'
+    content: |-
+      localhost
+
+  # Cloud-init remains available for Incus NoCloud metadata and Worker
+  # provisioning. The image already owns the runtime account, the packaged
+  # key-generation service owns SSH host identity, and Worker synchronizes
+  # the branch-local authorized-key file.
+  - path: /etc/cloud/cloud.cfg.d/99-qiln-capsule.cfg
+    generator: dump
+    uid: 0
+    gid: 0
+    mode: '0644'
+    content: |-
+      users: []
+      disable_root: true
+      allow_public_ssh_keys: false
+      ssh_pwauth: false
+      ssh_deletekeys: false
+      ssh_genkeytypes: []
+      ssh_quiet_keygen: true
+      ssh_publish_hostkeys:
+        enabled: false
+      ssh:
+        emit_keys_to_console: false
+      package_update: false
+      package_upgrade: false
+      package_reboot_if_required: false
+
+  # Networking remains independent of the installation's bridge subnet,
+  # gateway address, and capsule placement.
+  - path: /etc/netplan/10-incus.yaml
+    generator: dump
+    uid: 0
+    gid: 0
+    mode: '0600'
+    content: |-
+      network:
+        version: 2
+        ethernets:
+          eth0:
+            dhcp4: true
+            dhcp-identifier: mac
+
+  # The branch-local authorized-key file is a defense-in-depth availability
+  # substrate. Host authorization does not depend on synchronization status.
+  - path: /etc/ssh/sshd_config.d/60-qiln.conf
+    generator: dump
+    uid: 0
+    gid: 0
+    mode: '0644'
+    content: |-
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitEmptyPasswords no
+      PermitRootLogin no
+
+      PubkeyAuthentication yes
+      AuthenticationMethods publickey
+      AuthorizedKeysFile /etc/ssh/qiln/authorized_keys
+      StrictModes yes
+
+      HostbasedAuthentication no
+      IgnoreRhosts yes
+      PermitUserEnvironment no
+      AllowAgentForwarding no
+      AllowTcpForwarding no
+      GatewayPorts no
+      PermitTunnel no
+      X11Forwarding no
+      UseDNS no
+      MaxAuthTries 3
+
+      # Gateway-only branch SSH ingress is enforced by the shared Incus
+      # network ACL that the installer binds to every capsule NIC, so the
+      # image carries no gateway address.
+      AllowUsers qiln
+
+  # An existing zero-byte machine-id does not satisfy ConditionFirstBoot.
+  # Run the packaged ssh-keygen -A service on each boot instead. It generates
+  # absent host keys without replacing existing instance identities.
+  #
+  # An empty condition assignment clears the whole inherited condition list,
+  # so restore the filesystem safeguards explicitly as assertions. An unsafe
+  # or unwritable SSH directory must fail startup rather than silently skip it.
+  - path: /etc/systemd/system/sshd-keygen.service.d/qiln.conf
+    generator: dump
+    uid: 0
+    gid: 0
+    mode: '0644'
+    content: |-
+      [Unit]
+      ConditionFirstBoot=
+      AssertPathIsDirectory=/etc/ssh
+      AssertPathIsReadWrite=/etc/ssh
+      AssertPathIsSymbolicLink=!/etc/ssh
+
+  # Preserve the synchronized authorized-key file, validate its filesystem
+  # substrate, and verify the complete daemon configuration after the packaged
+  # host-key generation service has completed.
+  - path: /usr/local/sbin/qiln-sshd-bootstrap
+    generator: dump
+    uid: 0
+    gid: 0
+    mode: '0755'
+    content: |-
+      #!/bin/sh
+      set -eu
+
+      PATH=/usr/sbin:/usr/bin:/sbin:/bin
+      export PATH
+
+      readonly directory='/etc/ssh/qiln'
+      readonly authorized_keys='/etc/ssh/qiln/authorized_keys'
+
+      fail() {
+        echo "$1" >&2
+        exit 1
+      }
+
+      if [ -L "${directory}" ] || { [ -e "${directory}" ] && [ ! -d "${directory}" ]; }; then
+        fail 'Invalid Qiln SSH authorized-key directory substrate.'
+      fi
+
+      # sshd reads keys as qiln. Group traversal and read access must not
+      # permit the branch user to modify or replace the root-owned file.
+      install -d -o root -g qiln -m 0710 "${directory}"
+
+      if [ -L "${authorized_keys}" ]; then
+        fail 'Qiln SSH authorized-key file must not be a symbolic link.'
+      fi
+
+      if [ ! -e "${authorized_keys}" ]; then
+        install -o root -g qiln -m 0640 /dev/null "${authorized_keys}"
+      fi
+
+      if [ ! -f "${authorized_keys}" ]; then
+        fail 'Qiln SSH authorized-key path must be a regular file.'
+      fi
+
+      if [ "$(stat --format='%h' "${authorized_keys}")" != '1' ]; then
+        fail 'Qiln SSH authorized-key file must not have additional hard links.'
+      fi
+
+      # Correct metadata without truncating or replacing the contents that
+      # Worker synchronized while the capsule was running or stopped.
+      chown root:qiln "${authorized_keys}"
+      chmod 0640 "${authorized_keys}"
+
+      if [ "$(stat --format='%u:%g:%a' "${directory}")" != '0:1000:710' ]; then
+        fail 'Qiln SSH authorized-key directory ownership or permissions are invalid.'
+      fi
+
+      if [ "$(stat --format='%u:%g:%a' "${authorized_keys}")" != '0:1000:640' ]; then
+        fail 'Qiln SSH authorized-key file ownership or permissions are invalid.'
+      fi
+
+      # Host-key generation belongs exclusively to sshd-keygen.service.
+      # A missing instance identity is a startup failure, not something a
+      # second key generator should attempt to repair.
+      if [ ! -s /etc/ssh/ssh_host_ed25519_key ] || [ -L /etc/ssh/ssh_host_ed25519_key ]; then
+        fail 'The capsule SSH Ed25519 host identity is unavailable or invalid.'
+      fi
+
+      # Bootstrap validates sshd before ssh.service creates its runtime directory.
+      install -d -o root -g root -m 0755 /run/sshd
+
+      exec /usr/sbin/sshd -t -f /etc/ssh/sshd_config
+
+  - path: /etc/systemd/system/qiln-sshd-bootstrap.service
+    generator: dump
+    uid: 0
+    gid: 0
+    mode: '0644'
+    content: |-
+      [Unit]
+      Description=Prepare and validate Qiln branch SSH substrate
+      Requires=sshd-keygen.service
+      After=sshd-keygen.service
+      Before=ssh.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/qiln-sshd-bootstrap
+      RemainAfterExit=yes
+
+  # The stock SSH daemon must not start before its instance identity,
+  # authorized-key substrate, and effective configuration are ready.
+  - path: /etc/systemd/system/ssh.service.d/qiln-bootstrap.conf
+    generator: dump
+    uid: 0
+    gid: 0
+    mode: '0644'
+    content: |-
+      [Unit]
+      Requires=qiln-sshd-bootstrap.service
+      After=qiln-sshd-bootstrap.service
