@@ -8,6 +8,7 @@ import type {
   CapsuleRootfsImagePin,
   CapsuleState,
   CapsuleVolumeSourcePins,
+  SeedRecipeBundle,
 } from '@qiln/core/server'
 import type { CapsuleOperationTransitionOutput } from '../shared'
 import type { CapsuleCreatePhase } from './execution/phases'
@@ -29,6 +30,7 @@ export interface CapsuleCreateAcceptanceInput extends CapsuleCreateSubmissionInp
   rootfsImagePin: CapsuleRootfsImagePin
   placementPin: CapsulePlacementPin
   volumeSources: CapsuleVolumeSourcePins
+  recipe: SeedRecipeBundle | null
 }
 
 export interface CapsuleForkSubmissionInput {
@@ -62,6 +64,15 @@ export interface CapsuleCreateAcceptanceResult extends CapsuleCreateTerminalResu
   receipt: CapsuleCreateReceipt
 }
 
+/**
+ * Recipe installation reloaded from durable acceptance. `directory` is the
+ * mount path of the Blueprint volume the recipe installs into.
+ */
+export interface CapsuleCreateRecipe {
+  bundle: SeedRecipeBundle
+  directory: string
+}
+
 export interface CapsuleCreateExecutionInput {
   operationId: string
   capsuleId: string
@@ -71,6 +82,7 @@ export interface CapsuleCreateExecutionInput {
   rootfsImagePin: CapsuleRootfsImagePin
   placementPin: CapsulePlacementPin
   volumeSources: CapsuleVolumeSourcePins
+  recipe: CapsuleCreateRecipe | null
   cpu: string
   memory: string
 }

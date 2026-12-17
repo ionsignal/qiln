@@ -7,6 +7,7 @@ import {
   type CapsulePersistence,
   type CapsuleTables,
   type CapsuleTransaction,
+  type SeedRecipeBundle,
 } from '@qiln/core/server'
 import { IncusError, isUniqueConstraintViolation } from '../../../../../errors'
 import { lockCapsule, lockOperation } from '../../../locks'
@@ -26,13 +27,16 @@ type AdmissionIdentity = Pick<
 >
 
 /**
- * The immutable create input of the new capsule. A fork additionally records
- * the snapshot it originates from.
+ * The immutable create input of the new capsule. A recipe create additionally
+ * records its accepted recipe, and a fork the snapshot it originates from.
  */
 type ResolvedCapsuleInput = Pick<
   CapsuleCreateAcceptanceInput,
   'cpu' | 'memory' | 'blueprintPin' | 'rootfsImagePin' | 'placementPin' | 'volumeSources'
-> & { originSnapshotId?: string }
+> & {
+  originSnapshotId?: string
+  recipe?: SeedRecipeBundle | null
+}
 
 /**
  * Owns actor-bound replay and atomic create acceptance.
@@ -96,8 +100,9 @@ export class CapsuleCreateAcceptance<
   }
 
   /**
-   * The capsule row carries the immutable create input, so identity, pins, and
-   * the accepted operation commit together before any provider work.
+   * The capsule row carries the immutable create input, so identity, pins, the
+   * accepted recipe, and the accepted operation commit together before any
+   * provider work.
    */
   private async admit(
     identity: AdmissionIdentity,
@@ -107,10 +112,10 @@ export class CapsuleCreateAcceptance<
     if (replay) {
       return replay
     }
-    const { capsules, capsuleOperations, capsuleForks } = this.persistence.tables
+    const { capsules, capsuleOperations, capsuleForks, capsuleRecipeInstalls } = this.persistence.tables
     try {
       return await this.persistence.db.transaction(async tx => {
-        const { cpu, memory, blueprintPin, rootfsImagePin, placementPin, volumeSources, originSnapshotId } =
+        const { cpu, memory, blueprintPin, rootfsImagePin, placementPin, volumeSources, originSnapshotId, recipe } =
           await resolve(tx)
         const [capsule] = await tx
           .insert(capsules)
@@ -147,6 +152,11 @@ export class CapsuleCreateAcceptance<
         }
         if (originSnapshotId !== undefined) {
           await tx.insert(capsuleForks).values({ capsuleId: capsule.id, originSnapshotId })
+        }
+        if (recipe) {
+          await tx
+            .insert(capsuleRecipeInstalls)
+            .values({ operationId: operation.id, digest: recipe.digest, files: recipe.files })
         }
         return toCreateAcceptanceResult(operation, capsule, true)
       })

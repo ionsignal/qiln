@@ -1,14 +1,15 @@
 import { z } from 'zod'
-import { classifyAbsolutePosixPathRelationship } from '../posix'
-import { CapsuleBlueprintApplicationSchema } from './application'
-import { CapsuleBlueprintSnapshotSchema } from './snapshot'
-import { DEFAULT_CAPSULE_BLUEPRINT_NAME, CapsuleBlueprintDigestSchema } from './catalog'
 import {
   CapsuleBlueprintFileDefinitionSchema,
   CapsuleBlueprintIdentifierSchema,
   CapsuleBlueprintRuntimeSchema,
   CapsuleBlueprintVolumeDefinitionSchema,
 } from './provision'
+import { DEFAULT_CAPSULE_BLUEPRINT_NAME, CapsuleBlueprintDigestSchema } from './catalog'
+import { CapsuleBlueprintSnapshotSchema } from './snapshot'
+import { classifyAbsolutePosixPathRelationship } from '../posix'
+import { SeedRecipeRequirementSchema } from '../seed/recipe'
+import { CapsuleBlueprintApplicationSchema } from './application'
 
 export const CAPSULE_BLUEPRINT_SCHEMA_VERSION = 1 as const
 
@@ -29,6 +30,7 @@ export const CapsuleBlueprintSchema = z
     runtime: CapsuleBlueprintRuntimeSchema,
     snapshot: CapsuleBlueprintSnapshotSchema,
     applications: z.array(CapsuleBlueprintApplicationSchema).min(1),
+    recipe: SeedRecipeRequirementSchema.optional(),
   })
   .strict()
   .superRefine((blueprint, context) => {
@@ -152,6 +154,22 @@ export const CapsuleBlueprintSchema = z
         applicationIndexes.set(application.name, index)
       }
     })
+
+    /**
+     * A recipe installs into one writable, versioned empty volume so its result
+     * is captured by snapshots and restored by forks instead of reinstalled.
+     */
+    const { recipe } = blueprint
+    if (recipe) {
+      const target = blueprint.provisioning.volumes.find(volume => volume.name === recipe.volume)
+      if (!target || target.type !== 'empty' || !target.versioned || target.readonly) {
+        context.addIssue({
+          code: 'custom',
+          path: ['recipe', 'volume'],
+          message: `Recipe volume '${recipe.volume}' must name a writable, versioned empty volume.`,
+        })
+      }
+    }
   })
 
 /**

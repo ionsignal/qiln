@@ -2,14 +2,20 @@ import { z } from 'zod'
 import { IncusError } from '../../errors'
 import {
   IncusDeviceMapSchema,
+  IncusExecMetadataSchema,
+  IncusExecPayloadSchema,
   IncusInstanceCreatePayloadSchema,
   IncusInstanceFullSchema,
   type IncusDeviceMap,
+  type IncusExecOptions,
+  type IncusExecResult,
   type IncusInstanceCreatePayload,
   type IncusInstanceFull,
 } from './schemas/instance'
 import { IncusStateSchema, type IncusState } from './schemas/state'
 import type { IIncusTransport } from './types'
+
+const SHUTDOWN_OBSERVATION_MARGIN_MS = 30_000
 
 export class IncusInstancesClient {
   constructor(private readonly transport: IIncusTransport) {}
@@ -101,9 +107,72 @@ export class IncusInstancesClient {
   }
 
   /**
+   * Requests a clean guest shutdown bounded by Incus. Callers must still
+   * observe the instance stopped before relying on it.
+   */
+  public async shutdown(name: string, timeoutSeconds: number): Promise<void> {
+    await this.transport.operation(`/instances/${encodeURIComponent(name)}/state`, 'PUT', {
+      body: {
+        action: 'stop',
+        force: false,
+        timeout: timeoutSeconds,
+      },
+      timeoutMs: timeoutSeconds * 1000 + SHUTDOWN_OBSERVATION_MARGIN_MS,
+    })
+  }
+
+  /**
    * Deletes an existing container.
    */
   public async delete(name: string): Promise<void> {
     await this.transport.operation(`/instances/${encodeURIComponent(name)}`, 'DELETE')
+  }
+
+  /**
+   * Runs one non-interactive command inside a running instance and returns its
+   * recorded exit status.
+   *
+   * A non-zero exit is a result rather than an error; callers own that policy.
+   * The deadline bounds observation only. Expiry or transport shutdown leaves
+   * the guest process state unknown, and the command is never resubmitted.
+   * Diagnostics deliberately omit command arguments and environment values.
+   */
+  public async exec(name: string, options: IncusExecOptions): Promise<IncusExecResult> {
+    const parsed = IncusExecPayloadSchema.safeParse({
+      command: options.command,
+      user: options.user,
+      group: options.group,
+      cwd: options.cwd,
+      environment: options.environment,
+      'wait-for-websocket': false,
+      interactive: false,
+      'record-output': false,
+    })
+    if (!parsed.success) {
+      throw new IncusError('Invalid Incus Instance Exec Payload', 'VALIDATION_ERROR', z.treeifyError(parsed.error))
+    }
+    const result = await this.transport.operation(`/instances/${encodeURIComponent(name)}/exec`, 'POST', {
+      body: parsed.data,
+      timeoutMs: options.timeoutMs,
+    })
+    if (result.kind === 'async') {
+      const exit = IncusExecMetadataSchema.safeParse(result.operation.metadata)
+      if (exit.success) {
+        return {
+          operationId: result.operation.id,
+          exitCode: exit.data.return,
+        }
+      }
+    }
+    throw new IncusError(
+      'Incus did not report a valid exit status for the guest command; its outcome is unknown.',
+      'TRANSPORT_ERROR',
+      {
+        instance: name,
+        operationId: result.kind === 'async' ? result.operation.id : null,
+        uncertainProviderOutcome: true,
+        terminalProviderStateObserved: false,
+      },
+    )
   }
 }

@@ -6,10 +6,22 @@ import type { OperationAttempt, OperationProbe, OperationSettlement, PendingOper
 const DEFAULT_TIMEOUT_MS = 120_000
 const DEFAULT_PROBE_INTERVAL_MS = 2_000
 
+const MAX_TIMER_MS = 2_147_483_647
+
 export interface IncusOperationsOptions {
   timeoutMs?: number
   probeIntervalMs?: number
   probe: OperationProbe
+}
+
+function assertDuration(value: number, context: string): void {
+  if (!Number.isSafeInteger(value) || value <= 0 || value > MAX_TIMER_MS) {
+    throw new IncusError(
+      `${context} must be a positive integer of at most ${MAX_TIMER_MS} milliseconds.`,
+      'VALIDATION_ERROR',
+      { value },
+    )
+  }
 }
 
 /**
@@ -19,6 +31,10 @@ export interface IncusOperationsOptions {
  * deadline expiry, and transport shutdown all converge through `settle()`. No
  * other component may resolve, reject, remove, or abort a registered pending
  * operation.
+ *
+ * Successful settlement carries the terminal operation record itself. Incus
+ * discards completed operations shortly after settlement, so results such as an
+ * execution exit status are never re-read.
  *
  * This tracker observes only operation IDs returned by prior mutation
  * submissions. It performs no provider discovery, adoption, mutation retry, or
@@ -37,61 +53,70 @@ export class IncusOperations {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     this.probeIntervalMs = options.probeIntervalMs ?? DEFAULT_PROBE_INTERVAL_MS
     this.probeOperation = options.probe
-    this.assertPositiveInterval(this.timeoutMs, 'Incus operation timeout')
-    this.assertPositiveInterval(this.probeIntervalMs, 'Incus operation probe interval')
+    assertDuration(this.timeoutMs, 'Incus operation timeout')
+    assertDuration(this.probeIntervalMs, 'Incus operation probe interval')
   }
 
   /**
    * Starts the one overall deadline before provider mutation submission.
    */
-  public begin(path: string): OperationAttempt {
+  public begin(path: string, timeoutMs: number = this.timeoutMs): OperationAttempt {
     if (this.closed) {
       throw this.shutdownError()
     }
-    const controller = new AbortController()
+    assertDuration(timeoutMs, 'Incus operation timeout')
     const attempt: OperationAttempt = {
       path,
-      deadlineAt: Date.now() + this.timeoutMs,
-      controller,
+      timeoutMs,
+      deadlineAt: Date.now() + timeoutMs,
+      controller: new AbortController(),
       timer: null,
       operationId: null,
     }
     attempt.timer = setTimeout(() => {
-      if (!attempt.controller.signal.aborted) {
-        attempt.controller.abort()
-      }
+      attempt.controller.abort()
       const operationId = attempt.operationId
-      if (!operationId) {
-        return
+      if (operationId) {
+        this.settle(operationId, {
+          ok: false,
+          error: this.deadlineError(attempt, this.pending.get(operationId)?.lastProbeError),
+        })
       }
-      const pending = this.pending.get(operationId)
-      this.settle(operationId, {
-        ok: false,
-        error: this.deadlineError(attempt.path, operationId, pending?.lastProbeError),
-      })
-    }, this.timeoutMs)
+    }, timeoutMs)
     this.attempts.add(attempt)
     return attempt
+  }
+
+  /**
+   * Returns the shutdown or deadline error that ended an attempt, if any.
+   */
+  public interruption(attempt: OperationAttempt): IncusError | null {
+    if (this.closed) {
+      return this.shutdownError(attempt.operationId ?? undefined)
+    }
+    if (attempt.controller.signal.aborted || Date.now() >= attempt.deadlineAt) {
+      return this.deadlineError(attempt)
+    }
+    return null
   }
 
   /**
    * Proves an attempt remains within its deadline and the tracker is open.
    */
   public assert(attempt: OperationAttempt): void {
-    if (this.closed) {
-      throw this.shutdownError(attempt.operationId ?? undefined)
-    }
-    if (attempt.controller.signal.aborted || Date.now() >= attempt.deadlineAt) {
-      throw this.deadlineError(attempt.path, attempt.operationId ?? undefined)
+    const interruption = this.interruption(attempt)
+    if (interruption) {
+      throw interruption
     }
   }
 
   /**
-   * Registers the exact operation ID returned by an asynchronous mutation.
+   * Registers the exact operation ID returned by an asynchronous mutation and
+   * resolves with its positively observed successful terminal record.
    *
    * Registration occurs before waiting for WebSocket events or HTTP probes.
    */
-  public add(attempt: OperationAttempt, operationId: string, project?: string): Promise<void> {
+  public add(attempt: OperationAttempt, operationId: string, project?: string): Promise<IncusOperation> {
     this.assert(attempt)
     if (this.pending.has(operationId)) {
       throw new IncusError(`Incus operation '${operationId}' is already pending in this transport.`, 'CONFLICT', {
@@ -99,21 +124,17 @@ export class IncusOperations {
         path: attempt.path,
       })
     }
-    if (!attempt.timer) {
-      throw this.deadlineError(attempt.path, operationId)
-    }
     attempt.operationId = operationId
-    const completion = new Promise<void>((resolve, reject) => {
-      const pending: PendingOperation = {
+    const completion = new Promise<IncusOperation>((resolve, reject) => {
+      this.pending.set(operationId, {
         attempt,
         resolve,
         reject,
         probeTimer: null,
         probeInFlight: false,
         settled: false,
-        ...(project === undefined ? {} : { project }),
-      }
-      this.pending.set(operationId, pending)
+        project,
+      })
     })
 
     /**
@@ -134,10 +155,9 @@ export class IncusOperations {
    */
   public observe(value: unknown): void {
     const parsed = IncusOperationSchema.safeParse(value)
-    if (!parsed.success) {
-      return
+    if (parsed.success) {
+      this.apply(parsed.data)
     }
-    this.apply(parsed.data)
   }
 
   /**
@@ -157,11 +177,8 @@ export class IncusOperations {
   }
 
   /**
-   * Releases attempt-local timers after the public operation call settles.
-   *
-   * Registered operations normally clear the same timer through `settle()`.
-   * Clearing it again here is harmless and covers synchronous responses and
-   * submission failures.
+   * Releases attempt-local timers. Settlement and the public operation call both
+   * end their attempt; repeating it is harmless.
    */
   public end(attempt: OperationAttempt): void {
     this.attempts.delete(attempt)
@@ -187,38 +204,33 @@ export class IncusOperations {
       })
     }
     for (const attempt of this.attempts) {
-      if (!attempt.controller.signal.aborted) {
-        attempt.controller.abort()
-      }
-      if (attempt.timer) {
-        clearTimeout(attempt.timer)
-        attempt.timer = null
-      }
+      attempt.controller.abort()
+      this.end(attempt)
     }
-    this.attempts.clear()
   }
 
   private apply(operation: IncusOperation): void {
     if (!INCUS_FINAL.has(operation.status_code)) {
       return
     }
-    if (operation.status_code === 200) {
-      this.settle(operation.id, {
-        ok: true,
-      })
-
-      return
-    }
-    this.settle(operation.id, {
-      ok: false,
-      error: new IncusError(`Incus operation failed: ${operation.err ?? operation.status}`, 'API_ERROR', {
-        operationId: operation.id,
-        status: operation.status,
-        code: operation.status_code,
-        terminalProviderStateObserved: true,
-        uncertainProviderOutcome: false,
-      }),
-    })
+    this.settle(
+      operation.id,
+      operation.status_code === 200
+        ? {
+            ok: true,
+            operation,
+          }
+        : {
+            ok: false,
+            error: new IncusError(`Incus operation failed: ${operation.err || operation.status}`, 'API_ERROR', {
+              operationId: operation.id,
+              status: operation.status,
+              code: operation.status_code,
+              terminalProviderStateObserved: true,
+              uncertainProviderOutcome: false,
+            }),
+          },
+    )
   }
 
   private schedule(operationId: string, delayMs = this.probeIntervalMs): void {
@@ -240,8 +252,9 @@ export class IncusOperations {
   /**
    * Probes a known operation ID over HTTP.
    *
-   * Probe failure is retained only as deadline diagnostics. It is not proof of
-   * provider success, failure, or absence.
+   * A probe may settle only the operation it requested. Probe failure is
+   * retained only as deadline diagnostics. It is not proof of provider success,
+   * failure, or absence.
    */
   private async probe(operationId: string): Promise<void> {
     const pending = this.pending.get(operationId)
@@ -250,8 +263,13 @@ export class IncusOperations {
     }
     pending.probeInFlight = true
     try {
-      const data = await this.probeOperation(operationId, pending.project, pending.attempt.controller.signal)
-      this.observe(data)
+      const operation = IncusOperationSchema.parse(
+        await this.probeOperation(operationId, pending.project, pending.attempt.controller.signal),
+      )
+      if (operation.id !== operationId) {
+        throw new Error(`Incus returned operation '${operation.id}' for a probe of '${operationId}'.`)
+      }
+      this.apply(operation)
     } catch (error: unknown) {
       const current = this.pending.get(operationId)
       if (current === pending && !current.settled) {
@@ -269,49 +287,41 @@ export class IncusOperations {
   /**
    * Provides the only terminal settlement path for registered operations.
    */
-  private settle(operationId: string, settlement: OperationSettlement): boolean {
+  private settle(operationId: string, settlement: OperationSettlement): void {
     const pending = this.pending.get(operationId)
     if (!pending || pending.settled) {
-      return false
+      return
     }
     pending.settled = true
     this.pending.delete(operationId)
-    if (pending.attempt.timer) {
-      clearTimeout(pending.attempt.timer)
-      pending.attempt.timer = null
-    }
+    this.end(pending.attempt)
     if (pending.probeTimer) {
       clearTimeout(pending.probeTimer)
       pending.probeTimer = null
     }
-    if (!pending.attempt.controller.signal.aborted) {
-      pending.attempt.controller.abort()
-    }
+    pending.attempt.controller.abort()
     if (settlement.ok) {
-      pending.resolve()
+      pending.resolve(settlement.operation)
     } else {
       pending.reject(settlement.error)
     }
-    return true
   }
 
-  private deadlineError(path: string, operationId?: string, lastProbeError?: string): IncusError {
-    const details: Record<string, unknown> = {
-      path,
-      operationId: operationId ?? null,
-      timeoutMs: this.timeoutMs,
-      uncertainProviderOutcome: true,
-      terminalProviderStateObserved: false,
-    }
-    if (lastProbeError !== undefined) {
-      details.lastProbeError = lastProbeError
-    }
+  private deadlineError(attempt: OperationAttempt, lastProbeError?: string): IncusError {
+    const { operationId } = attempt
     return new IncusError(
       operationId
         ? `Incus operation '${operationId}' exceeded its overall deadline; the provider outcome is unknown.`
         : 'Incus provider mutation exceeded its overall deadline; the provider outcome is unknown.',
       'TRANSPORT_ERROR',
-      details,
+      {
+        path: attempt.path,
+        operationId,
+        timeoutMs: attempt.timeoutMs,
+        uncertainProviderOutcome: true,
+        terminalProviderStateObserved: false,
+        ...(lastProbeError === undefined ? {} : { lastProbeError }),
+      },
     )
   }
 
@@ -326,11 +336,5 @@ export class IncusOperations {
         transportShutdown: true,
       },
     )
-  }
-
-  private assertPositiveInterval(value: number, context: string): void {
-    if (!Number.isFinite(value) || value <= 0) {
-      throw new RangeError(`${context} must be a finite positive number.`)
-    }
   }
 }

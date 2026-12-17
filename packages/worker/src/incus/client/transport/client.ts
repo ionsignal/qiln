@@ -15,6 +15,7 @@ import type {
   IIncusTransport,
   IncusMutationOptions,
   IncusOperationOptions,
+  IncusOperationResult,
   IncusRawMutationOptions,
   IncusRawReadOptions,
   IncusRequestOptions,
@@ -72,8 +73,8 @@ export class IncusTransport implements IIncusTransport {
     this.events = new IncusEvents({
       config,
       endpoints,
-      observe: operation => {
-        this.operations.observe(operation)
+      observe: value => {
+        this.operations.observe(value)
       },
       reconcile: async () => {
         await this.operations.reconcile()
@@ -160,7 +161,8 @@ export class IncusTransport implements IIncusTransport {
   }
 
   /**
-   * Performs one bounded asynchronous Incus mutation.
+   * Performs one bounded asynchronous Incus mutation and returns its validated
+   * completion evidence.
    *
    * The overall deadline begins before HTTP submission. No provider mutation is
    * retried, and only the exact operation ID returned by Incus may be tracked
@@ -171,37 +173,22 @@ export class IncusTransport implements IIncusTransport {
    * deadline cannot erase stronger terminal evidence already supplied by
    * Incus.
    */
-  public async operation(path: string, method: string, options?: IncusOperationOptions): Promise<void> {
+  public async operation(
+    path: string,
+    method: string,
+    options: IncusOperationOptions = {},
+  ): Promise<IncusOperationResult> {
     this.assertOpen()
-    const attempt = this.operations.begin(path)
+    const { timeoutMs, ...request } = options
+    const attempt = this.operations.begin(path, timeoutMs)
     try {
-      let response: Response
+      let submission: ReturnType<typeof responseOperation>
       try {
-        response = await this.http.json(path, method, {
-          ...options,
+        const response = await this.http.json(path, method, {
+          ...request,
           signal: attempt.controller.signal,
         })
-      } catch (error: unknown) {
-        throw this.mutationError(path, method, error, attempt)
-      }
-      let parsed: Awaited<ReturnType<typeof parseIncusResponse>>
-      try {
-        parsed = await parseIncusResponse(response, {
-          path,
-          method,
-          mutation: true,
-        })
-      } catch (error: unknown) {
-        throw this.mutationError(path, method, error, attempt)
-      }
-      let result: ReturnType<typeof responseOperation>
-      try {
-        /**
-         * Interpret a valid Incus error envelope before applying deadline
-         * uncertainty. Positively observed terminal failure is stronger
-         * evidence than local timer state.
-         */
-        result = responseOperation(parsed, {
+        submission = responseOperation(await parseIncusResponse(response, { path, method, mutation: true }), {
           path,
           method,
         })
@@ -209,10 +196,13 @@ export class IncusTransport implements IIncusTransport {
         throw this.mutationError(path, method, error, attempt)
       }
       this.operations.assert(attempt)
-      if (result.kind === 'sync') {
-        return
+      if (submission.kind === 'sync') {
+        return submission
       }
-      await this.operations.add(attempt, result.operationId, options?.project)
+      return {
+        kind: 'async',
+        operation: await this.operations.add(attempt, submission.operation.id, request.project),
+      }
     } finally {
       this.operations.end(attempt)
     }
@@ -264,20 +254,19 @@ export class IncusTransport implements IIncusTransport {
   /**
    * Preserves only positively observed terminal provider failures.
    *
-   * Every other mutation error is normalized to transport uncertainty,
-   * including malformed envelopes, unreadable responses, unexpected HTTP
-   * statuses, unsupported asynchronous synchronous-mutation responses, request
-   * transport failures, and expired async attempts.
-   *
-   * Terminal provider evidence is checked before attempt expiry so a deadline
-   * cannot erase a valid terminal Incus error response.
+   * An interrupted async attempt reports its shutdown or deadline error. Every
+   * other mutation error is normalized to transport uncertainty, including
+   * malformed envelopes, unreadable responses, unexpected HTTP statuses,
+   * unsupported asynchronous synchronous-mutation responses, and request
+   * transport failures.
    */
   private mutationError(path: string, method: string, error: unknown, attempt?: OperationAttempt): IncusError {
     if (isObservedTerminalProviderFailure(error)) {
       return error
     }
-    if (attempt && (attempt.controller.signal.aborted || Date.now() >= attempt.deadlineAt)) {
-      this.operations.assert(attempt)
+    const interruption = attempt && this.operations.interruption(attempt)
+    if (interruption) {
+      return interruption
     }
     const details: Record<string, unknown> = {
       path,

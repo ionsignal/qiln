@@ -93,6 +93,9 @@ export class CapsuleCreateCompensationScope {
 /**
  * Ephemeral execution facts for one process-local create attempt.
  *
+ * `runtimeUncertain` is true while a recipe boot has not been observed stopped.
+ * It prohibits destructive compensation and forces cleanup classification.
+ *
  * This state has no serialization, recovery, replay, or resume behavior.
  * PostgreSQL remains the durable source of truth.
  */
@@ -101,6 +104,7 @@ export interface CapsuleCreateExecutionState {
   phase: CapsuleCreatePhase
   providerIntentConfirmed: boolean
   providerOwnershipUncertain: boolean
+  runtimeUncertain: boolean
   completionAttempted: boolean
   completionConfirmed: boolean
 }

@@ -16,9 +16,9 @@ export interface IncusEventsOptions {
 /**
  * Owns the Incus operation-event WebSocket lifecycle.
  *
- * The stream forwards validated provider observations to the operation tracker.
- * It does not own pending operation records, deadlines, probes, settlement, or
- * mutation submission.
+ * The stream forwards operation-event payloads to the operation tracker, which
+ * validates them. It does not own pending operation records, deadlines,
+ * probes, settlement, or mutation submission.
  */
 export class IncusEvents {
   private readonly config: WorkerIncusConfig
@@ -125,10 +125,9 @@ export class IncusEvents {
       return
     }
     const event = IncusEventSchema.safeParse(raw)
-    if (!event.success || event.data.type !== 'operation') {
-      return
+    if (event.success) {
+      this.observe(event.data.metadata)
     }
-    this.observe(event.data.metadata)
   }
 
   private reconnectLater(): void {

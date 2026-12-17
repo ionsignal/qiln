@@ -6,6 +6,7 @@ import { CaddyClient } from './caddy'
 import { IncusClient } from './incus/client'
 import { ProjectService } from './services/project'
 import { composeCapsuleService, type CapsuleService } from './services/capsule'
+import { SeedRecipeCatalog } from './services/seed/recipe'
 import { SshAuthorizedKeysSyncService } from './services/ssh'
 import { validatePreviewConfig } from './services/capsule/routing/preview/config'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
@@ -133,6 +134,9 @@ export class QilnWorkerRuntime<
       channel: this.channel,
       project: this.project,
       blueprints: this.blueprints,
+      // Seed recipes live beside the Blueprint catalog and are read only on
+      // demand, so a host without recipes still starts.
+      recipes: new SeedRecipeCatalog(path.join(this.resolveBlueprintDirectory(), '..', 'seeds')),
       supervisor: this.supervisor,
       routing: this.config.routing,
       bindings: this.config.bindings,

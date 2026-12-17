@@ -1,4 +1,5 @@
 export * from './record'
 export * from './destroy'
+export * from './recipe'
 export * from './snapshot'
 export * from './step'

@@ -17,7 +17,7 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 /**
  * Commits successful capsule creation only after locked PostgreSQL evidence
  * proves the exact deterministic resource plan reached its expected terminal
- * accounting states.
+ * accounting states, and any accepted recipe was confirmed installed.
  *
  * This boundary performs no live Incus discovery. Provider state that cannot be
  * proven from the durable ledger must be classified cleanup-required instead.
@@ -32,7 +32,7 @@ export class CapsuleCreateCompletion<
   ) {}
 
   public async complete(operationId: string): Promise<CapsuleCreateTerminalResult> {
-    const { capsuleOperations, capsules } = this.persistence.tables
+    const { capsuleOperations, capsules, capsuleRecipeInstalls } = this.persistence.tables
     return await this.persistence.db.transaction(async tx => {
       const { operation, capsule } = await lockOperation<TDatabase>(
         tx,
@@ -85,6 +85,16 @@ export class CapsuleCreateCompletion<
             actualStatus: resource.status,
           })
         }
+      }
+      const [install] = await tx
+        .select({ installedAt: capsuleRecipeInstalls.installedAt })
+        .from(capsuleRecipeInstalls)
+        .where(eq(capsuleRecipeInstalls.operationId, operation.id))
+        .limit(1)
+      if (install && install.installedAt === null) {
+        throw new IncusError('Capsule create recipe installation has not been confirmed.', 'CONFLICT', {
+          operationId,
+        })
       }
       const now = new Date()
       const [completedOperation] = await tx

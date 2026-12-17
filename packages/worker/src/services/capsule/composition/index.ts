@@ -22,6 +22,7 @@ import { composeCreateSnapshotCapability, composeSnapshotCapability } from './sn
 import type { CaddyClient } from '../../../caddy'
 import type { WorkerRoutingConfig } from '../../../types'
 import type { ProjectService } from '../../project'
+import type { SeedRecipeCatalog } from '../../seed/recipe'
 import type { IncusClient } from '../../../incus/client/index'
 import type { OperationSupervisor } from '../../../coordination/supervisor'
 import type {
@@ -48,6 +49,7 @@ export interface ComposeCapsuleServiceOptions<
   routing: WorkerRoutingConfig
   bindings: HostBindings
   blueprints: CapsuleBlueprintRegistry
+  recipes: SeedRecipeCatalog
   supervisor: OperationSupervisor
 }
 
@@ -89,6 +91,7 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     channel: options.channel,
     project: options.project,
     blueprints: options.blueprints,
+    recipes: options.recipes,
     supervisor: options.supervisor,
     placement,
     operationReader,

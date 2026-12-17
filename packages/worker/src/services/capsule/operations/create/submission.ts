@@ -3,14 +3,17 @@ import {
   type CapsuleBlueprintPin,
   type CapsuleBlueprintRegistry,
   type CapsuleCreateReceipt,
+  type CapsuleRootfsImagePin,
   type CapsuleTables,
   type CapsuleVolumeSourcePins,
+  type SeedRecipeBundle,
 } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError } from '../../../../errors'
 import { createOperationRequestHash } from '../shared'
 import type { OperationSupervisor } from '../../../../coordination'
 import type { IncusImagesClient } from '../../../../incus/client/images'
+import type { SeedRecipeCatalog } from '../../../seed/recipe'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { PlacementService } from '../../placement'
 import type { CapsuleResourceDriver } from '../../resource/driver'
@@ -47,6 +50,7 @@ export interface CapsuleCreateSubmissionDependencies<
   executor: CapsuleCreateExecutor<TDatabase, TTables>
   supervisor: OperationSupervisor
   blueprints: CapsuleBlueprintRegistry
+  recipes: SeedRecipeCatalog
   images: IncusImagesClient
   driver: CapsuleResourceDriver
   placement: PlacementService<TDatabase, TTables>
@@ -59,9 +63,9 @@ export interface CapsuleCreateSubmissionDependencies<
  * Accepts or replays capsule creation and forking, and schedules only newly
  * accepted work.
  *
- * Mutable blueprint catalog state is consulted only after the repository has
- * confirmed that no durable idempotent replay exists. Once accepted, the
- * executor reloads the immutable pins from the capsule row in PostgreSQL.
+ * Mutable blueprint and recipe catalog state is consulted only after the
+ * repository has confirmed that no durable idempotent replay exists. Once
+ * accepted, the executor reloads the immutable pins and recipe from PostgreSQL.
  */
 export class CapsuleCreateSubmissionService<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -97,6 +101,7 @@ export class CapsuleCreateSubmissionService<
     const placementPin = await placement.resolve(blueprintPin.blueprint)
     const rootfsImagePin = await images.resolve(blueprintPin.blueprint.image_alias)
     const volumeSources = await this.pinSources(this.seedSources(blueprintPin, placementPin.pool))
+    const recipe = await this.recipe(blueprintPin, rootfsImagePin)
     /**
      * The repository repeats replay detection during acceptance so concurrent
      * submissions remain race-safe after the preflight lookup.
@@ -109,6 +114,7 @@ export class CapsuleCreateSubmissionService<
         rootfsImagePin,
         placementPin,
         volumeSources,
+        recipe,
       }),
     )
   }
@@ -116,7 +122,8 @@ export class CapsuleCreateSubmissionService<
   /**
    * Forks a committed snapshot into a new capsule. Provider reads happen before
    * acceptance, as image resolution does; the repository rechecks the source
-   * under its lock.
+   * under its lock. A fork restores an installed recipe volume and never
+   * reinstalls it.
    */
   public async fork(input: CapsuleForkSubmissionInput): Promise<CapsuleCreateReceipt> {
     const { repository, snapshots, placement } = this.dependencies
@@ -166,6 +173,27 @@ export class CapsuleCreateSubmissionService<
         volumeSources,
       }),
     )
+  }
+
+  /**
+   * Resolves the reviewed recipe a Blueprint installs from. Its exact image
+   * pin must agree with the rootfs this capsule is built from.
+   */
+  private async recipe(blueprint: CapsuleBlueprintPin, rootfs: CapsuleRootfsImagePin): Promise<SeedRecipeBundle | null> {
+    const requirement = blueprint.blueprint.recipe
+    if (requirement === undefined) {
+      return null
+    }
+    const bundle = await this.dependencies.recipes.resolve(requirement)
+    if (bundle.manifest.platform.image_fingerprint !== rootfs.fingerprint) {
+      throw new IncusError(`Seed recipe '${requirement.name}' is not compatible with the resolved base image.`, 'CONFLICT', {
+        recipe: requirement.name,
+        revision: requirement.revision,
+        expectedFingerprint: bundle.manifest.platform.image_fingerprint,
+        actualFingerprint: rootfs.fingerprint,
+      })
+    }
+    return bundle
   }
 
   private seedSources(blueprint: CapsuleBlueprintPin, pool: string): VolumeSourceEntry[] {

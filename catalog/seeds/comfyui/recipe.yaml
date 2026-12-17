@@ -1,0 +1,17 @@
+schema_version: 1
+name: comfyui
+revision: 1
+
+platform:
+  architecture: amd64
+  image_fingerprint: 34f9455637105957f69859351ad6e9fccbd137b55f06f32b829f74310184c1c0
+
+source:
+  repository: https://github.com/Comfy-Org/ComfyUI.git
+  commit: 0df3a9ad36e5b8edd36cda568a3a2475a9b3f7fd
+
+uv:
+  version: '0.13.16'
+  sha256: 26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806
+
+timeout_seconds: 3600

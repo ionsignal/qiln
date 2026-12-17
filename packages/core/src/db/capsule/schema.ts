@@ -4,6 +4,7 @@ import { createCapsuleGpuAssignmentsTable } from './gpu'
 import { createCapsuleResourcesTable } from './resource'
 import { createCapsuleDestroyOperationsTable, createCapsuleDestroyResourcesTable } from './operation/destroy'
 import { createCapsuleOperationsTable } from './operation/record'
+import { createCapsuleRecipeInstallsTable } from './operation/recipe'
 import { createCapsuleSnapshotCreateResourcesTable } from './operation/snapshot'
 import { createCapsuleOperationStepsTable } from './operation/step'
 import { createCapsulePreviewsTable } from './preview'
@@ -23,6 +24,7 @@ export function createCapsuleSchema<TUserIdColumn extends PgColumn>(userIdColumn
   const capsuleOperations = createCapsuleOperationsTable(userIdColumn, capsules.id)
   const capsuleDestroyOperations = createCapsuleDestroyOperationsTable(capsuleOperations.id)
   const capsuleDestroyResources = createCapsuleDestroyResourcesTable(capsuleDestroyOperations.operationId)
+  const capsuleRecipeInstalls = createCapsuleRecipeInstallsTable(capsuleOperations.id)
   const capsuleResources = createCapsuleResourcesTable(userIdColumn, capsules.id, capsuleOperations.id)
   const capsuleOperationSteps = createCapsuleOperationStepsTable(userIdColumn, capsules.id, capsuleOperations.id)
   const capsulePreviews = createCapsulePreviewsTable(userIdColumn, capsules.id)
@@ -43,6 +45,7 @@ export function createCapsuleSchema<TUserIdColumn extends PgColumn>(userIdColumn
     capsuleOperations,
     capsuleDestroyOperations,
     capsuleDestroyResources,
+    capsuleRecipeInstalls,
     capsuleOperationSteps,
     capsuleResources,
     capsulePreviews,

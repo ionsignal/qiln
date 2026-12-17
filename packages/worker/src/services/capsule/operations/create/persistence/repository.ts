@@ -1,6 +1,7 @@
 import type { CapsuleActorReference, CapsuleOperationRequestHash, CapsuleTables } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { CapsuleOperationTransitionOutput } from '../../shared'
+import type { CapsuleCreateResourcePlan } from '../resource/types'
 import type {
   CapsuleCreateAcceptanceInput,
   CapsuleCreateExecutionInput,
@@ -62,12 +63,16 @@ export class CapsuleCreateRepository<
     return this.capabilities.execution.claim(operationId)
   }
 
-  public materialize(operationId: string): Promise<void> {
+  public materialize(operationId: string): Promise<CapsuleCreateResourcePlan> {
     return this.capabilities.execution.materialize(operationId)
   }
 
   public commitProviderIntent(operationId: string): Promise<void> {
     return this.capabilities.execution.commitProviderIntent(operationId)
+  }
+
+  public installed(operationId: string): Promise<void> {
+    return this.capabilities.execution.installed(operationId)
   }
 
   public complete(operationId: string): Promise<CapsuleCreateTerminalResult> {

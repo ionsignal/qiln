@@ -1,4 +1,5 @@
 import type { Response } from 'undici'
+import type { IncusOperation } from './schemas/response'
 
 /**
  * Incus file push options shared between instance and storage file clients.
@@ -15,9 +16,7 @@ export interface IncusFilePushOptions {
  * Common options for project-scoped Incus requests.
  *
  * `signal` is primarily used internally to bind HTTP probes and reads to
- * transport-owned deadlines. Async operation callers should rely on the
- * transport-owned operation deadline rather than supplying an independent
- * timeout.
+ * transport-owned deadlines.
  */
 export interface IncusRequestOptions {
   headers?: Record<string, string>
@@ -35,8 +34,27 @@ export interface IncusMutationOptions extends IncusRequestOptions {
 
 /**
  * Options for JSON-encoded asynchronous Incus operations.
+ *
+ * The transport owns the request signal so one overall deadline covers both
+ * submission and observation. `timeoutMs` replaces the default deadline.
  */
-export type IncusOperationOptions = IncusMutationOptions
+export interface IncusOperationOptions extends Omit<IncusMutationOptions, 'signal'> {
+  timeoutMs?: number
+}
+
+/**
+ * A synchronous completion carries no operation record. An asynchronous
+ * completion carries the terminal operation positively observed by the
+ * transport, including its operation-specific metadata.
+ */
+export type IncusOperationResult =
+  | {
+      kind: 'sync'
+    }
+  | {
+      kind: 'async'
+      operation: IncusOperation
+    }
 
 /**
  * Options for raw streaming reads.
@@ -92,5 +110,5 @@ export interface IIncusTransport {
    * A timeout means the provider outcome is unknown unless a terminal provider
    * state was positively observed before the deadline.
    */
-  operation(path: string, method: string, options?: IncusOperationOptions): Promise<void>
+  operation(path: string, method: string, options?: IncusOperationOptions): Promise<IncusOperationResult>
 }

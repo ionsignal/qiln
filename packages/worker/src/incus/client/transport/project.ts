@@ -3,6 +3,7 @@ import type {
   IIncusTransport,
   IncusMutationOptions,
   IncusOperationOptions,
+  IncusOperationResult,
   IncusRawMutationOptions,
   IncusRawReadOptions,
   IncusRequestOptions,
@@ -52,8 +53,8 @@ export class ProjectTransport implements IIncusTransport {
     })
   }
 
-  public async operation(path: string, method: string, options?: IncusOperationOptions): Promise<void> {
-    await this.transport.operation(path, method, {
+  public async operation(path: string, method: string, options?: IncusOperationOptions): Promise<IncusOperationResult> {
+    return await this.transport.operation(path, method, {
       ...options,
       project: this.project,
     })

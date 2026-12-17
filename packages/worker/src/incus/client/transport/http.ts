@@ -106,6 +106,9 @@ export class IncusHttp {
   /**
    * Sends a request whose body, when present, is encoded as JSON.
    *
+   * Redirects are never followed, so a mutation cannot be re-dispatched to
+   * another destination or method; a redirect fails envelope validation.
+   *
    * This method deliberately returns the raw response. Incus envelope parsing
    * and provider-outcome classification remain centralized in `response.ts`.
    */
@@ -124,6 +127,7 @@ export class IncusHttp {
         body: options?.body === undefined ? undefined : JSON.stringify(options.body),
         headers,
         signal: options?.signal,
+        redirect: 'manual',
       })
     } catch (error: unknown) {
       throw new IncusError(`Incus transport request failed: ${messageFromUnknown(error)}`, 'TRANSPORT_ERROR', {

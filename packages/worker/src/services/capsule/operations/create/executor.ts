@@ -11,11 +11,10 @@ import { CapsuleOperationStepRunner } from '../shared'
 import { CapsuleCreatePhase } from './execution/phases'
 import { CapsuleCreateCompensationScope, type CapsuleCreateExecutionState } from './execution/state'
 import { CapsuleCreateStepKey } from './execution/steps'
-import { createResourceInventoryEntries } from './resource/plan'
 import type { CapsuleOperationStepStore } from '../shared'
+import type { CapsuleCreateRecipeInstaller } from './execution/recipe'
 import type { CapsuleCreateRepository } from './persistence/repository'
 import type { CapsuleCreateCompensation } from './resource/compensate'
-import type { CapsuleCreateResourcePlanner } from './resource/plan'
 import type { CapsuleCreateProvisioner } from './resource/provision'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { ProjectService } from '../../../project'
@@ -31,8 +30,8 @@ export interface CapsuleCreateExecutorDependencies<
 > {
   repository: CapsuleCreateRepository<TDatabase, TTables>
   steps: CapsuleOperationStepStore<TDatabase, TTables>
-  planner: CapsuleCreateResourcePlanner
   provisioner: CapsuleCreateProvisioner<TDatabase, TTables>
+  installer: CapsuleCreateRecipeInstaller
   compensator: CapsuleCreateCompensation<TDatabase, TTables>
   project: ProjectService
   channel: CapsuleChannel
@@ -45,12 +44,13 @@ export interface CapsuleCreateExecutorDependencies<
  *
  * The executor receives only the operation ID. It reloads the complete
  * immutable execution input from PostgreSQL before claiming the operation.
- * Seed creates and forks share this workflow; they differ only in the volume
- * source pins accepted with the capsule.
+ * Seed, recipe, and fork creates share this workflow. A recipe create
+ * additionally boots once to install its accepted recipe; a fork restores an
+ * installed volume instead.
  *
- * The workflow remains explicit here. The injected provisioner owns focused
- * per-resource mechanics but cannot reorder, skip, resume, retry, or
- * independently terminalize the create operation.
+ * The workflow remains explicit here. Injected collaborators own focused
+ * mechanics but cannot reorder, skip, resume, retry, or independently
+ * terminalize the create operation.
  */
 export class CapsuleCreateExecutor<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -68,6 +68,7 @@ export class CapsuleCreateExecutor<
       phase: CapsuleCreatePhase.LOAD_EXECUTION_INPUT,
       providerIntentConfirmed: false,
       providerOwnershipUncertain: false,
+      runtimeUncertain: false,
       completionAttempted: false,
       completionConfirmed: false,
     }
@@ -126,33 +127,12 @@ export class CapsuleCreateExecutor<
           })
         },
       )
+
       const plan = await runStep(
-        CapsuleCreateStepKey.PLAN_RESOURCES,
+        CapsuleCreateStepKey.MATERIALIZE_RESOURCES,
         {
           blueprintName: input.blueprintPin.name,
           blueprintDigest: input.blueprintPin.digest,
-          volumeDefinitionCount: input.blueprintPin.blueprint.provisioning.volumes.length,
-          provisioningFileDefinitionCount: input.blueprintPin.blueprint.provisioning.files.length,
-        },
-        () =>
-          this.dependencies.planner.plan({
-            namespace: executionContext.namespace,
-            capsuleId: executionContext.capsuleId,
-            name: executionContext.name,
-            cpu: input.cpu,
-            memory: input.memory,
-            blueprintPin: input.blueprintPin,
-            rootfsImagePin: input.rootfsImagePin,
-            placement: input.placementPin,
-            volumeSources: input.volumeSources,
-          }),
-      )
-
-      const inventory = createResourceInventoryEntries(plan)
-      await runStep(
-        CapsuleCreateStepKey.MATERIALIZE_RESOURCES,
-        {
-          resourceCount: inventory.length,
         },
         () => this.dependencies.repository.materialize(operationId),
       )
@@ -219,6 +199,29 @@ export class CapsuleCreateExecutor<
         () => this.dependencies.provisioner.writeFiles(executionContext, plan.instance.instanceName, plan.files, state),
       )
 
+      const recipe = input.recipe
+      if (recipe !== null) {
+        await runStep(
+          CapsuleCreateStepKey.INSTALL_RECIPE,
+          {
+            recipeName: recipe.bundle.manifest.name,
+            recipeRevision: recipe.bundle.manifest.revision,
+            recipeDigest: recipe.bundle.digest,
+          },
+          async () => {
+            await this.dependencies.installer.install(
+              {
+                namespace: executionContext.namespace,
+                instanceName: plan.instance.instanceName,
+                recipe,
+              },
+              state,
+            )
+            await this.dependencies.repository.installed(operationId)
+          },
+        )
+      }
+
       // Entering completion disables destructive compensation, including when
       // completion-step accounting fails before its transaction can run.
       state.completionAttempted = true
@@ -244,8 +247,9 @@ export class CapsuleCreateExecutor<
         )
         return
       }
+      // A capsule that may still be running must never lose its resources.
       let compensation: CapsuleCreateCompensationResult | null = null
-      if (state.providerIntentConfirmed && !state.completionAttempted && context !== null) {
+      if (state.providerIntentConfirmed && !state.completionAttempted && !state.runtimeUncertain && context !== null) {
         compensation = await this.dependencies.compensator.compensate(context, state.compensation)
       }
       const classified = await this.dependencies.repository.fail({
@@ -253,7 +257,7 @@ export class CapsuleCreateExecutor<
         error,
         phase: state.phase,
         providerIntentConfirmed: state.providerIntentConfirmed,
-        providerOwnershipUncertain: state.providerOwnershipUncertain,
+        providerOwnershipUncertain: state.providerOwnershipUncertain || state.runtimeUncertain,
         completionAttempted: state.completionAttempted,
         compensation,
       })

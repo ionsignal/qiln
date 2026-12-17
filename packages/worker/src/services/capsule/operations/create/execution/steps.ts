@@ -2,7 +2,6 @@ import { CapsuleCreatePhase } from './phases'
 
 export const CapsuleCreateStepKey = {
   INITIALIZE_SSH_ACCESS_FENCE: CapsuleCreatePhase.INITIALIZE_SSH_ACCESS_FENCE,
-  PLAN_RESOURCES: CapsuleCreatePhase.PLAN_RESOURCES,
   MATERIALIZE_RESOURCES: CapsuleCreatePhase.RECORD_MATERIALIZE_RESOURCES,
   VERIFY_SOURCES: CapsuleCreatePhase.VERIFY_SOURCES,
   ENSURE_NAMESPACE: CapsuleCreatePhase.ENSURE_NAMESPACE,
@@ -10,6 +9,7 @@ export const CapsuleCreateStepKey = {
   CREATE_VOLUMES: CapsuleCreatePhase.CREATE_VOLUMES,
   CREATE_INSTANCE: CapsuleCreatePhase.CREATE_INSTANCE,
   WRITE_PROVISIONING_FILES: CapsuleCreatePhase.WRITE_PROVISIONING_FILES,
+  INSTALL_RECIPE: CapsuleCreatePhase.INSTALL_RECIPE,
   COMPLETE_CREATE: CapsuleCreatePhase.COMPLETE_CREATE,
 } as const
 
@@ -21,7 +21,6 @@ export type CapsuleCreateStepKey = (typeof CapsuleCreateStepKey)[keyof typeof Ca
  */
 export const CapsuleCreateStepKeys = [
   CapsuleCreateStepKey.INITIALIZE_SSH_ACCESS_FENCE,
-  CapsuleCreateStepKey.PLAN_RESOURCES,
   CapsuleCreateStepKey.MATERIALIZE_RESOURCES,
   CapsuleCreateStepKey.VERIFY_SOURCES,
   CapsuleCreateStepKey.ENSURE_NAMESPACE,
@@ -29,5 +28,6 @@ export const CapsuleCreateStepKeys = [
   CapsuleCreateStepKey.CREATE_VOLUMES,
   CapsuleCreateStepKey.CREATE_INSTANCE,
   CapsuleCreateStepKey.WRITE_PROVISIONING_FILES,
+  CapsuleCreateStepKey.INSTALL_RECIPE,
   CapsuleCreateStepKey.COMPLETE_CREATE,
 ] as const satisfies readonly CapsuleCreateStepKey[]

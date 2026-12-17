@@ -1,4 +1,5 @@
 import { CapsuleCreateAbandonmentHandler } from '../operations/create/abandonment'
+import { CapsuleCreateRecipeInstaller } from '../operations/create/execution/recipe'
 import { CapsuleCreateExecutor } from '../operations/create/executor'
 import { CapsuleCreateAcceptance } from '../operations/create/persistence/acceptance'
 import { CapsuleCreateClassification } from '../operations/create/persistence/classification'
@@ -16,6 +17,7 @@ import { CapsuleSnapshotStore } from '../snapshot/store'
 import type { OperationSupervisor } from '../../../coordination/supervisor'
 import type { IncusClient } from '../../../incus/client/index'
 import type { ProjectService } from '../../project'
+import type { SeedRecipeCatalog } from '../../seed/recipe'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../events'
 import type { CapsuleOperationReader } from '../operations/shared/operationReader'
 import type { CapsuleOperationStepStore } from '../operations/shared/operationStepStore'
@@ -31,6 +33,7 @@ export interface ComposeCapsuleCreateCapabilityOptions<
   channel: CapsuleChannel
   project: ProjectService
   blueprints: CapsuleBlueprintRegistry
+  recipes: SeedRecipeCatalog
   supervisor: OperationSupervisor
   placement: PlacementService<TDatabase, TTables>
   operationReader: CapsuleOperationReader<TDatabase, TTables>
@@ -49,7 +52,8 @@ export interface ComposedCapsuleCreateCapability<
 }
 
 /**
- * Composes the create operation vertical slice, which also serves fork.
+ * Composes the create operation vertical slice, which also serves recipe
+ * installation and fork.
  *
  * Construction performs no SQL, provider mutation, operation scheduling, event
  * publication, or command registration.
@@ -57,8 +61,7 @@ export interface ComposedCapsuleCreateCapability<
 export function composeCapsuleCreateCapability<TDatabase extends PostgresJsDatabase, TTables extends CapsuleTables>(
   options: ComposeCapsuleCreateCapabilityOptions<TDatabase, TTables>,
 ): ComposedCapsuleCreateCapability<TDatabase, TTables> {
-  const planner = new CapsuleCreateResourcePlanner()
-  const inventory = new CapsuleCreateInventoryPolicy(planner, options.project)
+  const inventory = new CapsuleCreateInventoryPolicy(new CapsuleCreateResourcePlanner(), options.project)
   const resources = new CapsuleCreateResourceStore(options.persistence)
   const repository = new CapsuleCreateRepository({
     acceptance: new CapsuleCreateAcceptance(options.persistence, options.operationReader),
@@ -67,20 +70,18 @@ export function composeCapsuleCreateCapability<TDatabase extends PostgresJsDatab
     classification: new CapsuleCreateClassification(options.persistence, inventory),
   })
   const driver = new CapsuleResourceDriver(options.incus, options.project)
-  const provisioner = new CapsuleCreateProvisioner({
-    resources,
-    driver,
-  })
-  const compensator = new CapsuleCreateCompensation({
-    resources,
-    driver,
-  })
   const executor = new CapsuleCreateExecutor({
     repository,
     steps: options.operationSteps,
-    planner,
-    provisioner,
-    compensator,
+    provisioner: new CapsuleCreateProvisioner({
+      resources,
+      driver,
+    }),
+    installer: new CapsuleCreateRecipeInstaller(options.incus),
+    compensator: new CapsuleCreateCompensation({
+      resources,
+      driver,
+    }),
     project: options.project,
     channel: options.channel,
     operationEvents: options.operationEvents,
@@ -91,6 +92,7 @@ export function composeCapsuleCreateCapability<TDatabase extends PostgresJsDatab
     executor,
     supervisor: options.supervisor,
     blueprints: options.blueprints,
+    recipes: options.recipes,
     images: options.incus.images,
     driver,
     placement: options.placement,

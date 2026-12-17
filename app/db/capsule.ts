@@ -45,6 +45,7 @@ export const {
   capsuleOperations,
   capsuleDestroyOperations,
   capsuleDestroyResources,
+  capsuleRecipeInstalls,
   capsuleOperationSteps,
   capsuleResources,
   capsulePreviews,

@@ -1,7 +1,7 @@
 import { isRecord } from '@qiln/core/server'
-import { IncusError } from '../../../errors'
-import { IncusResponseSchema, type IncusResponse } from '../schemas/response'
 import { detailsFromUnknown } from './error'
+import { IncusError } from '../../../errors'
+import { IncusResponseSchema, type IncusOperation, type IncusResponse } from '../schemas/response'
 import type { Response } from 'undici'
 
 export interface IncusParsedResponse {
@@ -179,8 +179,11 @@ export function data(
 }
 
 /**
- * Returns a successfully accepted async operation ID or indicates that Incus
- * completed the mutation synchronously.
+ * Returns the accepted async operation record or indicates that Incus completed
+ * the mutation synchronously.
+ *
+ * The operation reference and its metadata must identify the same provider
+ * operation. Disagreement leaves the mutation outcome uncertain.
  */
 export function operation(
   parsed: IncusParsedResponse,
@@ -194,7 +197,7 @@ export function operation(
     }
   | {
       kind: 'async'
-      operationId: string
+      operation: IncusOperation
     } {
   const envelope = parsed.envelope
   if (envelope.type === 'error') {
@@ -208,9 +211,19 @@ export function operation(
       kind: 'sync',
     }
   }
+  const operationId = envelope.metadata.id
+  if (new URL(envelope.operation, 'http://localhost').pathname !== `/1.0/operations/${encodeURIComponent(operationId)}`) {
+    throw new IncusError('Incus async operation reference does not match its operation metadata.', 'VALIDATION_ERROR', {
+      path: options.path,
+      method: options.method,
+      operationId,
+      uncertainProviderOutcome: true,
+      terminalProviderStateObserved: false,
+    })
+  }
   return {
     kind: 'async',
-    operationId: envelope.metadata.id,
+    operation: envelope.metadata,
   }
 }
 

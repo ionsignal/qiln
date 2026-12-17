@@ -1,5 +1,6 @@
 export * from './ssh'
 export * from './blueprint'
+export * from './seed/recipe'
 export * from './capsule/actor'
 export * from './capsule/state'
 export * from './capsule/read'

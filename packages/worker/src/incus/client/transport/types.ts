@@ -9,6 +9,7 @@ export interface IncusEndpoints {
 
 export interface OperationAttempt {
   path: string
+  timeoutMs: number
   deadlineAt: number
   controller: AbortController
   timer: ReturnType<typeof setTimeout> | null
@@ -17,7 +18,7 @@ export interface OperationAttempt {
 
 export interface PendingOperation {
   attempt: OperationAttempt
-  resolve: () => void
+  resolve: (operation: IncusOperation) => void
   reject: (error: IncusError) => void
   probeTimer: ReturnType<typeof setTimeout> | null
   probeInFlight: boolean
@@ -29,6 +30,7 @@ export interface PendingOperation {
 export type OperationSettlement =
   | {
       ok: true
+      operation: IncusOperation
     }
   | {
       ok: false
@@ -36,4 +38,4 @@ export type OperationSettlement =
     }
 
 export type OperationProbe = (operationId: string, project: string | undefined, signal: AbortSignal) => Promise<unknown>
-export type OperationObserver = (operation: IncusOperation) => void
+export type OperationObserver = (value: unknown) => void

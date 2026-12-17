@@ -1,6 +1,22 @@
 import { z } from 'zod'
 
 /**
+ * One Incus operation record. Operation-specific `metadata` is retained so
+ * terminal observations can carry results such as an execution exit status.
+ */
+export const IncusOperationSchema = z.object({
+  id: z.string(),
+  class: z.string(),
+  description: z.string(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  status: z.string(),
+  status_code: z.number(),
+  err: z.string().optional(),
+  metadata: z.record(z.string(), z.unknown()).nullish(),
+})
+
+/**
  * Incus uses a universal envelope for all API responses. We use a discriminated
  * union to strictly handle errors even when HTTP 200 is returned.
  */
@@ -16,11 +32,7 @@ export const IncusResponseSchema = z.discriminatedUnion('type', [
     status: z.string(),
     status_code: z.number(),
     operation: z.string(),
-    metadata: z.object({
-      id: z.string(),
-      status: z.string(),
-      status_code: z.number(),
-    }),
+    metadata: IncusOperationSchema,
   }),
   z.object({
     type: z.literal('error'),
@@ -29,21 +41,13 @@ export const IncusResponseSchema = z.discriminatedUnion('type', [
   }),
 ])
 
-export const IncusOperationSchema = z.object({
-  id: z.string(),
-  class: z.string(),
-  description: z.string(),
-  created_at: z.string(),
-  updated_at: z.string(),
-  status: z.string(),
-  status_code: z.number(),
-  err: z.string().optional(),
-})
-
+/**
+ * Operation events are validated only as envelopes. The operation tracker owns
+ * validation of the forwarded operation record.
+ */
 export const IncusEventSchema = z.object({
-  timestamp: z.string(),
   type: z.literal('operation'),
-  metadata: IncusOperationSchema,
+  metadata: z.unknown(),
 })
 
 /**
