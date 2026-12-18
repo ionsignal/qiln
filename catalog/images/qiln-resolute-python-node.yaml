@@ -91,11 +91,11 @@ packages:
         - python3.13
         - python3.13-dev
         - python3.13-venv
-      flags:
-        - --no-install-recommends
 
         # NodeSource supplies Node.js and its initial npm installation.
         - nodejs
+      flags:
+        - --no-install-recommends
       action: install
 
   repositories:
