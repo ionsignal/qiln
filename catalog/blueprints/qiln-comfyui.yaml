@@ -7,10 +7,8 @@ image_alias: qiln-resolute-python-node
 provisioning:
   volumes:
     - name: app
-      type: clone
-      source:
-        volume: qiln-comfyui-dev
-        snapshot: seed
+      type: empty
+      versioned: true
       mount_path: /workspace/app
       shifted: true
       readonly: false
@@ -122,7 +120,8 @@ provisioning:
       mode: '0755'
 
     # The systemd launcher passes this configuration explicitly. Custom nodes
-    # and API nodes remain disabled for the initial GPU-enabled smoke path.
+    # remain disabled and the frontend stays offline for the initial
+    # GPU-enabled smoke path.
     - path: /workspace/data/config/extra_model_paths.yaml
       uid: 1000
       gid: 1000
@@ -140,8 +139,9 @@ provisioning:
           loras: loras/
           vae: vae/
 
-    # Create installs this unit offline. Cloud-init only prepares ownership;
-    # systemd owns application startup on the first and subsequent branch boots.
+    # Create installs this unit offline after the recipe has populated the app
+    # volume. The unit gates on the recipe's installed marker, so systemd owns
+    # application startup only on normal branch boots, never during installation.
     - path: /etc/systemd/system/qiln-comfyui.service
       uid: 0
       gid: 0
@@ -164,6 +164,7 @@ provisioning:
         ExecStartPre=/usr/bin/mountpoint --quiet /workspace/outputs
         ExecStartPre=/usr/bin/mountpoint --quiet /workspace/models/shared
         ExecStartPre=/usr/bin/mountpoint --quiet /workspace/models/private
+        ExecStartPre=/usr/bin/test -r /workspace/app/.qiln/installed
         ExecStartPre=/usr/bin/test -x /workspace/app/.venv/bin/python
         ExecStartPre=/usr/bin/test -r /workspace/app/main.py
         ExecStartPre=/usr/bin/test -r /workspace/data/config/extra_model_paths.yaml
@@ -180,7 +181,7 @@ provisioning:
           --output-directory /workspace/outputs \
           --temp-directory /workspace/outputs \
           --disable-all-custom-nodes \
-          --disable-api-nodes
+          --offline
         Restart=on-failure
         RestartSec=10
         TimeoutStopSec=60
@@ -229,3 +230,9 @@ applications:
       path: /
       expected_statuses:
         - 200
+
+recipe:
+  name: comfyui
+  revision: 1
+  digest: sha256:e84083eb45d3f6a7ed3470780c7264ac03a912db99b2657871737ffa426f3dd5
+  volume: app
