@@ -29,9 +29,9 @@ export type StartState = 'running' | 'stopped'
 
 const MINIMUM_PASSWORD_LENGTH = 12
 const PROBE_TIMEOUT_MS = 10_000
-const email = z.email()
-
 const UNIT = 'unit exited zero · completion only, not application correctness'
+
+const email = z.email()
 
 const RESULTS: Record<StartupAction, StepResult> = {
   'start-instance': { outcome: 'verified', detail: 'running · guest prerequisites active' },
@@ -45,7 +45,7 @@ const RESULTS: Record<StartupAction, StepResult> = {
 
 const DETAILS: Partial<Record<StartupAction, string>> = {
   install: 'npm install with lifecycle scripts and network access; replaces node_modules in the checkout',
-  build: 'writes packages/*/dist, ssh/dist, and app/dist in the writable checkout',
+  build: 'writes packages/*/dist, ssh/dist, and worker/dist in the writable checkout',
   migrate: 'changes the persistent PostgreSQL volume; applied migrations are never rolled back',
   grant: 'applies the SSH role privileges in one transaction',
   'create-admin': 'prompted next, pushed as a one-shot protected file, and removed when the script reads it',

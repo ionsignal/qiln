@@ -8,15 +8,11 @@ import type { IncusOperation, IncusOperationRef } from '../../transport/incus/ty
 import type { Admin, StartupAction, UnitAction } from './types'
 
 const { startup, orchestrator } = INSTALLER_SPEC
+const returned: StepOutcome = { kind: 'returned' }
 
 type Check = keyof typeof startup.waitSeconds
 
-/**
- * Identifies the polling script bytes for the approval recipe.
- */
 export const WAIT_SCRIPT = waitScript
-
-const returned: StepOutcome = { kind: 'returned' }
 
 /**
  * The unit takes its environment from the same files as the development
@@ -83,9 +79,6 @@ export class Guest {
     )
   }
 
-  /**
-   * Whether the guest passed the check within the given seconds. Zero checks once.
-   */
   public wait(check: Check, seconds = startup.waitSeconds[check]): Promise<boolean> {
     return this.guarded('wait for the orchestrator guest', async () => {
       const operation = await this.client.execInstance(orchestrator.name, [
@@ -95,15 +88,12 @@ export class Guest {
         'qiln',
         check,
         String(seconds),
+        ...startup.services,
       ])
       return (await this.client.waitOperation(operation)).exitCode === 0
     })
   }
 
-  /**
-   * The script reads the file once and unlinks it, so the password only exists
-   * in the guest between this write and that read.
-   */
   public writeAdmin(admin: Admin): Promise<void> {
     const { adminFile, uid, gid } = startup
     return this.guarded('write the administrator file into the orchestrator', () =>
@@ -119,11 +109,6 @@ export class Guest {
     return this.attempt(() => this.client.execInstance(orchestrator.name, command), exited)
   }
 
-  /**
-   * A rejected request is a definite absence of effect. Once Incus accepted the
-   * operation, or when the outcome is unknown, the step may have run partly or
-   * fully. A cancellation is thrown, which leaves the step open as evidence.
-   */
   private async attempt(
     start: () => Promise<IncusOperationRef>,
     judge: (operation: IncusOperation) => StepOutcome,

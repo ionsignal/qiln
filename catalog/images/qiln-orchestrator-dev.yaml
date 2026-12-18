@@ -175,6 +175,10 @@ actions:
       rm -f /etc/ssh/ssh_host_*
       rmdir /run/sshd
 
+      /bin/sh -n /usr/local/sbin/qiln-instance-bootstrap
+      test -x /usr/bin/systemd-notify
+      test -x /usr/bin/node
+
       systemctl enable ssh.service
       systemctl enable caddy.service
       systemctl enable postgresql.service
@@ -183,6 +187,7 @@ actions:
       systemctl enable nats-server.service
 
       systemctl disable qiln-dev.service
+      systemctl disable qiln-worker-dev.service
       systemctl disable qiln-ssh-dev.service
 
 files:
@@ -204,7 +209,7 @@ files:
       ▄█████▄ ██ ██     ███  ██
       ██   ██ ██ ██     ██ ▀▄██
       ▀█████▀ ██ ██████ ██   ██
-        ▀▀▀ 
+        ▀▀▀
 
       Qiln · Development Orchestrator
       Versioned AI workflow capsules
@@ -212,17 +217,19 @@ files:
       Paths
         Checkout       /opt/qiln
         Web config     /etc/qiln/runtime.env
+        Worker config  /etc/qiln/worker.env
         SSH config     /etc/qiln/ssh.env
         Ingress env    /run/qiln/ingress.env
         Host bindings  /run/qiln/qiln-host-bindings.json
 
       Services
-        Status         systemctl status qiln-dev qiln-ssh-dev
-        Logs           journalctl -u qiln-dev -u qiln-ssh-dev -f
+        Status         systemctl status qiln-dev qiln-worker-dev qiln-ssh-dev
+        Logs           journalctl -u qiln-dev -u qiln-worker-dev -u qiln-ssh-dev -f
 
       Manual development (from /opt/qiln, in separate terminals)
-        Load ingress   set -a; . /run/qiln/ingress.env; set +a
-        Web + Worker   npm run server:dev
+        Web            npm run server:dev (stop the Web service first)
+        Worker build   npm run worker:dev (build only, no automatic restart)
+        Worker reload  systemctl restart qiln-worker-dev after operations finish
         SSH build      npm run ssh:dev (qiln-ssh-dev runs the output)
 
       Development only image
@@ -299,10 +306,9 @@ files:
       password_encryption = 'scram-sha-256'
 
   # PostgreSQL administration and Qiln application access use local peer
-  # authentication. The Web and SSH roles each match the operating-system user
-  # of the same name, and the SSH role's privileges are limited by
-  # app/server/db/grants.ts. TCP clients must use SCRAM credentials explicitly
-  # created outside this image.
+  # authentication. Web and Worker share the qiln development identity. The
+  # SSH role's privileges are limited by app/server/db/grants.ts. TCP clients
+  # must use SCRAM credentials explicitly created outside this image.
   - path: /etc/postgresql/18/main/pg_hba.conf
     generator: dump
     uid: 0
@@ -519,17 +525,10 @@ files:
       [Install]
       WantedBy=multi-user.target
 
-  # One root-owned prerequisite owns this concrete orchestrator's SSH host
-  # identity and administrator roster. It also materializes the development
-  # shell Host credential, the non-secret ingress overlay and host bindings, and
-  # a root-only, NATS-only credential for the SSH authority. The SSH credential
-  # is derived from the Host credential so the installer's credential set stays
-  # unchanged. systemd services import their own private copies of their
-  # credentials and read the shared overlay. The Worker reads the shared host
-  # bindings file in place.
-  #
-  # TODO(ssh-credential): Delete the derivation once the installer delivers an
-  # SSH-only credential directly.
+  # Only this root prerequisite imports the installer Host credential. Web
+  # receives the cookie secret and NATS token. Worker and SSH receive separate
+  # NATS-only files; Worker reaches local Incus through the proxy socket.
+  # The shared development UID and token do not isolate privileged services.
   - path: /usr/local/sbin/qiln-instance-bootstrap
     generator: dump
     uid: 0
@@ -542,7 +541,8 @@ files:
       umask 077
 
       readonly runtime_directory='/run/qiln'
-      readonly host_environment_path='/run/qiln/qiln-host.env'
+      readonly web_environment_path='/run/qiln/qiln-host.env'
+      readonly worker_environment_path='/run/qiln/qiln-worker.env'
       readonly ingress_environment_path='/run/qiln/ingress.env'
       readonly ssh_environment_path='/run/qiln/qiln-ssh.env'
       readonly host_bindings_path='/run/qiln/qiln-host-bindings.json'
@@ -785,18 +785,34 @@ files:
           fail "Materialized ${environment_description} must be owned by root:qiln with mode 0640."
         fi
 
-        mv -f -- "${environment_temporary_path}" "${environment_destination_path}"
+        mv -fT -- "${environment_temporary_path}" "${environment_destination_path}"
         environment_temporary_path=''
       }
 
-      write_ssh_environment() {
-        validate_materialized_destination "${ssh_environment_path}" 'Materialized Qiln SSH credential dotenv'
-
-        environment_temporary_path="$(mktemp "${runtime_directory}/.qiln-environment.XXXXXX")"
-        grep '^NATS_TOKEN=' "${host_environment_credential_path}" > "${environment_temporary_path}" ||
-          fail 'Qiln Host credential dotenv must contain NATS_TOKEN.'
-
-        mv -f -- "${environment_temporary_path}" "${ssh_environment_path}"
+      # Never publish the unfiltered installer file. Only the Web projection
+      # must also be readable from the development shell and transient DB units.
+      write_service_credential() {
+        credential_destination=$1
+        validate_materialized_destination "${credential_destination}" 'Service credential'
+        environment_temporary_path="$(mktemp "${runtime_directory}/.qiln-credential.XXXXXX")"
+        case "${credential_destination}" in
+          "${web_environment_path}")
+            grep -E '^(NATS_TOKEN|FASTIFY_COOKIE_SECRET)=' "${host_environment_credential_path}" > "${environment_temporary_path}"
+            validate_environment "${environment_temporary_path}" 'Web credential' 'NATS_TOKEN FASTIFY_COOKIE_SECRET'
+            chmod 0400 "${environment_temporary_path}"
+            chown qiln:qiln "${environment_temporary_path}"
+            ;;
+          "${worker_environment_path}"|"${ssh_environment_path}")
+            grep '^NATS_TOKEN=' "${host_environment_credential_path}" > "${environment_temporary_path}"
+            validate_environment "${environment_temporary_path}" 'Service credential' 'NATS_TOKEN'
+            chmod 0600 "${environment_temporary_path}"
+            chown root:root "${environment_temporary_path}"
+            ;;
+          *)
+            fail 'Unknown service credential destination.'
+            ;;
+        esac
+        mv -fT -- "${environment_temporary_path}" "${credential_destination}"
         environment_temporary_path=''
       }
 
@@ -808,7 +824,7 @@ files:
 
         chown qiln:qiln "${authorized_keys_temporary_path}"
         chmod 0600 "${authorized_keys_temporary_path}"
-        mv -f -- "${authorized_keys_temporary_path}" "${authorized_keys_path}"
+        mv -fT -- "${authorized_keys_temporary_path}" "${authorized_keys_path}"
         authorized_keys_temporary_path=''
       }
 
@@ -828,16 +844,17 @@ files:
       readonly orchestrator_authorized_keys_credential_path="${credential_directory}/qiln-orchestrator-authorized-keys"
 
       validate_regular_file "${orchestrator_authorized_keys_credential_path}" 'Orchestrator SSH authorized-key credential'
-      validate_regular_file "${host_environment_credential_path}" 'Qiln Host credential dotenv'
+      validate_environment "${host_environment_credential_path}" 'Qiln Host credential dotenv' 'NATS_TOKEN FASTIFY_COOKIE_SECRET'
       validate_regular_file "${host_bindings_credential_path}" 'Qiln host bindings credential'
       validate_environment "${ingress_environment_credential_path}" 'Qiln ingress credential dotenv' "${ingress_environment_keys}"
       validate_authorized_keys_roster "${orchestrator_authorized_keys_credential_path}"
       ensure_runtime_directory
       ensure_ssh_directory
-      write_environment "${host_environment_credential_path}" "${host_environment_path}" 'Qiln Host credential dotenv'
+      write_service_credential "${web_environment_path}"
+      write_service_credential "${worker_environment_path}"
+      write_service_credential "${ssh_environment_path}"
       write_environment "${ingress_environment_credential_path}" "${ingress_environment_path}" 'Qiln ingress credential dotenv'
       write_environment "${host_bindings_credential_path}" "${host_bindings_path}" 'Qiln host bindings'
-      write_ssh_environment
       write_authorized_keys
 
   - path: /etc/systemd/system/qiln-instance-bootstrap.service
@@ -849,7 +866,7 @@ files:
       [Unit]
       Description=Initialize Qiln instance identity and development credentials
       After=local-fs.target
-      Before=ssh.service qiln-dev.service qiln-ssh-dev.service
+      Before=ssh.service qiln-dev.service qiln-worker-dev.service qiln-ssh-dev.service
 
       [Service]
       Type=oneshot
@@ -904,14 +921,14 @@ files:
       ExecStart=/usr/sbin/nats-server -c %d/nats-server.conf
       PrivateTmp=true
 
-  # Shared LXC compatibility drop-in for nats-server, qiln-ssh-dev, qiln-dev, and
-  # caddy. The identical filename shadows Resolute's generated type-wide LXC
+  # Shared LXC compatibility drop-in for NATS, SSH, Web, Worker, and Caddy.
+  # The identical filename shadows Resolute's generated type-wide LXC
   # drop-in for each unit without modifying /run. It preserves the five
   # non-credential settings that must stay relaxed inside the container and
   # omits the empty LoadCredential and ImportCredential resets that would clear
   # the credentials these units import. NoNewPrivileges=true deliberately
   # replaces the generated "no": this drop-in sorts after every other drop-in,
-  # so it is the single authority for that hardening on these four units.
+  # so it is the single authority for that hardening on these five units.
   - &lxc-service-compat
     path: /etc/systemd/system/nats-server.service.d/zzz-lxc-service.conf
     generator: dump
@@ -979,10 +996,7 @@ files:
     content: |-
       qiln ALL=(ALL) NOPASSWD: ALL
 
-  # Non-secret Web and embedded Worker configuration. Manual development runs
-  # export these values before starting the Host. The host bindings file is the
-  # installer-delivered, non-secret placement of this host, materialized by the
-  # instance bootstrap.
+  # Non-secret Web configuration shared with the installer's database scripts.
   - path: /etc/qiln/runtime.env
     generator: dump
     uid: 0
@@ -991,7 +1005,6 @@ files:
     content: |-
       NODE_ENV=development
       FASTIFY_APP_PATH=/opt/qiln/app
-      APP_DEFINITIONS_PATH=/opt/qiln/catalog/blueprints
       VITE_HOST_DEV=localhost
       QILN_LOAD_DOTENV=false
 
@@ -1002,12 +1015,27 @@ files:
       DATABASE_LOG_QUERIES=false
       NATS_SERVERS=nats://127.0.0.1:4222
 
+  # The Worker owns the catalog, host bindings, and provider endpoints.
+  - path: /etc/qiln/worker.env
+    generator: dump
+    uid: 0
+    gid: 0
+    mode: '0644'
+    content: |-
+      NODE_ENV=development
+      APP_DEFINITIONS_PATH=/opt/qiln/catalog/blueprints
+      QILN_HOST_BINDINGS_PATH=/run/qiln/qiln-host-bindings.json
+
+      PGHOST=/var/run/postgresql
+      PGPORT=5432
+      PGUSER=qiln
+      DATABASE_URL=postgresql:///qiln
+      NATS_SERVERS=nats://127.0.0.1:4222
+
       QILN_CADDY_ENDPOINT=http://127.0.0.1:2019
       QILN_CADDY_SERVER=qiln
       QILN_CADDY_FALLBACK_ID=qiln-route-fallback-experimental
       QILN_ROUTING_INGRESS_ENDPOINT=http://127.0.0.1:8080
-      QILN_EMBEDDED_WORKER_ENABLED=true
-      QILN_HOST_BINDINGS_PATH=/run/qiln/qiln-host-bindings.json
 
       INCUS_ENDPOINT=unix:///var/lib/incus/unix.socket
       INCUS_REJECT_UNAUTHORIZED=true
@@ -1089,12 +1117,56 @@ files:
   - <<: *lxc-service-compat
     path: /etc/systemd/system/qiln-ssh-dev.service.d/zzz-lxc-service.conf
 
-  # This development-only service runs the Qiln Host and embedded Worker in one
-  # process. The installer must supply the validated host checkout at /opt/qiln
-  # through its writable source device. Guest writes modify the host checkout;
-  # this tradeoff is intentional for developer velocity and is not an immutable
+  # Run Node directly, never through a watcher. Worker notifies systemd only
+  # after authority acquisition, startup reconciliation and responder flush.
+  # Ordering keeps SSH available during a coordinated shutdown without making
+  # independent SSH or Web restarts restart the Worker.
+  - path: /etc/systemd/system/qiln-worker-dev.service
+    generator: dump
+    uid: 0
+    gid: 0
+    mode: '0644'
+    content: |-
+      [Unit]
+      Description=Qiln standalone development Worker
+      Requires=postgresql@18-main.service qiln-postgres-bootstrap.service nats-server.service qiln-instance-bootstrap.service
+      After=network-online.target postgresql@18-main.service qiln-postgres-bootstrap.service nats-server.service qiln-instance-bootstrap.service caddy.service qiln-ssh-dev.service
+      Wants=network-online.target caddy.service qiln-ssh-dev.service
+
+      [Service]
+      Type=notify
+      NotifyAccess=all
+      User=qiln
+      Group=qiln
+      WorkingDirectory=/opt/qiln
+      EnvironmentFile=/etc/qiln/worker.env
+      EnvironmentFile=/run/qiln/ingress.env
+      LoadCredential=qiln-worker.env:/run/qiln/qiln-worker.env
+      Environment=QILN_WORKER_CREDENTIAL_PATH=%d/qiln-worker.env
+      ExecStartPre=/usr/bin/test -r %d/qiln-worker.env
+      ExecStartPre=/usr/bin/test -r /run/qiln/qiln-host-bindings.json
+      ExecStartPre=/usr/bin/test -r /opt/qiln/worker/dist/index.js
+      ExecStart=/usr/bin/node /opt/qiln/worker/dist/index.js
+      Restart=no
+      TimeoutStartSec=900s
+      TimeoutStopSec=120s
+      UMask=0077
+      PrivateTmp=true
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - <<: *lxc-service-compat
+    path: /etc/systemd/system/qiln-worker-dev.service.d/zzz-lxc-service.conf
+
+  # The installer supplies the validated host checkout at /opt/qiln through
+  # its writable source device. Guest writes modify the host checkout; this
+  # tradeoff is intentional for developer velocity and is not an immutable
   # runtime deployment. Dependency installation, build outputs, and database
   # migrations remain separate explicit developer or operator actions.
+  #
+  # Ordering applies when all applications are started together. Web does
+  # not own Worker startup, shutdown, or restarts.
   - path: /etc/systemd/system/qiln-dev.service
     generator: dump
     uid: 0
@@ -1102,10 +1174,10 @@ files:
     mode: '0644'
     content: |-
       [Unit]
-      Description=Qiln development server with embedded Worker
+      Description=Qiln Web development server
       Requires=postgresql@18-main.service qiln-postgres-bootstrap.service nats-server.service qiln-instance-bootstrap.service
-      After=network-online.target postgresql@18-main.service qiln-postgres-bootstrap.service nats-server.service qiln-instance-bootstrap.service qiln-ssh-dev.service
-      Wants=network-online.target qiln-ssh-dev.service
+      After=network-online.target postgresql@18-main.service qiln-postgres-bootstrap.service nats-server.service qiln-instance-bootstrap.service qiln-ssh-dev.service qiln-worker-dev.service
+      Wants=network-online.target
 
       [Service]
       Type=simple
@@ -1114,11 +1186,11 @@ files:
       WorkingDirectory=/opt/qiln
       EnvironmentFile=/etc/qiln/runtime.env
       EnvironmentFile=/run/qiln/ingress.env
-      ImportCredential=qiln-host.env
-      Environment=QILN_HOST_CREDENTIAL_PATH=%d/qiln-host.env
-      ExecStartPre=/usr/bin/test -r %d/qiln-host.env
+      LoadCredential=qiln-web.env:/run/qiln/qiln-host.env
+      Environment=QILN_HOST_CREDENTIAL_PATH=%d/qiln-web.env
+      ExecStartPre=/usr/bin/test -r %d/qiln-web.env
       ExecStart=/usr/bin/npm run server:dev
-      TimeoutStopSec=30s
+      TimeoutStopSec=40s
       UMask=0027
       PrivateTmp=true
 

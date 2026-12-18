@@ -170,15 +170,6 @@ export const INSTALLER_SPEC = Object.freeze({
     sourceDeviceName: 'source',
     sourceMountPath: '/opt/qiln',
   },
-  /**
-   * What the orchestrator provides for the capsules it hosts. `acl` is the one
-   * network ACL that every capsule NIC binds, and `directories` map the names
-   * that Blueprints bind to host paths. Every managed volume gets
-   * `volumeQuotaGiB`, so a ComfyUI capsule of four managed volumes commits
-   * 128 GiB of the pool. `reserveGiB` is pool space withheld beyond the
-   * PostgreSQL volume for orchestrator state. `bindingsSchemaVersion` must match
-   * the host bindings contract of @qiln/core.
-   */
   capsules: {
     acl: 'qiln-capsules',
     bindingsKey: BINDINGS_KEY,
@@ -231,7 +222,7 @@ export const INSTALLER_SPEC = Object.freeze({
     environmentFiles: ['/etc/qiln/runtime.env', '/run/qiln/ingress.env'],
     hostCredentialPath: '/run/qiln/qiln-host.env',
     adminFile: '/home/qiln/.qiln-admin.json',
-    services: ['qiln-ssh-dev', 'qiln-dev'],
+    services: ['qiln-worker-dev', 'qiln-ssh-dev', 'qiln-dev'],
     waitSeconds: {
       prerequisites: 180,
       ready: 900,

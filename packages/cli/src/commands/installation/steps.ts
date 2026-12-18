@@ -52,7 +52,7 @@ export const START_STEPS: Record<StartupAction, StepText> = {
   },
   build: {
     short: 'Build development outputs',
-    label: 'Build the package and SSH authority development outputs',
+    label: 'Build the package, SSH authority, and Worker development outputs',
   },
   migrate: {
     short: 'Migrate database',
@@ -68,6 +68,6 @@ export const START_STEPS: Record<StartupAction, StepText> = {
   },
   'start-services': {
     short: 'Start services',
-    label: 'Start the SSH authority and the Web server with its embedded Worker',
+    label: 'Start the Worker, the SSH authority, and the Web server',
   },
 }
