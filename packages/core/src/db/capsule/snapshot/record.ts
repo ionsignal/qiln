@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
-import { check, index, pgTable, timestamp, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
-import { foreign } from '../foreign'
+import { check, index, pgTable, uniqueIndex, type PgColumn } from 'drizzle-orm/pg-core'
+import { foreign, primaryId, timestampMs } from '../columns'
 
 /**
  * Immutable committed restoration evidence for one capsule state.
@@ -24,24 +24,12 @@ export function createCapsuleSnapshotsTable(capsuleIdColumn: PgColumn, operation
   return pgTable(
     'capsule_snapshots',
     {
-      id: uuid('id')
-        .primaryKey()
-        .default(sql`uuidv7()`),
+      id: primaryId(),
       capsuleId: foreign.required('capsule_id', capsuleIdColumn, 'restrict'),
       createdByOperationId: foreign.required('created_by_operation_id', operationIdColumn, 'restrict'),
       retiredByOperationId: foreign.optional('retired_by_operation_id', operationIdColumn, 'restrict'),
-      retiredAt: timestamp('retired_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      }),
-      createdAt: timestamp('created_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      })
-        .notNull()
-        .defaultNow(),
+      retiredAt: timestampMs('retired_at'),
+      createdAt: timestampMs('created_at').notNull().defaultNow(),
     },
     table => [
       index('capsule_snapshots_capsule_created_idx').on(table.capsuleId, table.createdAt),

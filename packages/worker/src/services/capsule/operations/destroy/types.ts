@@ -8,10 +8,9 @@ import type {
   CapsuleDestroyResourcePlan,
   CapsuleOperationRequestHash,
   CapsulePlacementPin,
-  CapsuleState,
   CapsuleTables,
 } from '@qiln/core/server'
-import type { CapsuleOperationTransitionOutput } from '../shared'
+import type { CapsuleOperationOutcome } from '../shared'
 
 export type DestroyOperation = CapsuleTables['capsuleOperations']['$inferSelect']
 export type DestroyCapsule = CapsuleTables['capsules']['$inferSelect']
@@ -36,12 +35,7 @@ export type AcceptDestroyCapsuleOperationInput = DestroyIdentity &
     requestHash: CapsuleOperationRequestHash
   }
 
-export interface DestroyCapsuleTerminalResult {
-  operation: CapsuleOperationTransitionOutput
-  capsule: CapsuleState
-}
-
-export interface DestroyCapsuleRepositoryResult extends DestroyCapsuleTerminalResult {
+export interface DestroyCapsuleRepositoryResult extends CapsuleOperationOutcome {
   newlyAccepted: boolean
   receipt: CapsuleDestroyReceipt
 }

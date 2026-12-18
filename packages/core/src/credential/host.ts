@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 
 export type CredentialSource = Readonly<Record<string, string | undefined>>
-export type HostCredential = z.output<typeof HostCredentialSchema>
+export type WebCredential = z.output<typeof WebCredentialSchema>
+export type WorkerCredential = z.output<typeof WorkerCredentialSchema>
 
 const SecretSchema = z
   .string()
@@ -22,8 +23,15 @@ const NatsTokenSchema = z.object({
   NATS_TOKEN: SecretSchema,
 })
 
-const HostCredentialSchema = NatsTokenSchema.extend({
+const WebCredentialSchema = NatsTokenSchema.extend({
   FASTIFY_COOKIE_SECRET: SecretSchema,
+}).transform(credential => ({
+  natsToken: credential.NATS_TOKEN,
+  cookieSecret: credential.FASTIFY_COOKIE_SECRET,
+}))
+
+const WorkerCredentialSchema = NatsTokenSchema.extend({
+  INCUS_BASIC_AUTH: z.string().min(1).optional(),
   INCUS_CLIENT_CERT_B64: Base64Schema.optional(),
   INCUS_CLIENT_KEY_B64: Base64Schema.optional(),
 })
@@ -36,13 +44,12 @@ const HostCredentialSchema = NatsTokenSchema.extend({
   )
   .transform(credential => ({
     natsToken: credential.NATS_TOKEN,
-    cookieSecret: credential.FASTIFY_COOKIE_SECRET,
     incus: {
+      basicAuth: credential.INCUS_BASIC_AUTH,
       cert: credential.INCUS_CLIENT_CERT_B64,
       key: credential.INCUS_CLIENT_KEY_B64,
     },
   }))
-
 
 function parse<TOutput>(schema: z.ZodType<TOutput>, source: CredentialSource, label: string): TOutput {
   const result = schema.safeParse(source)
@@ -86,8 +93,12 @@ export async function readCredentialSource(path: string | undefined): Promise<Cr
   return file ? parseCredentialFile(await readFile(file, 'utf8')) : process.env
 }
 
-export function parseHostCredential(source: CredentialSource): HostCredential {
-  return parse(HostCredentialSchema, source, 'Host credential')
+export function parseWebCredential(source: CredentialSource): WebCredential {
+  return parse(WebCredentialSchema, source, 'Web credential')
+}
+
+export function parseWorkerCredential(source: CredentialSource): WorkerCredential {
+  return parse(WorkerCredentialSchema, source, 'Worker credential')
 }
 
 export function parseNatsToken(source: CredentialSource): string {

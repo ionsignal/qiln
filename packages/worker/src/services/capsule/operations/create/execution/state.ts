@@ -19,7 +19,8 @@ export interface CapsuleCreateInstanceCompensationTarget {
 }
 
 export type CapsuleCreateCompensationTarget =
-  CapsuleCreateVolumeCompensationTarget | CapsuleCreateInstanceCompensationTarget
+  | CapsuleCreateVolumeCompensationTarget
+  | CapsuleCreateInstanceCompensationTarget
 
 export interface CapsuleCreateDerivedProvisioningFile {
   resourceId: string
@@ -33,14 +34,16 @@ function volumeIdentity(pool: string, volumeName: string): string {
 }
 
 /**
- * Same-process compensation scope containing only direct resources whose
- * successful provider creation has also been durably recorded.
+ * Same-process compensation scope containing only capsule-owned resources
+ * whose successful provider creation has also been durably recorded.
+ *
+ * Shared seed artifacts have no representation in this scope.
  */
 export class CapsuleCreateCompensationScope {
-  private readonly directTargets: CapsuleCreateCompensationTarget[] = []
+  private readonly volumes: CapsuleCreateVolumeCompensationTarget[] = []
   private readonly derivedFiles: CapsuleCreateDerivedProvisioningFile[] = []
   private readonly createdVolumeResourceIds = new Map<string, string>()
-  private createdInstanceResourceId: string | null = null
+  private instance: CapsuleCreateInstanceCompensationTarget | null = null
 
   public recordCreatedVolume(
     resourceId: string,
@@ -48,7 +51,7 @@ export class CapsuleCreateCompensationScope {
     volume: CapsuleCreateVolumeResource,
   ): void {
     this.createdVolumeResourceIds.set(volumeIdentity(volume.pool, volume.volumeName), resourceId)
-    this.directTargets.push({
+    this.volumes.push({
       kind: 'volume',
       resourceId,
       resourceKey: volume.resourceKey,
@@ -59,14 +62,13 @@ export class CapsuleCreateCompensationScope {
   }
 
   public recordCreatedInstance(resourceId: string, resource: CapsuleCreateResourceInput, instanceName: string): void {
-    this.createdInstanceResourceId = resourceId
-    this.directTargets.push({
+    this.instance = {
       kind: 'instance',
       resourceId,
       resourceKey: resource.resourceKey,
       resource,
       instanceName,
-    })
+    }
   }
 
   public recordDerivedProvisioningFile(file: CapsuleCreateDerivedProvisioningFile): void {
@@ -74,15 +76,20 @@ export class CapsuleCreateCompensationScope {
   }
 
   public getCreatedInstanceResourceId(): string | null {
-    return this.createdInstanceResourceId
+    return this.instance?.resourceId ?? null
   }
 
   public getCreatedVolumeResourceId(pool: string, volumeName: string): string | undefined {
     return this.createdVolumeResourceIds.get(volumeIdentity(pool, volumeName))
   }
 
+  /**
+   * Builders create additional volumes after their instance. Reverse creation
+   * order alone would attempt to delete attached volumes before the instance.
+   */
   public listDirectTargetsInCompensationOrder(): readonly CapsuleCreateCompensationTarget[] {
-    return [...this.directTargets].reverse()
+    const volumes = [...this.volumes].reverse()
+    return this.instance ? [this.instance, ...volumes] : volumes
   }
 
   public listDerivedProvisioningFiles(): readonly CapsuleCreateDerivedProvisioningFile[] {
@@ -93,8 +100,9 @@ export class CapsuleCreateCompensationScope {
 /**
  * Ephemeral execution facts for one process-local create attempt.
  *
- * `runtimeUncertain` is true while a recipe boot has not been observed stopped.
- * It prohibits destructive compensation and forces cleanup classification.
+ * An ambiguous provider mutation, unsettled guest command or unresolved
+ * publication prohibits destructive compensation. Publication uncertainty is
+ * independent of the capsule's runtime state.
  *
  * This state has no serialization, recovery, replay, or resume behavior.
  * PostgreSQL remains the durable source of truth.
@@ -105,6 +113,7 @@ export interface CapsuleCreateExecutionState {
   providerIntentConfirmed: boolean
   providerOwnershipUncertain: boolean
   runtimeUncertain: boolean
+  publicationUncertain: boolean
   completionAttempted: boolean
   completionConfirmed: boolean
 }

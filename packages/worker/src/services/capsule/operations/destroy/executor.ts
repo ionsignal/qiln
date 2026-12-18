@@ -3,13 +3,13 @@ import { CapsuleOperationStepRunner } from '../shared'
 import { DestroyExecutionState } from './execution/state'
 import { destroyDiagnostics } from './execution/diagnostics'
 import { DestroyStepKey } from './execution/steps'
-import type { CapsuleOperationStepStore } from '../shared'
+import type { CapsuleOperationOutcome, CapsuleOperationStepStore } from '../shared'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { DestroyCapsuleOperationRepository } from './persistence/repository'
 import type { DestroyTargets } from './persistence/targets'
 import type { DestroyCapsuleProvider } from './resource/provider'
 import type { DestroyRoutes } from './resource/routes'
-import type { DestroyExecution, DestroyCapsuleTerminalResult } from './types'
+import type { DestroyExecution } from './types'
 
 export interface DestroyCapsuleExecutorDependencies {
   repository: DestroyCapsuleOperationRepository
@@ -104,7 +104,7 @@ export class DestroyCapsuleExecutor {
     }
   }
 
-  private publish(result: DestroyCapsuleTerminalResult): void {
+  private publish(result: CapsuleOperationOutcome): void {
     this.dependencies.operationEvents.publishChanged(result.operation)
     this.dependencies.stateEvents.publishChanged(result.operation.ownerId, result.capsule)
   }

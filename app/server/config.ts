@@ -5,28 +5,17 @@ import type { EnvironmentDefaults } from '@/types'
 const mode = process.env.NODE_ENV
 const dev = mode !== 'production'
 const host = (dev ? process.env.VITE_HOST_DEV : process.env.VITE_HOST_PROD) ?? 'localhost'
-
-const defaultCaddyServer = 'qiln'
-const defaultIncusEndpoint = 'unix:///run/qiln-incus.sock'
-const defaultCaddyEndpoint = 'unix:///run/qiln-caddy/admin.sock'
-const defaultCaddyFallbackId = 'qiln-route-fallback-experimental'
-const defaultRouteBaseDomain = 'edge.qiln.com'
-const defaultRoutingPublicOrigin = 'https://edge.qiln.com'
-const defaultRoutingIngressEndpoint = 'http://127.0.0.1:8080'
-
-// Helper to get the application path
 const defaultAppPath = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const configuredAppPath = process.env.FASTIFY_APP_PATH?.trim()
 const appPath = path.resolve(configuredAppPath || defaultAppPath)
 
-// A malformed number fails startup instead of silently becoming a NaN limit.
 function envInteger(name: string, fallback: number): number {
   const value = process.env[name]
   if (value === undefined) {
     return fallback
   }
-  if (!/^\d+$/.test(value)) {
-    throw new Error(`${name} must be a non-negative integer.`)
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw new Error(`${name} must be a non-negative safe integer.`)
   }
   return Number(value)
 }
@@ -38,19 +27,11 @@ export default {
   ssl: process.env.VITE_ENABLE_SSL ?? 'false',
   path: appPath,
   development: {
-    // One public browser entrypoint is selected per development process.
-    // This origin is independent from the internal Fastify listening address.
-    publicOrigin: process.env.QILN_DEV_PUBLIC_ORIGIN ?? 'https://qiln.edge.ionsignal.com',
-  },
-  definitions: {
-    path: process.env.APP_DEFINITIONS_PATH ?? path.join(appPath, 'catalog/blueprints'),
-  },
-  worker: {
-    embedded: process.env.QILN_EMBEDDED_WORKER_ENABLED === 'true',
+    publicOrigin: process.env.QILN_DEV_PUBLIC_ORIGIN ?? '',
   },
   cookies: {
-    name: process.env.COOKIE_NAME ?? 'runemind_session',
     path: '/',
+    name: process.env.COOKIE_NAME ?? 'qiln_session',
     domain: host === 'localhost' ? undefined : host,
     sameSite: 'lax',
     maxAge: 60 * 60 * 24,
@@ -77,24 +58,5 @@ export default {
   },
   nats: {
     servers: process.env.NATS_SERVERS ? process.env.NATS_SERVERS.split(',') : ['nats://localhost:4222'],
-  },
-  incus: {
-    endpoint: process.env.INCUS_ENDPOINT || defaultIncusEndpoint,
-    basicAuth: process.env.INCUS_BASIC_AUTH,
-    rejectUnauthorized: process.env.INCUS_REJECT_UNAUTHORIZED !== 'false',
-    project: process.env.INCUS_PROJECT || undefined,
-  },
-  caddy: {
-    endpoint: process.env.QILN_CADDY_ENDPOINT || defaultCaddyEndpoint,
-    server: process.env.QILN_CADDY_SERVER || defaultCaddyServer,
-    fallbackId: process.env.QILN_CADDY_FALLBACK_ID || defaultCaddyFallbackId,
-    timeoutMs: envInteger('QILN_CADDY_REQUEST_TIMEOUT_MS', 15_000),
-  },
-  routing: {
-    baseDomain: process.env.QILN_ROUTE_BASE_DOMAIN || defaultRouteBaseDomain,
-    publicOrigin: process.env.QILN_ROUTING_PUBLIC_ORIGIN ?? defaultRoutingPublicOrigin,
-    ingressEndpoint: process.env.QILN_ROUTING_INGRESS_ENDPOINT || defaultRoutingIngressEndpoint,
-    reconcileIntervalMs: envInteger('QILN_PREVIEW_RECONCILE_INTERVAL_MS', 15_000),
-    verificationTimeoutMs: envInteger('QILN_PREVIEW_VERIFICATION_TIMEOUT_MS', 10_000),
   },
 } satisfies EnvironmentDefaults

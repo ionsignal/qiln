@@ -1,7 +1,9 @@
-import { and, eq, inArray, isNull, notInArray } from 'drizzle-orm'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 import {
   CapsuleDestroyReceiptSchema,
+  CapsuleOperationNonterminalStatusValues,
   CapsuleOperationType,
+  isNonterminalOperationStatus,
   type CapsulePersistence,
   type CapsuleTables,
   type CapsuleTransaction,
@@ -12,7 +14,7 @@ import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown
 import { lockCapsule, lockOperation } from '../../../locks'
 import { releaseGpus } from '../../../placement'
 import { toJsonObject } from '../../../persistence/json'
-import { assertOperationReplayIdentity, toCapsuleOperationTransition, toCapsuleState } from '../../shared'
+import { assertOperationLedger, loadReplay, toOperationOutcome, type CapsuleOperationOutcome } from '../../shared'
 import { targetDigest } from './targets'
 import type { PreviewGate } from '../../../routing/preview/gate'
 import type { DestroyPlanner } from '../plan'
@@ -21,7 +23,6 @@ import type {
   AcceptDestroyCapsuleOperationInput,
   DestroyCapsule,
   DestroyCapsuleRepositoryResult,
-  DestroyCapsuleTerminalResult,
   DestroyExecution,
   DestroyOperation,
 } from '../types'
@@ -67,7 +68,7 @@ export class DestroyCapsuleOperationRepository<
           .where(
             and(
               eq(t.capsuleOperations.capsuleId, capsule.id),
-              inArray(t.capsuleOperations.status, ['accepted', 'running']),
+              inArray(t.capsuleOperations.status, CapsuleOperationNonterminalStatusValues),
             ),
           )
           .limit(1)
@@ -77,7 +78,9 @@ export class DestroyCapsuleOperationRepository<
         if (capsule.lifecycleStatus === 'destroyed' || capsule.destroyedAt !== null) {
           throw new IncusError('Destroyed capsules cannot be destroyed again.', 'CONFLICT')
         }
-        await this.assertNoLiveForks(tx, capsule.id)
+        // Force permits recovery of capsule-owned resources, never removal of
+        // storage that a live fork or unresolved seed publication depends on.
+        await this.planner.assertDestroyable(tx, capsule.id)
         if (!input.force) {
           if (capsule.lifecycleStatus !== 'active' || capsule.runtimeStatus !== 'offline') {
             throw new IncusError('Normal destroy requires an active, offline capsule.', 'CONFLICT')
@@ -136,7 +139,7 @@ export class DestroyCapsuleOperationRepository<
     }
   }
 
-  public async claim(operationId: string): Promise<DestroyCapsuleTerminalResult['operation']> {
+  public async claim(operationId: string): Promise<CapsuleOperationOutcome['operation']> {
     return await this.persistence.db.transaction(async tx => {
       const locked = await this.lock(tx, operationId)
       this.assertExecution(locked, 'accepted')
@@ -150,7 +153,7 @@ export class DestroyCapsuleOperationRepository<
       if (!operation) {
         throw new IncusError('Destroy could not be claimed.', 'CONFLICT')
       }
-      return this.terminal({ ...locked, operation }).operation
+      return toOperationOutcome(operation, locked.capsule).operation
     })
   }
 
@@ -274,7 +277,7 @@ export class DestroyCapsuleOperationRepository<
     })
   }
 
-  public async complete(operationId: string): Promise<DestroyCapsuleTerminalResult> {
+  public async complete(operationId: string): Promise<CapsuleOperationOutcome> {
     return await this.persistence.db.transaction(async tx => {
       const locked = await this.lock(tx, operationId)
       this.assertExecution(locked, 'running')
@@ -318,7 +321,7 @@ export class DestroyCapsuleOperationRepository<
         throw new IncusError('Destroy completion did not update its complete aggregate.', 'CONFLICT')
       }
       await releaseGpus(tx, t, capsule.id)
-      return this.terminal({ operation, capsule })
+      return toOperationOutcome(operation, capsule)
     })
   }
 
@@ -326,11 +329,11 @@ export class DestroyCapsuleOperationRepository<
     operationId: string,
     error: unknown,
     context: Record<string, unknown>,
-  ): Promise<DestroyCapsuleTerminalResult | null> {
+  ): Promise<CapsuleOperationOutcome | null> {
     return await this.classify(operationId, error, context)
   }
 
-  public async classifyAbandoned(operationId: string): Promise<DestroyCapsuleTerminalResult | null> {
+  public async classifyAbandoned(operationId: string): Promise<CapsuleOperationOutcome | null> {
     return await this.classify(
       operationId,
       new IncusError('Destroy was abandoned by a previous Worker process.', 'API_ERROR'),
@@ -346,10 +349,10 @@ export class DestroyCapsuleOperationRepository<
     operationId: string,
     error: unknown,
     context: Record<string, unknown>,
-  ): Promise<DestroyCapsuleTerminalResult | null> {
+  ): Promise<CapsuleOperationOutcome | null> {
     return await this.persistence.db.transaction(async tx => {
       const locked = await this.lock(tx, operationId)
-      if (locked.operation.status !== 'accepted' && locked.operation.status !== 'running') {
+      if (!isNonterminalOperationStatus(locked.operation.status)) {
         return null
       }
       const t = this.persistence.tables
@@ -412,35 +415,8 @@ export class DestroyCapsuleOperationRepository<
         }
         capsule = updated
       }
-      return this.terminal({ operation, capsule })
+      return toOperationOutcome(operation, capsule)
     })
-  }
-
-  /**
-   * A fork clones from this capsule's snapshot volumes, so those snapshots must
-   * outlive every live fork, for normal and force destroy alike. Fork admission
-   * takes the same capsule lock, which serializes it with this check.
-   */
-  private async assertNoLiveForks(tx: CapsuleTransaction<TDatabase>, capsuleId: string): Promise<void> {
-    const { capsuleForks, capsuleSnapshots, capsules } = this.persistence.tables
-    const [fork] = await tx
-      .select({ id: capsules.id })
-      .from(capsuleForks)
-      .innerJoin(capsuleSnapshots, eq(capsuleSnapshots.id, capsuleForks.originSnapshotId))
-      .innerJoin(capsules, eq(capsules.id, capsuleForks.capsuleId))
-      .where(
-        and(
-          eq(capsuleSnapshots.capsuleId, capsuleId),
-          notInArray(capsules.lifecycleStatus, ['destroyed', 'creation_failed']),
-        ),
-      )
-      .limit(1)
-    if (fork) {
-      throw new IncusError('Capsule snapshots have live forks. Destroy the forks first.', 'CONFLICT', {
-        capsuleId,
-        forkCapsuleId: fork.id,
-      })
-    }
   }
 
   private assertAccessRevoked({ plan }: DestroyTargetState): void {
@@ -450,21 +426,11 @@ export class DestroyCapsuleOperationRepository<
   }
 
   private assertExecution({ operation, capsule }: Locked, status: 'accepted' | 'running'): void {
+    const message = 'Destroy does not match its current execution fence.'
     this.assertForce(operation)
-    if (
-      operation.status !== status ||
-      operation.completedAt !== null ||
-      operation.failedAt !== null ||
-      operation.failureCode !== null ||
-      operation.failureMessage !== null ||
-      operation.failureDetails !== null ||
-      (status === 'accepted' &&
-        (operation.executionStartedAt !== null || operation.providerMutationStartedAt !== null)) ||
-      (status === 'running' && operation.executionStartedAt === null) ||
-      capsule.lifecycleStatus !== 'destroying' ||
-      capsule.destroyedAt !== null
-    ) {
-      throw new IncusError('Destroy does not match its current execution fence.', 'CONFLICT')
+    assertOperationLedger(operation, { status }, message)
+    if (capsule.lifecycleStatus !== 'destroying' || capsule.destroyedAt !== null) {
+      throw new IncusError(message, 'CONFLICT')
     }
   }
 
@@ -497,59 +463,25 @@ export class DestroyCapsuleOperationRepository<
     input: AcceptDestroyCapsuleOperationInput,
     capsule: DestroyCapsule,
   ): Promise<DestroyCapsuleRepositoryResult | null> {
-    const operations = this.persistence.tables.capsuleOperations
-    const [operation] = await tx
-      .select()
-      .from(operations)
-      .where(and(eq(operations.ownerId, input.ownerId), eq(operations.idempotencyKey, input.idempotencyKey)))
-      .limit(1)
-    if (!operation) {
-      return null
-    }
-    assertOperationReplayIdentity(
-      {
-        id: operation.id,
-        type: operation.type,
-        requestHash: operation.requestHash,
-        actor: { type: operation.actorType, id: operation.actorId },
-      },
-      {
-        operationType: 'destroy',
-        actor: input.actor,
-        requestHash: input.requestHash,
-        requestDescription: 'capsule destroy',
-      },
-    )
-    if (operation.capsuleId !== capsule.id) {
-      throw new IncusError('Destroy replay belongs to another capsule.', 'CONFLICT')
-    }
-    return this.result({ operation, capsule }, false)
+    const operation = await loadReplay<TDatabase>(tx, this.persistence.tables, {
+      ...input,
+      operationType: CapsuleOperationType.DESTROY,
+      requestDescription: 'capsule destroy',
+    })
+    return operation && this.result({ operation, capsule }, false)
   }
 
-  private result(locked: Locked, newlyAccepted: boolean): DestroyCapsuleRepositoryResult {
+  private result({ operation, capsule }: Locked, newlyAccepted: boolean): DestroyCapsuleRepositoryResult {
     return {
-      ...this.terminal(locked),
+      ...toOperationOutcome(operation, capsule),
       newlyAccepted,
       receipt: CapsuleDestroyReceiptSchema.parse({
-        operationId: locked.operation.id,
-        operationType: 'destroy',
-        operationStatus: locked.operation.status,
-        capsuleId: locked.operation.capsuleId,
-        replayed: !newlyAccepted,
-      }),
-    }
-  }
-
-  private terminal({ operation, capsule }: Locked): DestroyCapsuleTerminalResult {
-    return {
-      operation: toCapsuleOperationTransition({
-        ownerId: operation.ownerId,
         operationId: operation.id,
         operationType: 'destroy',
         operationStatus: operation.status,
-        capsuleId: operation.capsuleId,
+        capsuleId: capsule.id,
+        replayed: !newlyAccepted,
       }),
-      capsule: toCapsuleState(capsule),
     }
   }
 }

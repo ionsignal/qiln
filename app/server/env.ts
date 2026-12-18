@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import { loadConfig } from 'c12'
-import { parseHostCredential, readCredentialSource, readHostBindings } from '@qiln/core/server'
-import type { HostBindings } from '@qiln/core/server'
+import { parseWebCredential, readCredentialSource } from '@qiln/core/server'
 import type { EnvironmentConfig, EnvironmentDefaults } from '@/types'
 
 const CONFIG_FILE = 'app/dist/server/config'
@@ -36,20 +35,27 @@ const DevelopmentOriginSchema = z.string().transform((value, context) => {
 })
 
 /**
- * Loads normal Host configuration, then merges the validated Host credential.
- * Credentials come from the file named by QILN_HOST_CREDENTIAL_PATH or, when it
- * is unset, from the process environment (which `.env` may have populated).
- * Neither path writes credential values into process.env.
+ * Non-secret configuration only. Database administration scripts need nothing
+ * more, so they never read the installer credential.
  */
-export async function loadEnvironmentConfig(): Promise<EnvironmentConfig> {
-  const { config: defaults } = await loadConfig<EnvironmentDefaults>({
+export async function loadDefaults(): Promise<EnvironmentDefaults> {
+  const { config } = await loadConfig<EnvironmentDefaults>({
     configFile: CONFIG_FILE,
     dotenv: process.env.QILN_LOAD_DOTENV !== 'false',
   })
-  if (!defaults) {
+  if (!config) {
     throw new Error('Application environment configuration is missing.')
   }
-  const credential = parseHostCredential(await readCredentialSource(process.env.QILN_HOST_CREDENTIAL_PATH))
+  return config
+}
+
+/**
+ * The development bootstrap projects the installer credential into a Web-only
+ * file. Only the Web process reads it.
+ */
+export async function loadEnvironmentConfig(): Promise<EnvironmentConfig> {
+  const defaults = await loadDefaults()
+  const credential = parseWebCredential(await readCredentialSource(process.env.QILN_HOST_CREDENTIAL_PATH))
   return {
     ...defaults,
     development: defaults.dev
@@ -57,19 +63,5 @@ export async function loadEnvironmentConfig(): Promise<EnvironmentConfig> {
       : defaults.development,
     cookies: { ...defaults.cookies, secret: credential.cookieSecret },
     nats: { ...defaults.nats, token: credential.natsToken },
-    incus: { ...defaults.incus, ...credential.incus },
   }
-}
-
-/**
- * Loads the host bindings file named by QILN_HOST_BINDINGS_PATH. Only the
- * embedded Worker needs it, so scripts that merely read configuration never
- * require the file.
- */
-export async function loadHostBindings(): Promise<HostBindings> {
-  const path = process.env.QILN_HOST_BINDINGS_PATH?.trim()
-  if (!path) {
-    throw new Error('QILN_HOST_BINDINGS_PATH is not set.')
-  }
-  return await readHostBindings(path)
 }

@@ -10,6 +10,7 @@ import type {
 } from '@qiln/core/server'
 import type { IncusDeviceMap } from '../../../../../incus/client'
 import type { IncusFilePushOptions } from '../../../../../incus/client/types'
+import type { SeedUse } from '../../../../seed'
 import type { AttachedVolume, ProvisioningFileTarget } from '../../../resource/bootstrap/targets'
 
 export interface CapsuleCreateResourceInput {
@@ -74,11 +75,17 @@ export interface CapsuleCreateProvisioningFileResource extends CapsuleCreatePlan
   options: IncusFilePushOptions
 }
 
+export interface CapsuleCreateInstallationPlan {
+  volume: CapsuleCreateVolumeResource
+  instance: CapsuleCreateInstanceResource
+}
+
 export interface CapsuleCreateResourcePlan {
   project: CapsuleCreateProjectResource
   bindMounts: CapsuleCreateBindMountResource[]
   volumes: CapsuleCreateVolumeResource[]
   instance: CapsuleCreateInstanceResource
+  installation: CapsuleCreateInstallationPlan | null
   files: CapsuleCreateProvisioningFileResource[]
   attachedVolumes: AttachedVolume[]
 }
@@ -93,4 +100,5 @@ export interface CapsuleCreateResourcePlanInput {
   rootfsImagePin: CapsuleRootfsImagePin
   placement: CapsulePlacementPin
   volumeSources: CapsuleVolumeSourcePins
+  seed: SeedUse | null
 }

@@ -6,32 +6,36 @@ import {
   type CapsuleChannel,
   type CapsuleTables,
 } from '@qiln/core/server'
-import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+import { IncusError } from '../../../../errors'
 import { CapsuleOperationStepRunner } from '../shared'
 import { CapsuleCreatePhase } from './execution/phases'
 import { CapsuleCreateCompensationScope, type CapsuleCreateExecutionState } from './execution/state'
 import { CapsuleCreateStepKey } from './execution/steps'
-import type { CapsuleOperationStepStore } from '../shared'
+import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+import type { SeedCache, SeedUse } from '../../../seed'
+import type { CapsuleOperationOutcome, CapsuleOperationStepStore } from '../shared'
 import type { CapsuleCreateRecipeInstaller } from './execution/recipe'
-import type { CapsuleCreateRepository } from './persistence/repository'
+import type { CapsuleCreateClassification } from './persistence/classification'
+import type { CapsuleCreateCompletion } from './persistence/completion'
+import type { CapsuleCreateExecution } from './persistence/execution'
 import type { CapsuleCreateCompensation } from './resource/compensate'
 import type { CapsuleCreateProvisioner } from './resource/provision'
+import type { CapsuleCreateInstallationPlan, CapsuleCreateResourcePlan } from './resource/types'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { ProjectService } from '../../../project'
-import type {
-  CapsuleCreateCompensationResult,
-  CapsuleCreateOperationContext,
-  CapsuleCreateTerminalResult,
-} from './types'
+import type { CapsuleCreateCompensationResult, CapsuleCreateOperationContext } from './types'
 
 export interface CapsuleCreateExecutorDependencies<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
   TTables extends CapsuleTables = CapsuleTables,
 > {
-  repository: CapsuleCreateRepository<TDatabase, TTables>
+  execution: CapsuleCreateExecution<TDatabase, TTables>
+  completion: CapsuleCreateCompletion<TDatabase, TTables>
+  classification: CapsuleCreateClassification<TDatabase, TTables>
   steps: CapsuleOperationStepStore<TDatabase, TTables>
   provisioner: CapsuleCreateProvisioner<TDatabase, TTables>
   installer: CapsuleCreateRecipeInstaller
+  seeds: SeedCache<TDatabase, TTables>
   compensator: CapsuleCreateCompensation<TDatabase, TTables>
   project: ProjectService
   channel: CapsuleChannel
@@ -39,18 +43,20 @@ export interface CapsuleCreateExecutorDependencies<
   stateEvents: CapsuleStateEventPublisher
 }
 
+interface CreateExecution {
+  context: CapsuleCreateOperationContext
+  state: CapsuleCreateExecutionState
+}
+
 /**
  * Executes one accepted capsule create operation from durable PostgreSQL input.
  *
- * The executor receives only the operation ID. It reloads the complete
- * immutable execution input from PostgreSQL before claiming the operation.
- * Seed, recipe, and fork creates share this workflow. A recipe create
- * additionally boots once to install its accepted recipe; a fork restores an
- * installed volume instead.
+ * Builders install and publish before personalization. Consumers resolve the
+ * exact accepted build before materializing resources. Ordinary creates and
+ * forks never execute installation or publication.
  *
- * The workflow remains explicit here. Injected collaborators own focused
- * mechanics but cannot reorder, skip, resume, retry, or independently
- * terminalize the create operation.
+ * Every path remains inside the original supervised create operation. Steps
+ * provide accounting only and never authorize replay or resumption.
  */
 export class CapsuleCreateExecutor<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -63,124 +69,255 @@ export class CapsuleCreateExecutor<
   }
 
   public async execute(operationId: string): Promise<void> {
+    const { execution, completion, seeds, provisioner, operationEvents } = this.dependencies
     const state: CapsuleCreateExecutionState = {
       compensation: new CapsuleCreateCompensationScope(),
-      phase: CapsuleCreatePhase.LOAD_EXECUTION_INPUT,
+      phase: CapsuleCreatePhase.CLAIM_OPERATION,
       providerIntentConfirmed: false,
       providerOwnershipUncertain: false,
       runtimeUncertain: false,
+      publicationUncertain: false,
       completionAttempted: false,
       completionConfirmed: false,
     }
-    let context: CapsuleCreateOperationContext | null = null
-
+    let run: CreateExecution | null = null
     try {
-      const input = await this.dependencies.repository.loadExecution(operationId)
-      const executionContext: CapsuleCreateOperationContext = {
+      const claimed = await execution.claim(operationId)
+      const { input } = claimed
+      const context: CapsuleCreateOperationContext = {
         operationId: input.operationId,
         capsuleId: input.capsuleId,
         ownerId: input.ownerId,
         name: input.name,
         namespace: this.dependencies.project.getNamespace(input.ownerId),
       }
-      context = executionContext
+      run = { context, state }
+      operationEvents.publishChanged(claimed.operation)
 
-      const runStep = <TResult>(
-        stepKey: CapsuleCreateStepKey,
-        metadata: Record<string, unknown>,
-        action: () => Promise<TResult> | TResult,
-      ): Promise<TResult> => {
-        state.phase = stepKey
-        return this.stepRunner.run(
+      const acceptedSeed = input.seed
+      if (acceptedSeed && acceptedSeed.binding.role !== 'builder') {
+        await this.step(
+          run,
+          CapsuleCreateStepKey.RESOLVE_SEED,
           {
-            operationId: executionContext.operationId,
-            capsuleId: executionContext.capsuleId,
-            ownerId: executionContext.ownerId,
-            stepKey,
-            metadata,
-            failureContext: {
-              operationType: CapsuleOperationType.CREATE,
-              action: 'execute_create_step',
-            },
+            buildId: acceptedSeed.build.id,
+            role: acceptedSeed.binding.role,
           },
-          action,
+          () => seeds.resolve(acceptedSeed),
         )
       }
 
-      state.phase = CapsuleCreatePhase.CLAIM_OPERATION
-
-      const runningOperation = await this.dependencies.repository.claim(operationId)
-      this.dependencies.operationEvents.publishChanged(runningOperation)
-      await runStep(
+      await this.step(
+        run,
         CapsuleCreateStepKey.INITIALIZE_SSH_ACCESS_FENCE,
-        {
-          reason: SshAccessBlockReason.CAPSULE_CREATED,
-        },
-        async () => {
-          await this.dependencies.channel.command(CapsuleSshAccessCommandName.ACCESS_INITIALIZE, {
-            target: {
-              type: TargetType.OWNER,
-              id: executionContext.ownerId,
-            },
-            capsuleId: executionContext.capsuleId,
-            reason: SshAccessBlockReason.CAPSULE_CREATED,
-          })
-        },
+        { reason: SshAccessBlockReason.CAPSULE_CREATED },
+        () => this.initializeAccess(context),
       )
 
-      const plan = await runStep(
+      const materialized = await this.step(
+        run,
         CapsuleCreateStepKey.MATERIALIZE_RESOURCES,
         {
           blueprintName: input.blueprintPin.name,
           blueprintDigest: input.blueprintPin.digest,
         },
-        () => this.dependencies.repository.materialize(operationId),
+        () => execution.materialize(operationId),
       )
+      const { plan } = materialized
+      const { seed, rootfsImagePin, volumeSources } = materialized.input
 
-      await runStep(
+      await this.step(
+        run,
         CapsuleCreateStepKey.VERIFY_SOURCES,
         {
-          provider: input.rootfsImagePin.provider,
-          project: input.rootfsImagePin.project,
-          fingerprint: input.rootfsImagePin.fingerprint,
-          volumeSourceCount: Object.keys(input.volumeSources).length,
+          provider: rootfsImagePin.provider,
+          project: rootfsImagePin.project,
+          fingerprint: rootfsImagePin.fingerprint,
+          volumeSourceCount: Object.keys(volumeSources).length,
         },
-        () => this.dependencies.provisioner.verifySources(input.rootfsImagePin, input.volumeSources),
+        () => provisioner.verifySources(rootfsImagePin, volumeSources, seed),
       )
 
       state.phase = CapsuleCreatePhase.COMMIT_PROVIDER_INTENT_FENCE
-
-      // The operation-wide fence must commit before ensureNamespace or any
-      // other Incus state-changing call.
-      await this.dependencies.repository.commitProviderIntent(operationId)
+      await execution.commitProviderIntent(operationId)
       state.providerIntentConfirmed = true
 
-      await runStep(
+      await this.step(
+        run,
         CapsuleCreateStepKey.ENSURE_NAMESPACE,
         {
-          namespace: executionContext.namespace,
+          namespace: context.namespace,
           resourceKey: plan.project.resourceKey,
         },
-        () => this.dependencies.provisioner.ensureNamespace(executionContext, plan.project, state),
+        () => provisioner.ensureNamespace(context, plan.project, state),
       )
 
-      await runStep(
-        CapsuleCreateStepKey.RECORD_BIND_MOUNTS,
+      if (seed?.binding.role === 'builder') {
+        if (!plan.installation) {
+          throw new IncusError('Seed builder has no installation plan.', 'CONFLICT')
+        }
+        await this.build(run, seed, plan.installation)
+      }
+
+      await this.personalize(run, plan, seed)
+
+      state.completionAttempted = true
+      await this.step(
+        run,
+        CapsuleCreateStepKey.COMPLETE_CREATE,
         {
-          count: plan.bindMounts.length,
+          lifecycleStatus: 'active',
+          runtimeStatus: 'offline',
         },
-        () => this.dependencies.provisioner.recordBindMounts(executionContext, plan.bindMounts),
-      )
-
-      await runStep(
-        CapsuleCreateStepKey.CREATE_VOLUMES,
-        {
-          count: plan.volumes.length,
+        async () => {
+          const completed = await completion.complete(operationId)
+          state.completionConfirmed = true
+          this.publishTerminalResult(completed)
         },
-        () => this.dependencies.provisioner.createVolumes(executionContext, plan.volumes, state),
       )
+    } catch (error: unknown) {
+      if (state.completionConfirmed) {
+        console.error(
+          `[CapsuleCreateExecutor] Capsule create '${operationId}' completed, but post-commit accounting failed.`,
+          error,
+        )
+        return
+      }
+      // An unsuccessful claim cannot prove that this invocation owns the
+      // executor. Startup abandonment classifies any accepted work left behind.
+      if (run) {
+        await this.fail(run, error)
+      }
+      throw error
+    } finally {
+      // Publication normally wakes consumers immediately. This also releases
+      // waiters after failure or an unsuccessful terminal accounting write.
+      seeds.notify(operationId)
+    }
+  }
 
-      await runStep(
+  private async initializeAccess(context: CapsuleCreateOperationContext): Promise<void> {
+    const result = await this.dependencies.channel.command(CapsuleSshAccessCommandName.ACCESS_INITIALIZE, {
+      target: {
+        type: TargetType.OWNER,
+        id: context.ownerId,
+      },
+      capsuleId: context.capsuleId,
+      reason: SshAccessBlockReason.CAPSULE_CREATED,
+    })
+    if (
+      result.access.capsuleId !== context.capsuleId ||
+      result.access.state !== 'blocked' ||
+      result.access.blockReason !== SshAccessBlockReason.CAPSULE_CREATED
+    ) {
+      throw new IncusError('SSH authority did not confirm the initial blocked access fence.', 'CONFLICT', {
+        operationId: context.operationId,
+        capsuleId: context.capsuleId,
+      })
+    }
+  }
+
+  /**
+   * The first capsule retains its installed application volume. Publication
+   * copies it into independently owned storage before another managed volume,
+   * external bind or personalized file is attached.
+   */
+  private async build(run: CreateExecution, seed: SeedUse, plan: CapsuleCreateInstallationPlan): Promise<void> {
+    const { provisioner, installer, seeds } = this.dependencies
+    const { context, state } = run
+    const { operationId, namespace } = context
+    const buildId = seed.build.id
+
+    await this.step(
+      run,
+      CapsuleCreateStepKey.CREATE_INSTALLATION_VOLUME,
+      { buildId, volumeName: plan.volume.blueprintVolumeName },
+      () => provisioner.createVolumes(context, [plan.volume], state),
+    )
+
+    await this.step(
+      run,
+      CapsuleCreateStepKey.CREATE_INSTALLATION_INSTANCE,
+      { buildId, instanceName: plan.instance.instanceName },
+      () => provisioner.createInstance(context, plan.instance, state),
+    )
+
+    const installed = await this.step(
+      run,
+      CapsuleCreateStepKey.INSTALL_RECIPE,
+      {
+        buildId,
+        buildDigest: seed.build.digest,
+        recipeDigest: seed.build.identity.recipeDigest,
+      },
+      () =>
+        seeds.install(operationId, buildId, installation =>
+          installer.install({ namespace, instance: plan.instance, installation }, state),
+        ),
+    )
+
+    await this.step(
+      run,
+      CapsuleCreateStepKey.PUBLISH_SEED,
+      { buildId, buildDigest: installed.digest },
+      async () => {
+        // Set before publication begins. An acknowledgement failure may hide
+        // committed provider intent or an already published shared artifact.
+        state.publicationUncertain = true
+        await seeds.publish(operationId, buildId, installed)
+        state.publicationUncertain = false
+      },
+    )
+  }
+
+  /**
+   * The final capsule receives its own storage, configuration and files.
+   * Installation builders reuse their existing instance and application
+   * volume. Consumers create a normal instance without an installation boot.
+   */
+  private async personalize(
+    run: CreateExecution,
+    plan: CapsuleCreateResourcePlan,
+    seed: SeedUse | null,
+  ): Promise<void> {
+    const { provisioner, installer, seeds } = this.dependencies
+    const { context, state } = run
+    const { operationId, namespace } = context
+    const installation = plan.installation
+
+    if (seed) {
+      state.phase = CapsuleCreatePhase.BEGIN_PERSONALIZATION
+      await seeds.personalize(operationId, seed.build.id, 'begin')
+    }
+
+    await this.step(
+      run,
+      CapsuleCreateStepKey.RECORD_BIND_MOUNTS,
+      { count: plan.bindMounts.length },
+      () => provisioner.recordBindMounts(context, plan.bindMounts),
+    )
+
+    const volumes = installation
+      ? plan.volumes.filter(volume => volume.resourceKey !== installation.volume.resourceKey)
+      : plan.volumes
+
+    await this.step(
+      run,
+      CapsuleCreateStepKey.CREATE_VOLUMES,
+      { count: volumes.length },
+      () => provisioner.createVolumes(context, volumes, state, seed),
+    )
+
+    if (installation) {
+      await this.step(
+        run,
+        CapsuleCreateStepKey.CONFIGURE_INSTANCE,
+        { instanceName: plan.instance.instanceName },
+        () => installer.personalize(namespace, installation.instance, plan.instance, state),
+      )
+    } else {
+      await this.step(
+        run,
         CapsuleCreateStepKey.CREATE_INSTANCE,
         {
           instanceName: plan.instance.instanceName,
@@ -188,85 +325,81 @@ export class CapsuleCreateExecutor<
           imageFingerprint: plan.instance.rootfsImagePin.fingerprint,
           resourceKey: plan.instance.resourceKey,
         },
-        () => this.dependencies.provisioner.createInstance(executionContext, plan.instance, state),
+        () => provisioner.createInstance(context, plan.instance, state),
       )
+    }
 
-      await runStep(
-        CapsuleCreateStepKey.WRITE_PROVISIONING_FILES,
-        {
-          count: plan.files.length,
-        },
-        () => this.dependencies.provisioner.writeFiles(executionContext, plan.instance.instanceName, plan.files, state),
-      )
+    await this.step(
+      run,
+      CapsuleCreateStepKey.WRITE_PROVISIONING_FILES,
+      { count: plan.files.length },
+      () => provisioner.writeFiles(context, plan.instance.instanceName, plan.files, state),
+    )
 
-      const recipe = input.recipe
-      if (recipe !== null) {
-        await runStep(
-          CapsuleCreateStepKey.INSTALL_RECIPE,
-          {
-            recipeName: recipe.bundle.manifest.name,
-            recipeRevision: recipe.bundle.manifest.revision,
-            recipeDigest: recipe.bundle.digest,
-          },
-          async () => {
-            await this.dependencies.installer.install(
-              {
-                namespace: executionContext.namespace,
-                instanceName: plan.instance.instanceName,
-                recipe,
-              },
-              state,
-            )
-            await this.dependencies.repository.installed(operationId)
-          },
-        )
-      }
-
-      // Entering completion disables destructive compensation, including when
-      // completion-step accounting fails before its transaction can run.
-      state.completionAttempted = true
-      await runStep(
-        CapsuleCreateStepKey.COMPLETE_CREATE,
-        {
-          lifecycleStatus: 'active',
-          runtimeStatus: 'offline',
-        },
-        async () => {
-          const completed = await this.dependencies.repository.complete(operationId)
-          state.completionConfirmed = true
-          this.publishTerminalResult(completed)
-        },
-      )
-    } catch (error: unknown) {
-      if (state.completionConfirmed) {
-        // Aggregate completion already committed. Step-accounting or
-        // post-commit invalidation failure cannot reverse the completed create.
-        console.error(
-          `[CapsuleCreateExecutor] Capsule create '${operationId}' completed, but post-commit accounting failed.`,
-          error,
-        )
-        return
-      }
-      // A capsule that may still be running must never lose its resources.
-      let compensation: CapsuleCreateCompensationResult | null = null
-      if (state.providerIntentConfirmed && !state.completionAttempted && !state.runtimeUncertain && context !== null) {
-        compensation = await this.dependencies.compensator.compensate(context, state.compensation)
-      }
-      const classified = await this.dependencies.repository.fail({
-        operationId,
-        error,
-        phase: state.phase,
-        providerIntentConfirmed: state.providerIntentConfirmed,
-        providerOwnershipUncertain: state.providerOwnershipUncertain || state.runtimeUncertain,
-        completionAttempted: state.completionAttempted,
-        compensation,
-      })
-      this.publishTerminalResult(classified)
-      throw error
+    if (seed) {
+      state.phase = CapsuleCreatePhase.COMPLETE_PERSONALIZATION
+      await seeds.personalize(operationId, seed.build.id, 'complete')
     }
   }
 
-  private publishTerminalResult(result: CapsuleCreateTerminalResult): void {
+  private async fail({ context, state }: CreateExecution, error: unknown): Promise<void> {
+    const { classification, compensator } = this.dependencies
+    const providerUncertain = state.providerOwnershipUncertain || state.runtimeUncertain
+    let compensation: CapsuleCreateCompensationResult | null = null
+    if (
+      state.providerIntentConfirmed &&
+      !state.completionAttempted &&
+      !providerUncertain &&
+      !state.publicationUncertain
+    ) {
+      try {
+        compensation = await compensator.compensate(context, state.compensation)
+      } catch (compensationError: unknown) {
+        console.error(
+          `[CapsuleCreateExecutor] Compensation could not be proven for operation '${context.operationId}'.`,
+          compensationError,
+        )
+      }
+    }
+    const classified = await classification.fail({
+      operationId: context.operationId,
+      error,
+      phase: state.phase,
+      providerIntentConfirmed: state.providerIntentConfirmed,
+      providerOwnershipUncertain: providerUncertain,
+      publicationUncertain: state.publicationUncertain,
+      completionAttempted: state.completionAttempted,
+      compensation,
+    })
+    if (classified) {
+      this.publishTerminalResult(classified)
+    }
+  }
+
+  private step<TResult>(
+    { context, state }: CreateExecution,
+    stepKey: CapsuleCreateStepKey,
+    metadata: Record<string, unknown>,
+    action: () => Promise<TResult>,
+  ): Promise<TResult> {
+    state.phase = stepKey
+    return this.stepRunner.run(
+      {
+        operationId: context.operationId,
+        capsuleId: context.capsuleId,
+        ownerId: context.ownerId,
+        stepKey,
+        metadata,
+        failureContext: {
+          operationType: CapsuleOperationType.CREATE,
+          action: 'execute_create_step',
+        },
+      },
+      action,
+    )
+  }
+
+  private publishTerminalResult(result: CapsuleOperationOutcome): void {
     this.dependencies.operationEvents.publishChanged(result.operation)
     this.dependencies.stateEvents.publishChanged(result.operation.ownerId, result.capsule)
   }

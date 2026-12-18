@@ -1,9 +1,9 @@
 import bcrypt from 'bcrypt'
-import { readFile, unlink } from 'node:fs/promises'
-import { eq } from 'drizzle-orm'
 import { z } from 'zod'
+import { eq } from 'drizzle-orm'
+import { readFile, unlink } from 'node:fs/promises'
 import { createDatabase } from '@server/db'
-import { loadEnvironmentConfig } from '@server/env'
+import { loadDefaults } from '@server/env'
 import { users } from '@/db/users'
 
 const adminSchema = z.strictObject({
@@ -26,7 +26,7 @@ async function bootstrap() {
   const text = await readFile(file, 'utf8')
   await unlink(file)
   console.log('[Bootstrap] Loading configuration...')
-  const config = await loadEnvironmentConfig()
+  const config = await loadDefaults()
   const { db, close } = createDatabase(config.database.url, { queries: false })
   try {
     const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.isAdmin, true)).limit(1)

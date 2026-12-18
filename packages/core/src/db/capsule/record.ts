@@ -1,16 +1,5 @@
 import { sql } from 'drizzle-orm'
-import {
-  check,
-  index,
-  jsonb,
-  pgEnum,
-  pgTable,
-  text,
-  timestamp,
-  uniqueIndex,
-  uuid,
-  type PgColumn,
-} from 'drizzle-orm/pg-core'
+import { check, index, jsonb, pgEnum, pgTable, text, uniqueIndex, type PgColumn } from 'drizzle-orm/pg-core'
 import {
   CapsuleLifecycleStatusValues,
   CapsuleRuntimeStatusValues,
@@ -20,7 +9,7 @@ import {
   type CapsuleRootfsImagePin,
   type CapsuleVolumeSourcePins,
 } from '../../schemas'
-import { foreign } from './foreign'
+import { foreign, primaryId, timestampMs, timestamps } from './columns'
 
 export const capsuleLifecycleStatusEnum = pgEnum('capsule_lifecycle_status', CapsuleLifecycleStatusValues)
 
@@ -49,9 +38,7 @@ export function createCapsulesTable(ownerIdColumn: PgColumn) {
   return pgTable(
     'capsules',
     {
-      id: uuid('id')
-        .primaryKey()
-        .default(sql`uuidv7()`),
+      id: primaryId(),
       ownerId: foreign.required('owner_id', ownerIdColumn, 'cascade'),
       name: text('name').notNull(),
       lifecycleStatus: capsuleLifecycleStatusEnum('lifecycle_status').notNull().default('provisioning'),
@@ -60,10 +47,7 @@ export function createCapsulesTable(ownerIdColumn: PgColumn) {
       runtimeErrorCode: text('runtime_error_code'),
       runtimeErrorMessage: text('runtime_error_message'),
       runtimeErrorDetails: jsonb('runtime_error_details').$type<Record<string, unknown>>(),
-      runtimeErrorAt: timestamp('runtime_error_at', {
-        withTimezone: true,
-        mode: 'date',
-      }),
+      runtimeErrorAt: timestampMs('runtime_error_at'),
       cpu: text('cpu').notNull(),
       memory: text('memory').notNull(),
       blueprintPin: jsonb('blueprint_pin').$type<CapsuleBlueprintPin>().notNull(),
@@ -71,22 +55,8 @@ export function createCapsulesTable(ownerIdColumn: PgColumn) {
       placementPin: jsonb('placement_pin').$type<CapsulePlacementPin>().notNull(),
       volumeSources: jsonb('volume_sources').$type<CapsuleVolumeSourcePins>().notNull(),
       resourceInventoryDigest: text('resource_inventory_digest').$type<CapsuleResourceInventoryDigest>(),
-      destroyedAt: timestamp('destroyed_at', {
-        withTimezone: true,
-        mode: 'date',
-      }),
-      createdAt: timestamp('created_at', {
-        withTimezone: true,
-        mode: 'date',
-      })
-        .notNull()
-        .defaultNow(),
-      updatedAt: timestamp('updated_at', {
-        withTimezone: true,
-        mode: 'date',
-      })
-        .notNull()
-        .defaultNow(),
+      destroyedAt: timestampMs('destroyed_at'),
+      ...timestamps(),
     },
     table => [
       index('capsules_owner_idx').on(table.ownerId),

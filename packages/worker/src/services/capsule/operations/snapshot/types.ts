@@ -3,10 +3,9 @@ import type {
   CapsuleOperationRequestHash,
   CapsuleRootfsImagePin,
   CapsuleSnapshotCreateReceipt,
-  CapsuleState,
   CapsuleTables,
 } from '@qiln/core/server'
-import type { CapsuleOperationTransitionOutput } from '../shared/types'
+import type { CapsuleOperationOutcome } from '../shared/types'
 
 export interface SnapshotSubmissionInput {
   ownerId: string
@@ -68,17 +67,12 @@ export type SnapshotFailureInput = {
     }
 )
 
-export interface SnapshotTransition {
-  operation: CapsuleOperationTransitionOutput
-  capsule: CapsuleState
-}
-
-export interface SnapshotAcceptance extends SnapshotTransition {
+export interface SnapshotAcceptance extends CapsuleOperationOutcome {
   newlyAccepted: boolean
   receipt: CapsuleSnapshotCreateReceipt
 }
 
-export interface SnapshotCommit extends SnapshotTransition {
+export interface SnapshotCommit extends CapsuleOperationOutcome {
   snapshotId: string
 }
 

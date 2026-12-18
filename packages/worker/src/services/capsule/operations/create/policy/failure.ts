@@ -11,6 +11,7 @@ export interface CapsuleCreateFailureFacts {
   consistent: boolean
   providerIntentRecorded: boolean
   providerOwnershipUncertain: boolean
+  publicationUncertain: boolean
   completionAttempted: boolean
   inventory: 'absent' | 'untouched' | 'changed' | 'inconsistent'
   compensationProven: boolean
@@ -22,10 +23,16 @@ export interface CapsuleCreateFailureFacts {
  *
  * No provider intent is safe only with valid lineage and either no inventory
  * evidence or a complete untouched plan. Compensation requires a complete
- * validated ledger and positive same-process cleanup evidence.
+ * validated ledger and positive same-process cleanup evidence. An unresolved
+ * shared publication independently prohibits ordinary failure.
  */
 export function classifyCapsuleCreateFailure(facts: CapsuleCreateFailureFacts): CapsuleCreateFailureDisposition {
-  if (!facts.consistent || facts.providerOwnershipUncertain || facts.completionAttempted) {
+  if (
+    !facts.consistent ||
+    facts.providerOwnershipUncertain ||
+    facts.publicationUncertain ||
+    facts.completionAttempted
+  ) {
     return CapsuleCreateFailureDisposition.CLEANUP_REQUIRED
   }
   if (!facts.providerIntentRecorded) {

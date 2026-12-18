@@ -1,8 +1,5 @@
+import { isRecord } from '@qiln/core/server'
 import { IncusError } from '../errors'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function isInterpolablePrimitive(value: unknown): value is string | number | boolean | bigint {
   return (

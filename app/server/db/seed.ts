@@ -1,6 +1,6 @@
 import bcrypt from 'bcrypt'
 import { randomBytes } from 'node:crypto'
-import { loadEnvironmentConfig } from '@server/env'
+import { loadDefaults } from '@server/env'
 import { createDatabase } from '@server/db'
 import { users } from '@/db/users'
 
@@ -25,7 +25,7 @@ const rootUserData = [
 
 async function seed() {
   console.log('[Seed] Loading configuration...')
-  const config = await loadEnvironmentConfig()
+  const config = await loadDefaults()
   if (!config.database?.url) {
     throw new Error('Database configuration missing. Check your .env file.')
   }

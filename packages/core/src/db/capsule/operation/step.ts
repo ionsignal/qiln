@@ -1,7 +1,6 @@
-import { sql } from 'drizzle-orm'
-import { index, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
+import { index, jsonb, pgEnum, pgTable, text, uniqueIndex, type PgColumn } from 'drizzle-orm/pg-core'
 import { CapsuleOperationStepStatusValues } from '../../../schemas'
-import { foreign } from '../foreign'
+import { foreign, primaryId, timestampMs, timestamps } from '../columns'
 
 export const capsuleOperationStepStatusEnum = pgEnum('capsule_operation_step_status', CapsuleOperationStepStatusValues)
 
@@ -19,42 +18,20 @@ export function createCapsuleOperationStepsTable(
   return pgTable(
     'capsule_operation_steps',
     {
-      id: uuid('id')
-        .primaryKey()
-        .default(sql`uuidv7()`),
+      id: primaryId(),
       operationId: foreign.required('operation_id', operationIdColumn, 'cascade'),
       capsuleId: foreign.required('capsule_id', capsuleIdColumn, 'cascade'),
       ownerId: foreign.required('owner_id', ownerIdColumn, 'cascade'),
       stepKey: text('step_key').notNull(),
       status: capsuleOperationStepStatusEnum('status').notNull().default('pending'),
       metadata: jsonb('metadata').$type<Record<string, unknown>>(),
-      startedAt: timestamp('started_at', {
-        withTimezone: true,
-        mode: 'date',
-      }),
-      completedAt: timestamp('completed_at', {
-        withTimezone: true,
-        mode: 'date',
-      }),
-      failedAt: timestamp('failed_at', {
-        withTimezone: true,
-        mode: 'date',
-      }),
+      startedAt: timestampMs('started_at'),
+      completedAt: timestampMs('completed_at'),
+      failedAt: timestampMs('failed_at'),
       failureCode: text('failure_code'),
       failureMessage: text('failure_message'),
       failureDetails: jsonb('failure_details').$type<Record<string, unknown>>(),
-      createdAt: timestamp('created_at', {
-        withTimezone: true,
-        mode: 'date',
-      })
-        .notNull()
-        .defaultNow(),
-      updatedAt: timestamp('updated_at', {
-        withTimezone: true,
-        mode: 'date',
-      })
-        .notNull()
-        .defaultNow(),
+      ...timestamps(),
     },
     table => [
       index('capsule_operation_steps_operation_idx').on(table.operationId),

@@ -1,8 +1,10 @@
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import {
+  CapsuleOperationNonterminalStatusValues,
   CapsuleOperationType,
   CapsuleSnapshotCreateReceiptSchema,
   GlobalError,
+  isNonterminalOperationStatus,
   type CapsulePersistence,
   type CapsuleTables,
   type CapsuleTransaction,
@@ -12,8 +14,8 @@ import { IncusError, isUniqueConstraintViolation } from '../../../../../errors'
 import { createFailureDetails, failureCodeFromUnknown } from '../../../failures'
 import { lockCapsule, lockOperation, lockResources } from '../../../locks'
 import { toJsonObject } from '../../../persistence/json'
-import { readPins } from '../../../pins'
-import { assertOperationReplayIdentity, toCapsuleOperationTransition, toCapsuleState } from '../../shared'
+import { readPins, readPlacement } from '../../../pins'
+import { assertOperationLedger, loadReplay, toOperationOutcome, type CapsuleOperationOutcome } from '../../shared'
 import { VersionedVolumeSnapshotPlanner } from '../versioned'
 import type { PreviewGate } from '../../../routing/preview/gate'
 import type {
@@ -23,7 +25,6 @@ import type {
   SnapshotExecution,
   SnapshotFailureInput,
   SnapshotResource,
-  SnapshotTransition,
 } from '../types'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
@@ -38,12 +39,6 @@ interface Locked {
 interface Proven extends Locked {
   accounting: SnapshotResource[]
   execution: SnapshotExecution
-}
-
-const NONTERMINAL = ['accepted', 'running'] as const
-
-function isNonterminal(status: Operation['status']): boolean {
-  return status === 'accepted' || status === 'running'
 }
 
 function pristine(resource: SnapshotResource): boolean {
@@ -66,6 +61,21 @@ export class SnapshotRepository<
     private readonly persistence: CapsulePersistence<TDatabase, TTables>,
     private readonly previews: PreviewGate<TDatabase, TTables>,
   ) {}
+
+  /**
+   * Resolves replay before any provider admission. A new request returns its
+   * capsule's pinned pool for headroom admission; `accept` repeats replay
+   * under its own lock to close concurrent acceptance races.
+   */
+  public async preflight(
+    input: SnapshotAcceptanceInput,
+  ): Promise<{ kind: 'replay'; acceptance: SnapshotAcceptance } | { kind: 'new'; pool: string }> {
+    return await this.persistence.db.transaction(async tx => {
+      const capsule = await lockCapsule<TDatabase>(tx, this.persistence.tables, input.ownerId, input.capsuleId)
+      const replay = await this.replay(tx, input, capsule)
+      return replay ? { kind: 'replay', acceptance: replay } : { kind: 'new', pool: readPlacement(capsule).pool }
+    })
+  }
 
   public async accept(input: SnapshotAcceptanceInput): Promise<SnapshotAcceptance> {
     const tables = this.persistence.tables
@@ -118,7 +128,7 @@ export class SnapshotRepository<
         return {
           newlyAccepted: true,
           receipt: this.receipt(operation, false),
-          ...this.transition(operation, fenced),
+          ...toOperationOutcome(operation, fenced),
         }
       })
     } catch (error: unknown) {
@@ -140,7 +150,7 @@ export class SnapshotRepository<
 
   public async claim(operationId: string): Promise<{
     execution: SnapshotExecution
-    transition: SnapshotTransition
+    outcome: CapsuleOperationOutcome
   }> {
     const operations = this.persistence.tables.capsuleOperations
     return await this.persistence.db.transaction(async tx => {
@@ -163,7 +173,7 @@ export class SnapshotRepository<
       }
       return {
         execution: scope.execution,
-        transition: this.transition(running, scope.capsule),
+        outcome: toOperationOutcome(running, scope.capsule),
       }
     })
   }
@@ -337,8 +347,23 @@ export class SnapshotRepository<
       }
       return {
         snapshotId: snapshot.id,
-        ...this.transition(completed, await this.restoreOffline(tx, scope.capsule, now)),
+        ...toOperationOutcome(completed, await this.restoreOffline(tx, scope.capsule, now)),
       }
+    })
+  }
+
+  /**
+   * Startup classification uses untouched accounting only and never
+   * authorizes compensation or continuation of a previous process's work.
+   */
+  public classifyAbandoned(operationId: string): Promise<CapsuleOperationOutcome | null> {
+    return this.fail({
+      operationId,
+      error: new IncusError('Create Snapshot was abandoned by a previous Worker process.', 'API_ERROR', {
+        operationId,
+        policy: 'never_resume_abandoned_snapshot_operations',
+      }),
+      origin: 'abandoned',
     })
   }
 
@@ -350,12 +375,12 @@ export class SnapshotRepository<
    * Compensation proves snapshot removal, not source runtime state. Abandonment
    * can use untouched accounting only and never authorizes compensation.
    */
-  public async fail(input: SnapshotFailureInput): Promise<SnapshotTransition | null> {
+  public async fail(input: SnapshotFailureInput): Promise<CapsuleOperationOutcome | null> {
     const { operationId, error } = input
     const tables = this.persistence.tables
     return await this.persistence.db.transaction(async tx => {
       const locked = await this.lock(tx, operationId)
-      if (!isNonterminal(locked.operation.status)) {
+      if (!isNonterminalOperationStatus(locked.operation.status)) {
         return null
       }
       let proven: Proven | null = null
@@ -426,7 +451,12 @@ export class SnapshotRepository<
           failureDetails: toJsonObject(details, 'Create Snapshot failure'),
           updatedAt: now,
         })
-        .where(and(eq(tables.capsuleOperations.id, operationId), inArray(tables.capsuleOperations.status, NONTERMINAL)))
+        .where(
+          and(
+            eq(tables.capsuleOperations.id, operationId),
+            inArray(tables.capsuleOperations.status, CapsuleOperationNonterminalStatusValues),
+          ),
+        )
         .returning()
       if (!operation) {
         throw new IncusError('Failed to classify Create Snapshot.', 'CONFLICT', {
@@ -434,14 +464,14 @@ export class SnapshotRepository<
         })
       }
       if (safe && proven) {
-        return this.transition(operation, await this.restoreOffline(tx, proven.capsule, now))
+        return toOperationOutcome(operation, await this.restoreOffline(tx, proven.capsule, now))
       }
       const [capsule] = await tx
         .update(tables.capsules)
         .set({ lifecycleStatus: 'cleanup_required', runtimeStatus: null, runtimeIp: null, updatedAt: now })
         .where(eq(tables.capsules.id, locked.capsule.id))
         .returning()
-      return this.transition(operation, capsule)
+      return toOperationOutcome(operation, capsule)
     })
   }
 
@@ -490,11 +520,13 @@ export class SnapshotRepository<
 
   /**
    * Re-derives the complete accepted plan from locked durable evidence. Nothing
-   * about a prior request payload or process-local state is trusted.
+   * about a prior request payload or process-local state is trusted. Claim and
+   * failure classification share the same nonterminal ledger proof, so
+   * contradictory terminal evidence cannot authorize execution or restoration.
    */
   private async prove(tx: CapsuleTransaction<TDatabase>, locked: Locked): Promise<Proven> {
     const { operation, capsule } = locked
-    this.assertLedger(operation)
+    assertOperationLedger(operation, {}, 'Create Snapshot contains contradictory operation evidence.')
     if (capsule.lifecycleStatus !== 'active' || capsule.runtimeStatus !== 'snapshotting') {
       throw new IncusError('Create Snapshot no longer has an intact fenced capsule.', 'CONFLICT', {
         operationId: operation.id,
@@ -560,60 +592,18 @@ export class SnapshotRepository<
     input: SnapshotAcceptanceInput,
     capsule: Capsule,
   ): Promise<SnapshotAcceptance | null> {
-    const operations = this.persistence.tables.capsuleOperations
-    const [operation] = await tx
-      .select()
-      .from(operations)
-      .where(and(eq(operations.ownerId, input.ownerId), eq(operations.idempotencyKey, input.idempotencyKey)))
-      .limit(1)
-    if (!operation) {
-      return null
-    }
-    assertOperationReplayIdentity(
-      {
-        id: operation.id,
-        type: operation.type,
-        requestHash: operation.requestHash,
-        actor: { type: operation.actorType, id: operation.actorId },
-      },
-      {
-        operationType: CapsuleOperationType.SNAPSHOT_CREATE,
-        actor: input.actor,
-        requestHash: input.requestHash,
-        requestDescription: 'Create Snapshot',
-      },
+    const operation = await loadReplay<TDatabase>(tx, this.persistence.tables, {
+      ...input,
+      operationType: CapsuleOperationType.SNAPSHOT_CREATE,
+      requestDescription: 'Create Snapshot',
+    })
+    return (
+      operation && {
+        newlyAccepted: false,
+        receipt: this.receipt(operation, true),
+        ...toOperationOutcome(operation, capsule),
+      }
     )
-    if (operation.capsuleId !== capsule.id) {
-      throw new IncusError('Create Snapshot replay belongs to another capsule.', 'CONFLICT')
-    }
-    return {
-      newlyAccepted: false,
-      receipt: this.receipt(operation, true),
-      ...this.transition(operation, capsule),
-    }
-  }
-
-  /**
-   * Claim and failure classification share the same nonterminal ledger proof.
-   * Contradictory terminal evidence cannot authorize execution or restoration.
-   */
-  private assertLedger(operation: Operation): void {
-    if (
-      !isNonterminal(operation.status) ||
-      operation.completedAt !== null ||
-      operation.failedAt !== null ||
-      operation.failureCode !== null ||
-      operation.failureMessage !== null ||
-      operation.failureDetails !== null ||
-      (operation.status === 'accepted' &&
-        (operation.executionStartedAt !== null || operation.providerMutationStartedAt !== null)) ||
-      (operation.status === 'running' && operation.executionStartedAt === null)
-    ) {
-      throw new IncusError('Create Snapshot contains contradictory operation evidence.', 'CONFLICT', {
-        operationId: operation.id,
-        operationStatus: operation.status,
-      })
-    }
   }
 
   private assertRunning(operation: Operation): void {
@@ -632,18 +622,5 @@ export class SnapshotRepository<
       capsuleId: operation.capsuleId,
       replayed,
     })
-  }
-
-  private transition(operation: Operation, capsule: Capsule): SnapshotTransition {
-    return {
-      operation: toCapsuleOperationTransition({
-        ownerId: operation.ownerId,
-        operationId: operation.id,
-        operationType: CapsuleOperationType.SNAPSHOT_CREATE,
-        operationStatus: operation.status,
-        capsuleId: operation.capsuleId,
-      }),
-      capsule: toCapsuleState(capsule),
-    }
   }
 }

@@ -1,6 +1,8 @@
 import { IncusError } from '../../../../../errors'
+import { isObservedTerminalProviderFailure } from '../../../../../incus/client/transport/response'
 import type { CapsuleRootfsImagePin, CapsuleTables, CapsuleVolumeSourcePins } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+import type { SeedCache, SeedUse } from '../../../../seed'
 import type { CapsuleCreateExecutionState } from '../execution/state'
 import type { CapsuleCreateOperationContext } from '../types'
 import type {
@@ -21,6 +23,7 @@ export interface CapsuleCreateProvisionerDependencies<
 > {
   resources: CapsuleCreateResourceStore<TDatabase, TTables>
   driver: CapsuleResourceDriver
+  seeds: SeedCache<TDatabase, TTables>
 }
 
 /**
@@ -38,12 +41,21 @@ export class CapsuleCreateProvisioner<
 
   /**
    * Proves every pinned reconstruction source still exists unchanged before any
-   * provider mutation.
+   * provider mutation. Shared seeds require their additional publication and
+   * retention evidence, not only snapshot creation time.
    */
-  public async verifySources(rootfs: CapsuleRootfsImagePin, volumeSources: CapsuleVolumeSourcePins): Promise<void> {
+  public async verifySources(
+    rootfs: CapsuleRootfsImagePin,
+    volumeSources: CapsuleVolumeSourcePins,
+    seed: SeedUse | null,
+  ): Promise<void> {
     await this.dependencies.driver.verifyRootfs(rootfs)
-    for (const source of Object.values(volumeSources)) {
-      await this.dependencies.driver.verifySource(source)
+    for (const [name, source] of Object.entries(volumeSources)) {
+      if (seed && seed.binding.volumeName === name) {
+        await this.dependencies.seeds.verify(seed)
+      } else {
+        await this.dependencies.driver.verifySource(source)
+      }
     }
   }
 
@@ -59,7 +71,6 @@ export class CapsuleCreateProvisioner<
   ): Promise<void> {
     const resource = this.identity(context, project)
     await this.dependencies.resources.begin(resource)
-
     try {
       await this.dependencies.driver.ensureNamespace(context.ownerId)
       await this.dependencies.resources.adopt(resource)
@@ -91,8 +102,14 @@ export class CapsuleCreateProvisioner<
     context: CapsuleCreateOperationContext,
     volumes: readonly CapsuleCreateVolumeResource[],
     state: CapsuleCreateExecutionState,
+    seed: SeedUse | null = null,
   ): Promise<void> {
     for (const volume of volumes) {
+      if (seed && seed.binding.volumeName === volume.blueprintVolumeName && seed.binding.role !== 'builder') {
+        await this.dependencies.seeds.verify(seed)
+      } else if (volume.source) {
+        await this.dependencies.driver.verifySource(volume.source)
+      }
       const resource = this.identity(context, volume)
       const resourceId = await this.dependencies.resources.begin(resource)
       try {
@@ -132,7 +149,8 @@ export class CapsuleCreateProvisioner<
   /**
    * Provisioning files are derived resources. Their compensation eligibility is
    * tied to a proven backing resource rather than independent provider
-   * deletion.
+   * deletion. A write that might still be running prevents removal of that
+   * backing resource even if its original creation was confirmed.
    */
   public async writeFiles(
     context: CapsuleCreateOperationContext,
@@ -158,16 +176,19 @@ export class CapsuleCreateProvisioner<
       state.compensation.recordDerivedProvisioningFile({
         resourceId,
         resourceKey: file.resourceKey,
-        backingResourceId,
         resource,
+        backingResourceId,
       })
       try {
         await this.dependencies.driver.writeProvisioningFile(context.namespace, instanceName, file)
-        await this.dependencies.resources.created(resource)
       } catch (error: unknown) {
+        if (!isObservedTerminalProviderFailure(error)) {
+          state.providerOwnershipUncertain = true
+        }
         await this.recordFailure(resource, state, 'write_provisioning_file', error)
         throw error
       }
+      await this.dependencies.resources.created(resource)
     }
   }
 

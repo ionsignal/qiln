@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, index, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
+import { check, index, jsonb, pgEnum, pgTable, text, uniqueIndex, type PgColumn } from 'drizzle-orm/pg-core'
 import {
   CapsulePreviewStatusValues,
   type CapsuleBlueprintIdentifier,
@@ -8,12 +8,9 @@ import {
   type CapsuleRouteConfigurationDigest,
   type CapsuleRouteVerificationEvidence,
 } from '../../schemas'
-import { foreign } from './foreign'
+import { foreign, primaryId, timestampMs, timestamps } from './columns'
 
 export const capsulePreviewStatusEnum = pgEnum('capsule_preview_status', CapsulePreviewStatusValues)
-
-const timestampMs = <TName extends string>(name: TName) =>
-  timestamp(name, { withTimezone: true, mode: 'date', precision: 3 })
 
 /**
  * Creates mutable capsule-preview route state.
@@ -30,9 +27,7 @@ export function createCapsulePreviewsTable(ownerIdColumn: PgColumn, capsuleIdCol
   return pgTable(
     'capsule_previews',
     {
-      id: uuid('id')
-        .primaryKey()
-        .default(sql`uuidv7()`),
+      id: primaryId(),
       ownerId: foreign.required('owner_id', ownerIdColumn, 'cascade'),
       capsuleId: foreign.required('capsule_id', capsuleIdColumn, 'cascade'),
       applicationName: text('application_name').$type<CapsuleBlueprintIdentifier>().notNull(),
@@ -57,8 +52,7 @@ export function createCapsulePreviewsTable(ownerIdColumn: PgColumn, capsuleIdCol
       failureMessage: text('failure_message'),
       failureDetails: jsonb('failure_details').$type<Record<string, unknown>>(),
       failureAt: timestampMs('failure_at'),
-      createdAt: timestampMs('created_at').notNull().defaultNow(),
-      updatedAt: timestampMs('updated_at').notNull().defaultNow(),
+      ...timestamps(),
     },
     table => [
       index('capsule_previews_owner_idx').on(table.ownerId),

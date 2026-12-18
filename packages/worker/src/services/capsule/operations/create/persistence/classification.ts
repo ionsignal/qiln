@@ -1,10 +1,15 @@
 import { and, eq, inArray } from 'drizzle-orm'
+import { ZodError } from 'zod'
 import {
+  CapsuleOperationNonterminalStatusValues,
   CapsuleOperationStatus,
   CapsuleOperationType,
   CapsuleResourceCleanupPolicy,
   CapsuleResourceStatus,
   CapsuleResourceType,
+  GlobalError,
+  inspectOperationLedger,
+  isNonterminalOperationStatus,
   type CapsulePersistence,
   type CapsuleTables,
   type CapsuleTransaction,
@@ -13,6 +18,7 @@ import { IncusError } from '../../../../../errors'
 import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../../../failures'
 import { lockOperation, lockResources } from '../../../locks'
 import { toJsonObject } from '../../../persistence/json'
+import { toOperationOutcome, type CapsuleOperationOutcome } from '../../shared'
 import { createCapsuleCreateFailureContext } from '../execution/diagnostics'
 import { CapsuleCreatePhase } from '../execution/phases'
 import {
@@ -20,12 +26,10 @@ import {
   CapsuleCreateFailureDisposition,
   type CapsuleCreateFailureFacts,
 } from '../policy/failure'
-import { toCreateTerminalResult } from './result'
+import type { CapsuleCreateEvidence } from './evidence'
 import type { CapsuleCreateInventoryPolicy } from '../policy/inventory'
-import type { CapsuleCreateFailureInput, CapsuleCreateTerminalResult } from '../types'
+import type { CapsuleCreateExecutionInput, CapsuleCreateFailureInput } from '../types'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
-
-const NONTERMINAL_CREATE_STATUSES = [CapsuleOperationStatus.ACCEPTED, CapsuleOperationStatus.RUNNING] as const
 
 type OperationRow = CapsuleTables['capsuleOperations']['$inferSelect']
 type CapsuleRow = CapsuleTables['capsules']['$inferSelect']
@@ -35,17 +39,19 @@ interface CapsuleCreateClassificationInput extends CapsuleCreateFailureInput {
   abandoned: boolean
 }
 
-function isNonterminal(status: OperationRow['status']): boolean {
-  return status === CapsuleOperationStatus.ACCEPTED || status === CapsuleOperationStatus.RUNNING
-}
+const FAILURE_PHASES = {
+  [CapsuleCreateFailureDisposition.PRE_PROVIDER]: CapsuleCreatePhase.FAIL_BEFORE_PROVIDER_MUTATION,
+  [CapsuleCreateFailureDisposition.COMPENSATED]: CapsuleCreatePhase.FAIL_AFTER_SUCCESSFUL_COMPENSATION,
+  [CapsuleCreateFailureDisposition.CLEANUP_REQUIRED]: CapsuleCreatePhase.MARK_CLEANUP_REQUIRED,
+} as const satisfies Record<CapsuleCreateFailureDisposition, CapsuleCreatePhase>
 
 /**
  * Owns ordinary failure, compensated failure, cleanup-required state, and
  * provider-free abandonment classification.
  *
- * Compensation remains an executor responsibility. This boundary never
- * discovers resources, calls Incus, retries a mutation, or resumes an abandoned
- * operation.
+ * A builder's unresolved publication and its capsule are classified in the
+ * same transaction. Published artifacts remain independent. Waiting consumers
+ * never change the outcome of their builder.
  */
 export class CapsuleCreateClassification<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -54,9 +60,10 @@ export class CapsuleCreateClassification<
   constructor(
     private readonly persistence: CapsulePersistence<TDatabase, TTables>,
     private readonly inventory: CapsuleCreateInventoryPolicy,
+    private readonly evidence: CapsuleCreateEvidence<TDatabase, TTables>,
   ) {}
 
-  public async fail(input: CapsuleCreateFailureInput): Promise<CapsuleCreateTerminalResult> {
+  public async fail(input: CapsuleCreateFailureInput): Promise<CapsuleOperationOutcome | null> {
     return await this.persistence.db.transaction(async tx => {
       const locked = await lockOperation<TDatabase>(
         tx,
@@ -64,11 +71,8 @@ export class CapsuleCreateClassification<
         input.operationId,
         CapsuleOperationType.CREATE,
       )
-      if (!isNonterminal(locked.operation.status)) {
-        throw new IncusError('Capsule create operation is already terminal.', 'CONFLICT', {
-          operationId: locked.operation.id,
-          operationStatus: locked.operation.status,
-        })
+      if (!isNonterminalOperationStatus(locked.operation.status)) {
+        return null
       }
       return await this.classify(tx, locked, {
         ...input,
@@ -78,13 +82,10 @@ export class CapsuleCreateClassification<
   }
 
   /**
-   * Classifies a nonterminal create left by an earlier Worker using the same
-   * locked durable proof as live failures.
-   *
    * No same-process compensation evidence survives restart. Recorded provider
    * intent therefore prevents an ordinary failed outcome.
    */
-  public async classifyAbandoned(operationId: string): Promise<CapsuleCreateTerminalResult | null> {
+  public async classifyAbandoned(operationId: string): Promise<CapsuleOperationOutcome | null> {
     return await this.persistence.db.transaction(async tx => {
       const locked = await lockOperation<TDatabase>(
         tx,
@@ -92,7 +93,7 @@ export class CapsuleCreateClassification<
         operationId,
         CapsuleOperationType.CREATE,
       )
-      if (!isNonterminal(locked.operation.status)) {
+      if (!isNonterminalOperationStatus(locked.operation.status)) {
         return null
       }
       return await this.classify(tx, locked, {
@@ -105,6 +106,7 @@ export class CapsuleCreateClassification<
         phase: CapsuleCreatePhase.CLASSIFY_ABANDONED,
         providerIntentConfirmed: false,
         providerOwnershipUncertain: locked.operation.providerMutationStartedAt !== null,
+        publicationUncertain: false,
         completionAttempted: false,
         compensation: null,
         abandoned: true,
@@ -116,36 +118,21 @@ export class CapsuleCreateClassification<
     tx: CapsuleTransaction<TDatabase>,
     locked: { operation: OperationRow; capsule: CapsuleRow },
     input: CapsuleCreateClassificationInput,
-  ): Promise<CapsuleCreateTerminalResult> {
+  ): Promise<CapsuleOperationOutcome> {
     const { operation, capsule } = locked
-    const resources = await lockResources<TDatabase>(tx, this.persistence.tables, capsule.id)
-    const contradictions: string[] = []
+    const providerIntentRecorded = operation.providerMutationStartedAt !== null
+    const contradictions = inspectOperationLedger(operation)
     if (capsule.lifecycleStatus !== 'provisioning') {
       contradictions.push('capsule_not_provisioning')
     }
-    if (
-      operation.completedAt !== null ||
-      operation.failedAt !== null ||
-      operation.failureCode !== null ||
-      operation.failureMessage !== null ||
-      operation.failureDetails !== null
-    ) {
-      contradictions.push('nonterminal_operation_contains_terminal_evidence')
-    }
-    if (
-      (operation.status === CapsuleOperationStatus.ACCEPTED && operation.executionStartedAt !== null) ||
-      (operation.status === CapsuleOperationStatus.RUNNING && operation.executionStartedAt === null)
-    ) {
-      contradictions.push('operation_execution_timestamp_mismatch')
-    }
-    const providerIntentRecorded = operation.providerMutationStartedAt !== null
     if (input.providerIntentConfirmed && !providerIntentRecorded) {
       contradictions.push('confirmed_provider_intent_missing_from_ledger')
     }
-    if (providerIntentRecorded && operation.status !== CapsuleOperationStatus.RUNNING) {
-      contradictions.push('provider_intent_without_running_operation')
-    }
-    const inventory = this.inventory.inspect(operation.id, capsule, resources)
+    const execution = await this.readEvidence(tx, operation, capsule, contradictions)
+    const resources = await lockResources<TDatabase>(tx, this.persistence.tables, capsule.id)
+    const inventory = execution
+      ? this.inventory.inspect(execution, capsule, resources)
+      : { kind: 'inconsistent' as const, untouched: false, contradictions: [] }
     contradictions.push(...inventory.contradictions)
     if (providerIntentRecorded && inventory.kind !== 'complete') {
       contradictions.push('provider_intent_without_complete_inventory')
@@ -155,6 +142,10 @@ export class CapsuleCreateClassification<
     }
     if (!providerIntentRecorded && input.compensation !== null) {
       contradictions.push('compensation_reported_without_provider_intent')
+    }
+    const seed = this.seedFacts(execution)
+    if (!providerIntentRecorded && seed.executed) {
+      contradictions.push('seed_execution_before_provider_intent')
     }
 
     /**
@@ -171,34 +162,70 @@ export class CapsuleCreateClassification<
       inventory.kind === 'complete' &&
       compensationContradictions.length === 0
     const facts: CapsuleCreateFailureFacts = {
-      consistent: contradictions.length === 0,
+      compensationProven,
+      publicationUncertain: input.publicationUncertain || seed.publicationUncertain,
       providerIntentRecorded,
+      consistent: contradictions.length === 0,
       providerOwnershipUncertain: input.providerOwnershipUncertain,
       completionAttempted: input.completionAttempted || input.phase === CapsuleCreatePhase.COMPLETE_CREATE,
       inventory: inventory.kind === 'complete' ? (inventory.untouched ? 'untouched' : 'changed') : inventory.kind,
-      compensationProven,
     }
     const disposition = classifyCapsuleCreateFailure(facts)
-    const phase = input.abandoned
-      ? CapsuleCreatePhase.CLASSIFY_ABANDONED
-      : disposition === CapsuleCreateFailureDisposition.PRE_PROVIDER
-        ? CapsuleCreatePhase.FAIL_BEFORE_PROVIDER_MUTATION
-        : disposition === CapsuleCreateFailureDisposition.COMPENSATED
-          ? CapsuleCreatePhase.FAIL_AFTER_SUCCESSFUL_COMPENSATION
-          : CapsuleCreatePhase.MARK_CLEANUP_REQUIRED
     const context = createCapsuleCreateFailureContext({
       identity: {
         operationId: operation.id,
         capsuleId: capsule.id,
       },
-      phase,
+      phase: input.abandoned ? CapsuleCreatePhase.CLASSIFY_ABANDONED : FAILURE_PHASES[disposition],
       ...(input.abandoned ? {} : { failedPhase: input.phase }),
       disposition,
       facts,
       compensation: input.compensation,
       contradictions: [...contradictions, ...compensationContradictions],
     })
+    if (seed.builder || execution === null) {
+      await this.evidence.seeds.failBuilder(tx, {
+        operationId: operation.id,
+        phase: input.phase,
+        safe: disposition !== CapsuleCreateFailureDisposition.CLEANUP_REQUIRED,
+        abandoned: input.abandoned,
+        error: input.error,
+      })
+    }
     return await this.persist(tx, { operation, capsule, disposition, error: input.error, context })
+  }
+
+  /**
+   * Unreadable creation evidence is itself a contradiction, not an error: the
+   * failure must still be classified, conservatively.
+   */
+  private async readEvidence(
+    tx: CapsuleTransaction<TDatabase>,
+    operation: OperationRow,
+    capsule: CapsuleRow,
+    contradictions: string[],
+  ): Promise<CapsuleCreateExecutionInput | null> {
+    try {
+      return await this.evidence.read(tx, operation, capsule, 'failure')
+    } catch (error: unknown) {
+      if (!(error instanceof IncusError) && !(error instanceof GlobalError) && !(error instanceof ZodError)) {
+        throw error
+      }
+      contradictions.push('invalid_creation_evidence')
+      return null
+    }
+  }
+
+  private seedFacts(execution: CapsuleCreateExecutionInput | null) {
+    const seed = execution?.seed
+    const builder = seed?.binding.role === 'builder' ? seed.build : null
+    return {
+      builder,
+      publicationUncertain: builder !== null && builder.copyIntentAt !== null && builder.status !== 'ready',
+      executed:
+        (builder !== null && (builder.installedAt !== null || builder.copyIntentAt !== null)) ||
+        seed?.binding.personalizationIntentAt != null,
+    }
   }
 
   /**
@@ -269,7 +296,7 @@ export class CapsuleCreateClassification<
       error: unknown
       context: Record<string, unknown>
     },
-  ): Promise<CapsuleCreateTerminalResult> {
+  ): Promise<CapsuleOperationOutcome> {
     const { operation, capsule, disposition, error, context } = input
     const cleanupRequired = disposition === CapsuleCreateFailureDisposition.CLEANUP_REQUIRED
     const { capsuleOperations, capsules } = this.persistence.tables
@@ -293,12 +320,10 @@ export class CapsuleCreateClassification<
         and(
           eq(capsuleOperations.id, operation.id),
           eq(capsuleOperations.type, CapsuleOperationType.CREATE),
-          inArray(capsuleOperations.status, NONTERMINAL_CREATE_STATUSES),
+          inArray(capsuleOperations.status, CapsuleOperationNonterminalStatusValues),
         ),
       )
       .returning()
-    // Runtime state exists only for active capsules, so a contradictory
-    // non-provisioning capsule is fenced with its runtime cleared as well.
     const [classifiedCapsule] = await tx
       .update(capsules)
       .set({
@@ -321,6 +346,6 @@ export class CapsuleCreateClassification<
         disposition,
       })
     }
-    return toCreateTerminalResult(classifiedOperation, classifiedCapsule)
+    return toOperationOutcome(classifiedOperation, classifiedCapsule)
   }
 }

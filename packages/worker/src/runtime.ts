@@ -1,32 +1,22 @@
-import path from 'node:path'
 import { CapsuleBlueprintRegistry, CapsuleNatsChannel, detailsFromUnknown } from '@qiln/core/server'
 import { registerCapsuleChannelHandlers } from './channel'
-import { OperationSupervisor, WorkerAuthority, type AuthorityLossError } from './coordination'
+import { OperationSupervisor, WorkerAuthority } from './coordination'
 import { CaddyClient } from './caddy'
 import { IncusClient } from './incus/client'
 import { ProjectService } from './services/project'
 import { composeCapsuleService, type CapsuleService } from './services/capsule'
-import { SeedRecipeCatalog } from './services/seed/recipe'
+import { SeedCache, SeedProvider, SeedRecipeCatalog, SeedStore } from './services/seed'
 import { SshAuthorizedKeysSyncService } from './services/ssh'
 import { validatePreviewConfig } from './services/capsule/routing/preview/config'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
-import type { WorkerRuntimeConfig, WorkerRuntimeOptions } from './types'
+import type { WorkerRuntimeOptions } from './types'
 import type { CapsuleTables } from '@qiln/core/server'
 
 const WORKER_LOG_PREFIX = '[QilnWorker]'
 const CHANNEL_LOG_PREFIX = '[QilnWorker CapsuleChannel]'
 const BLUEPRINT_LOG_PREFIX = '[QilnWorker Blueprints]'
 const AUTHORITY_LOG_PREFIX = '[QilnWorker Authority]'
-const DEFAULT_OPERATION_DRAIN_TIMEOUT_MS = 30_000
-
-type ResolvedWorkerRuntimeConfig = WorkerRuntimeConfig & {
-  database: NonNullable<WorkerRuntimeConfig['database']>
-  nats: NonNullable<WorkerRuntimeConfig['nats']>
-  incus: NonNullable<WorkerRuntimeConfig['incus']>
-  caddy: NonNullable<WorkerRuntimeConfig['caddy']>
-  routing: NonNullable<WorkerRuntimeConfig['routing']>
-  bindings: NonNullable<WorkerRuntimeConfig['bindings']>
-}
+const SHUTDOWN_TIMEOUT_MS = 75_000
 
 class WorkerRuntimeFailStopError extends Error {
   public readonly details?: Record<string, unknown>
@@ -38,376 +28,240 @@ class WorkerRuntimeFailStopError extends Error {
   }
 }
 
-function resolveWorkerRuntimeConfig(config?: WorkerRuntimeConfig): ResolvedWorkerRuntimeConfig {
-  if (!config?.database?.url) {
-    throw new Error(
-      `${WORKER_LOG_PREFIX} Missing required configuration: config.database.url is required for Worker mutation authority.`,
-    )
-  }
-  if (!config.nats) {
-    throw new Error(`${WORKER_LOG_PREFIX} Missing required configuration: config.nats is required.`)
-  }
-  if (!config.incus) {
-    throw new Error(`${WORKER_LOG_PREFIX} Missing required configuration: config.incus is required.`)
-  }
-  if (!config.caddy) {
-    throw new Error(`${WORKER_LOG_PREFIX} Missing required configuration: config.caddy is required.`)
-  }
-  if (!config.routing) {
-    throw new Error(`${WORKER_LOG_PREFIX} Missing required configuration: config.routing is required.`)
-  }
-  if (!config.bindings) {
-    throw new Error(`${WORKER_LOG_PREFIX} Missing required configuration: config.bindings is required.`)
-  }
-  return {
-    ...config,
-    database: config.database,
-    nats: config.nats,
-    incus: config.incus,
-    caddy: config.caddy,
-    routing: config.routing,
-    bindings: config.bindings,
-  }
-}
-
 /**
  * Standalone privileged Worker runtime.
  *
- * The runtime owns infrastructure connections, operation supervision, and the
- * dedicated PostgreSQL mutation-authority session. PostgreSQL remains
- * authoritative for operation and capsule state.
+ * The runtime owns infrastructure connections, operation supervision, the
+ * shared seed cache and its waiters, and the dedicated PostgreSQL
+ * mutation-authority session. PostgreSQL remains authoritative for operation,
+ * capsule and seed state.
+ *
+ * Only the members that command handlers consume are public.
  */
 export class QilnWorkerRuntime<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
   TTables extends CapsuleTables = CapsuleTables,
 > {
-  public readonly project: ProjectService
   public readonly capsule: CapsuleService<TDatabase, TTables>
-  public readonly incus: IncusClient
-  public readonly caddy: CaddyClient
   public readonly channel: CapsuleNatsChannel
   public readonly blueprints: CapsuleBlueprintRegistry
-  public readonly supervisor: OperationSupervisor
-  public readonly authority: WorkerAuthority
   public readonly sshAuthorizedKeys: SshAuthorizedKeysSyncService<TDatabase, TTables>
 
-  private readonly config: ResolvedWorkerRuntimeConfig
-
-  private started = false
-  private disposed = false
+  private readonly incus: IncusClient
+  private readonly caddy: CaddyClient
+  private readonly recipes: SeedRecipeCatalog
+  private readonly supervisor: OperationSupervisor
+  private readonly authority: WorkerAuthority
+  private readonly seedCache: SeedCache<TDatabase, TTables>
+  private readonly blueprintDirectory: string
+  private readonly onFatal: (error: Error) => void
   private booting: Promise<void> | null = null
+  private stopping: Promise<void> | null = null
   private channelShutdown: Promise<void> | null = null
   private fatalError: WorkerRuntimeFailStopError | null = null
 
   constructor(options: WorkerRuntimeOptions<TDatabase, TTables>) {
-    this.config = resolveWorkerRuntimeConfig(options.config)
+    const { config, persistence } = options
+    this.onFatal = options.onFatal
+    validatePreviewConfig(config.routing)
 
-    validatePreviewConfig(this.config.routing)
-
-    this.supervisor = new OperationSupervisor({
-      loggerPrefix: `${WORKER_LOG_PREFIX} OperationSupervisor`,
-      onOperationRejected: (operationId, error) => {
-        console.error(`${WORKER_LOG_PREFIX} Supervised capsule operation '${operationId}' rejected.`, error)
-      },
-    })
-    this.incus = new IncusClient(this.config.incus)
-    this.caddy = new CaddyClient(this.config.caddy)
-    this.project = new ProjectService(this.incus)
-    this.sshAuthorizedKeys = new SshAuthorizedKeysSyncService(options.persistence, this.incus, this.project)
-    this.channel = new CapsuleNatsChannel(this.config.nats, {
+    this.blueprintDirectory = config.catalog.blueprints
+    this.recipes = new SeedRecipeCatalog(config.catalog.seeds)
+    this.supervisor = new OperationSupervisor()
+    this.incus = new IncusClient(config.incus)
+    this.caddy = new CaddyClient(config.caddy)
+    const project = new ProjectService(this.incus)
+    this.seedCache = new SeedCache(new SeedStore(persistence), new SeedProvider(this.incus))
+    this.sshAuthorizedKeys = new SshAuthorizedKeysSyncService(persistence, this.incus, project)
+    this.channel = new CapsuleNatsChannel(config.nats, {
       loggerPrefix: CHANNEL_LOG_PREFIX,
+      onResponderFailure: error => {
+        this.fail(new WorkerRuntimeFailStopError(error.message))
+      },
     })
     this.blueprints = new CapsuleBlueprintRegistry({
       loggerPrefix: BLUEPRINT_LOG_PREFIX,
     })
     this.authority = new WorkerAuthority({
-      connectionString: this.config.database.url,
+      connectionString: config.database.url,
       loggerPrefix: AUTHORITY_LOG_PREFIX,
       onFatalLoss: error => {
-        this.handleFatalAuthorityLoss(error)
+        this.fail(
+          new WorkerRuntimeFailStopError('Worker PostgreSQL mutation authority was lost or became ambiguous.', {
+            authorityError: detailsFromUnknown(error),
+          }),
+        )
       },
     })
     this.capsule = composeCapsuleService({
+      project,
+      persistence,
       incus: this.incus,
       caddy: this.caddy,
-      caddyServer: this.config.caddy.server,
+      caddyServer: config.caddy.server,
       channel: this.channel,
-      project: this.project,
       blueprints: this.blueprints,
-      // Seed recipes live beside the Blueprint catalog and are read only on
-      // demand, so a host without recipes still starts.
-      recipes: new SeedRecipeCatalog(path.join(this.resolveBlueprintDirectory(), '..', 'seeds')),
+      recipes: this.recipes,
+      seeds: this.seedCache,
       supervisor: this.supervisor,
-      routing: this.config.routing,
-      bindings: this.config.bindings,
-      persistence: options.persistence,
+      routing: config.routing,
+      bindings: config.bindings,
     })
   }
 
   public async start(): Promise<void> {
-    if (this.disposed) {
-      throw new Error(
-        `${WORKER_LOG_PREFIX} Cannot start a disposed Worker runtime. Create a new runtime instance instead.`,
-      )
+    if (this.stopping || this.fatalError) {
+      throw new Error(`${WORKER_LOG_PREFIX} Cannot start a disposed Worker runtime.`)
     }
-    if (this.started) {
-      return
-    }
-    if (this.booting) {
-      await this.booting
-      return
-    }
-    this.booting = this.boot()
+    this.booting ??= this.boot()
     try {
       await this.booting
-    } finally {
-      this.booting = null
-    }
-  }
-
-  public async stop(): Promise<void> {
-    if (this.disposed) {
-      return
-    }
-    if (this.booting && !this.started) {
-      try {
-        await this.booting
-      } catch {
-        return
-      }
-    }
-    try {
-      await this.shutdown()
-    } finally {
-      this.started = false
-      this.disposed = true
-      console.log(`${WORKER_LOG_PREFIX} Runtime stopped.`)
-    }
-  }
-
-  private async boot(): Promise<void> {
-    try {
-      const blueprintDirectory = this.resolveBlueprintDirectory()
-
-      await this.blueprints.load(blueprintDirectory)
-      await this.incus.init()
-      await this.logGpuInventory()
-      await this.channel.start()
-
-      /**
-       * Capsule Channel connectivity is established before mutation authority,
-       * but no command responders exist yet. The Worker therefore cannot accept
-       * operations at this point.
-       */
-      await this.authority.acquire()
-      this.throwIfFailStopped()
-
-      /**
-       * Caddy startup validation is deliberately read-only. The Worker must
-       * refuse command intake when the infrastructure-owned route array cannot
-       * prove its expected server, unambiguous route IDs, and terminal fallback
-       * boundary. Unsupported route shapes remain available to explicit
-       * recovery; ordinary routing still validates its stricter schemas.
-       */
-      await this.caddy.init()
-      this.throwIfFailStopped()
-
-      /**
-       * Durable nonterminal operations from an earlier process are dispatched
-       * to their operation-local abandonment handlers before any provider
-       * reconciliation or new command intake.
-       */
-      await this.capsule.classifyAbandonedOperationsAtStartup()
-      this.throwIfFailStopped()
-
-      /**
-       * Runtime reconciliation observes capsules before reconciling preview
-       * ingress. Both passes run while exclusive mutation authority remains
-       * proven and before command intake is registered.
-       */
-      await this.capsule.reconciliation.reconcile()
-      this.throwIfFailStopped()
-
-      registerCapsuleChannelHandlers(this)
-      this.capsule.reconciliation.start()
-
-      this.throwIfFailStopped()
-      this.started = true
-      console.log(
-        `${WORKER_LOG_PREFIX} Runtime started with mutation authority on PostgreSQL backend ${this.authority.recordedBackendPid}.`,
-      )
     } catch (error: unknown) {
-      await this.disposeAfterStartupFailure(error)
+      await this.stop()
       throw error
     }
   }
 
-  /**
-   * Inventory is read again at every admission. This only makes the host's
-   * cards visible at boot, and a failed read stops startup like any other
-   * Incus read.
-   */
-  private async logGpuInventory(): Promise<void> {
-    const cards = await this.incus.resources.gpus()
-    console.log(`${WORKER_LOG_PREFIX} Host GPU inventory: ${cards.length} card(s).`)
-    for (const card of cards) {
-      console.log(`${WORKER_LOG_PREFIX}   ${card.pciAddress} [vendor ${card.vendorId}] ${card.product}`)
-    }
-  }
-
-  private async disposeAfterStartupFailure(startupError: unknown): Promise<void> {
-    try {
-      await this.shutdown()
-    } catch (cleanupError: unknown) {
-      console.error(`${WORKER_LOG_PREFIX} Startup failed and cleanup also failed.`, {
-        startupError: detailsFromUnknown(startupError),
-        cleanupError: detailsFromUnknown(cleanupError),
-      })
-    } finally {
-      this.started = false
-      this.disposed = true
-    }
+  public stop(): Promise<void> {
+    this.stopping ??= this.drain()
+    return this.stopping
   }
 
   /**
-   * Performs normal shutdown only while exclusive mutation authority remains
-   * proven.
-   *
-   * CapsuleNatsChannel currently cannot stop command responders independently
-   * from closing the connection, so channel shutdown closes command intake
-   * before supervised work drains. Terminal invalidation publication may fail
-   * during this interval; committed PostgreSQL state remains authoritative.
-   *
-   * If supervised work does not drain, or mutation authority is lost, this
-   * method refuses normal authority release. The host process must terminate to
-   * finish the fail-stop path.
+   * Startup is an ordered list of steps. A fail-stop surfaces before every
+   * step, and a requested stop ends startup quietly, so no step needs its own
+   * guard.
    */
-  private async shutdown(): Promise<void> {
-    await this.capsule.reconciliation.stop()
-    this.supervisor.beginShutdown()
+  private async boot(): Promise<void> {
+    const steps: Array<() => Promise<void>> = [
+      async () => {
+        await this.blueprints.load(this.blueprintDirectory)
+        await this.recipes.verify(this.blueprints.list())
+      },
+      () => this.incus.init(),
+      () => this.channel.start(),
+      () => this.authority.acquire(),
+      () => this.caddy.init(),
+      () => this.capsule.classifyAbandonedOperationsAtStartup(),
+      () => this.capsule.reconciliation.reconcile(),
+      () => this.authority.verify(),
+      async () => {
+        registerCapsuleChannelHandlers(this)
+        await this.channel.flush()
+      },
+      async () => {
+        this.capsule.reconciliation.start()
+        console.log(
+          `${WORKER_LOG_PREFIX} Runtime started with mutation authority on PostgreSQL backend ${this.authority.recordedBackendPid}.`,
+        )
+      },
+    ]
+    for (const step of steps) {
+      if (this.fatalError) {
+        throw this.fatalError
+      }
+      if (this.stopping) {
+        return
+      }
+      await step()
+    }
+  }
 
-    let channelShutdownError: unknown
-
+  /**
+   * Runs the ordered teardown within one deadline. Any failure enters
+   * fail-stop: authority is never released while accepted work may still run.
+   */
+  private async drain(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(
+          new WorkerRuntimeFailStopError(
+            'Worker shutdown exceeded its deadline. Normal authority release is prohibited.',
+            { timeoutMs: SHUTDOWN_TIMEOUT_MS },
+          ),
+        )
+      }, SHUTDOWN_TIMEOUT_MS)
+    })
     try {
-      await this.shutdownChannel()
+      await Promise.race([this.teardown(), deadline])
+      console.log(`${WORKER_LOG_PREFIX} Runtime stopped.`)
     } catch (error: unknown) {
-      channelShutdownError = error
-      console.error(`${WORKER_LOG_PREFIX} Capsule Channel shutdown failed while closing command intake.`, error)
+      const failure =
+        error instanceof WorkerRuntimeFailStopError
+          ? error
+          : new WorkerRuntimeFailStopError('Worker shutdown failed. Normal authority release is prohibited.', {
+              error: detailsFromUnknown(error),
+            })
+      this.fail(failure)
+      throw failure
+    } finally {
+      clearTimeout(timer)
     }
+  }
 
-    const drain = await this.supervisor.drain(DEFAULT_OPERATION_DRAIN_TIMEOUT_MS)
-
-    if (!drain.settled) {
-      const drainError = new WorkerRuntimeFailStopError(
-        'Supervised capsule operations did not drain before the shutdown deadline. Normal authority release is prohibited.',
-        {
-          activeOperationIds: drain.activeOperationIds,
-          timeoutMs: DEFAULT_OPERATION_DRAIN_TIMEOUT_MS,
-        },
-      )
-
-      this.markFailStopped(drainError)
-      this.caddy.destroy()
-      this.incus.destroy()
-
-      console.error(`${WORKER_LOG_PREFIX} FATAL: Worker shutdown timed out with active capsule operations.`, {
-        activeOperationIds: drain.activeOperationIds,
-        timeoutMs: DEFAULT_OPERATION_DRAIN_TIMEOUT_MS,
-        authorityBackendPid: this.authority.recordedBackendPid,
-      })
-
-      throw drainError
-    }
-
+  /**
+   * Intake stops before scheduling closes, so no handler can accept work that
+   * scheduling would refuse. Executors keep SSH synchronization, previews,
+   * NATS, and providers until they settle. Authority is released last.
+   */
+  private async teardown(): Promise<void> {
+    const intake = this.channel.stopCommands()
+    const periodic = this.capsule.reconciliation.stop()
+    await Promise.all([intake, periodic, this.booting?.catch(() => undefined)])
+    this.closeScheduling()
+    await this.supervisor.settled()
+    await this.channel.stopSshAuthorizedKeysSync()
+    await this.capsule.preview.stop()
+    await this.closeChannel()
     this.incus.destroy()
     this.caddy.destroy()
-
     if (this.fatalError) {
-      console.error(
-        `${WORKER_LOG_PREFIX} FATAL: Normal Worker authority release was skipped. Host process termination is required.`,
-        this.fatalError,
-      )
       throw this.fatalError
     }
-
     await this.authority.release()
-
-    if (channelShutdownError !== undefined) {
-      throw channelShutdownError
-    }
   }
 
-  private shutdownChannel(): Promise<void> {
-    if (!this.channelShutdown) {
-      this.channelShutdown = this.channel.shutdown()
-    }
+  /**
+   * Waiting creates are supervised executors. Release their waits before
+   * joining the supervisor so they can classify their pre-provider failure
+   * while persistence is still available. Builders already executing retain
+   * the normal shutdown budget and are never cancelled or replayed here.
+   */
+  private closeScheduling(): void {
+    this.supervisor.close()
+    this.seedCache.stop()
+  }
+
+  private closeChannel(): Promise<void> {
+    this.channelShutdown ??= this.channel.shutdown()
     return this.channelShutdown
   }
 
   /**
-   * Immediately closes mutation intake and provider access when exclusive
-   * authority can no longer be proven.
-   *
-   * Existing promises cannot be forcibly cancelled. Authority is therefore not
-   * normally released, and the host process must terminate rather than continue
-   * or start a replacement Worker.
+   * Existing promises cannot be cancelled, so the runtime closes intake and
+   * provider access, keeps authority unreleased, and asks its owner to
+   * terminate the process.
    */
-  private handleFatalAuthorityLoss(error: AuthorityLossError): void {
-    const failStopError = new WorkerRuntimeFailStopError(
-      'Worker PostgreSQL mutation authority was lost or became ambiguous.',
-      {
-        authorityError: detailsFromUnknown(error),
+  private fail(error: WorkerRuntimeFailStopError): void {
+    if (this.fatalError) {
+      return
+    }
+    this.fatalError = error
+    try {
+      this.closeScheduling()
+      this.caddy.destroy()
+      this.incus.destroy()
+      void this.capsule.reconciliation.stop().catch(() => undefined)
+      void this.closeChannel().catch(() => undefined)
+      console.error(`${WORKER_LOG_PREFIX} FATAL: Worker entered fail-stop state. Process termination is required.`, {
+        error: detailsFromUnknown(error),
+        details: error.details,
         activeOperationIds: this.supervisor.activeOperationIds(),
         recordedBackendPid: this.authority.recordedBackendPid,
-      },
-    )
-
-    this.markFailStopped(failStopError)
-    this.supervisor.beginShutdown()
-
-    void this.capsule.reconciliation.stop().catch((reconciliationError: unknown) => {
-      console.error(
-        `${WORKER_LOG_PREFIX} Failed to stop runtime reconciliation after authority loss.`,
-        reconciliationError,
-      )
-    })
-
-    this.caddy.destroy()
-    this.incus.destroy()
-
-    void this.shutdownChannel().catch((channelError: unknown) => {
-      console.error(`${WORKER_LOG_PREFIX} Failed to close Capsule Channel intake after authority loss.`, channelError)
-    })
-
-    console.error(`${WORKER_LOG_PREFIX} FATAL: Worker entered fail-stop state after authority loss.`, {
-      error: detailsFromUnknown(error),
-      activeOperationIds: this.supervisor.activeOperationIds(),
-      recordedBackendPid: this.authority.recordedBackendPid,
-    })
-  }
-
-  private markFailStopped(error: WorkerRuntimeFailStopError): void {
-    if (!this.fatalError) {
-      this.fatalError = error
-    }
-    this.started = false
-    this.supervisor.beginShutdown()
-  }
-
-  private throwIfFailStopped(): void {
-    if (this.fatalError) {
-      throw this.fatalError
-    }
-    if (!this.authority.isHeld) {
-      throw new WorkerRuntimeFailStopError('Worker startup cannot continue without proven mutation authority.', {
-        authorityLost: this.authority.isLost,
-        recordedBackendPid: this.authority.recordedBackendPid,
       })
+    } finally {
+      this.onFatal(error)
     }
-  }
-
-  private resolveBlueprintDirectory(): string {
-    const configuredPath = this.config.definitions?.path
-    return configuredPath ? path.resolve(configuredPath) : path.resolve(process.cwd(), 'catalog', 'blueprints')
   }
 }

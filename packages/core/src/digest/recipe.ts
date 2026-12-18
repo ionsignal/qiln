@@ -55,15 +55,15 @@ export function createSeedRecipeBundle(value: unknown): SeedRecipeBundle {
 }
 
 /**
- * Proves recipe files match a reviewed reference. The error reports the actual
- * digest so authors can pin a newly reviewed revision.
+ * Proves recipe files match a reviewed reference. The message carries both
+ * digests, so authors can pin a newly reviewed revision from a boot log alone.
  */
 export function verifySeedRecipeBundle(value: unknown, reference: SeedRecipeReference): SeedRecipeBundle {
   const bundle = createSeedRecipeBundle(value)
   const { name, revision } = bundle.manifest
   if (name !== reference.name || revision !== reference.revision || bundle.digest !== reference.digest) {
     throw new GlobalError(
-      `Seed recipe '${reference.name}' does not match its reviewed reference.`,
+      `Seed recipe '${reference.name}' does not match its reviewed reference. Expected digest ${reference.digest}, actual ${bundle.digest}.`,
       GlobalErrorCode.CONFLICT,
       {
         expected: { name: reference.name, revision: reference.revision, digest: reference.digest },

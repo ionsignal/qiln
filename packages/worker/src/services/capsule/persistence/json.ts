@@ -1,8 +1,9 @@
 import { IncusError } from '../../../errors'
 
 type JsonPrimitive = string | number | boolean | null
-type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue }
-type JsonObject = { [key: string]: JsonValue }
+
+export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue }
+export type JsonObject = { [key: string]: JsonValue }
 
 export function toJsonObject(value: Record<string, unknown>, context: string): Record<string, unknown> {
   const normalized = toJsonValue(value, context)
@@ -30,7 +31,6 @@ function toJsonValue(value: unknown, context: string, seen: WeakSet<object> = ne
     }
     return value
   }
-
   if (value instanceof Date) {
     const timestamp = value.getTime()
     if (!Number.isFinite(timestamp)) {
@@ -40,7 +40,6 @@ function toJsonValue(value: unknown, context: string, seen: WeakSet<object> = ne
     }
     return value.toISOString()
   }
-
   if (Array.isArray(value)) {
     if (seen.has(value)) {
       throw new IncusError(`Cannot persist cyclic array in ${context}.`, 'VALIDATION_ERROR', {
@@ -54,7 +53,6 @@ function toJsonValue(value: unknown, context: string, seen: WeakSet<object> = ne
       seen.delete(value)
     }
   }
-
   if (typeof value === 'object') {
     if (seen.has(value)) {
       throw new IncusError(`Cannot persist cyclic object in ${context}.`, 'VALIDATION_ERROR', {
@@ -83,18 +81,17 @@ function toJsonValue(value: unknown, context: string, seen: WeakSet<object> = ne
       seen.delete(value)
     }
   }
-
   throw new IncusError(`Cannot persist non-JSON value in ${context}.`, 'VALIDATION_ERROR', {
     context,
     valueType: typeof value,
   })
 }
 
-function isJsonObject(value: JsonValue): value is JsonObject {
+export function isJsonObject(value: JsonValue): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function isPlainObject(value: object): boolean {
+export function isPlainObject(value: object): boolean {
   const prototype = Object.getPrototypeOf(value)
   return prototype === Object.prototype || prototype === null
 }

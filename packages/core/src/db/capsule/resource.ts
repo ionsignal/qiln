@@ -1,23 +1,12 @@
 import { sql } from 'drizzle-orm'
-import {
-  check,
-  index,
-  jsonb,
-  pgEnum,
-  pgTable,
-  text,
-  timestamp,
-  uniqueIndex,
-  uuid,
-  type PgColumn,
-} from 'drizzle-orm/pg-core'
+import { check, index, jsonb, pgEnum, pgTable, text, uniqueIndex, type PgColumn } from 'drizzle-orm/pg-core'
 import {
   CapsuleResourceCleanupPolicyValues,
   CapsuleResourceStatusValues,
   CapsuleResourceTypeValues,
   type CapsuleBlueprintIdentifier,
 } from '../../schemas'
-import { foreign } from './foreign'
+import { foreign, primaryId, timestamps } from './columns'
 
 export const capsuleResourceTypeEnum = pgEnum('capsule_resource_type', CapsuleResourceTypeValues)
 export const capsuleResourceStatusEnum = pgEnum('capsule_resource_status', CapsuleResourceStatusValues)
@@ -46,9 +35,7 @@ export function createCapsuleResourcesTable(
   return pgTable(
     'capsule_resources',
     {
-      id: uuid('id')
-        .primaryKey()
-        .default(sql`uuidv7()`),
+      id: primaryId(),
       ownerId: foreign.required('owner_id', ownerIdColumn, 'cascade'),
       capsuleId: foreign.required('capsule_id', capsuleIdColumn, 'cascade'),
       createdByOperationId: foreign.optional('created_by_operation_id', operationIdColumn, 'set null'),
@@ -63,18 +50,7 @@ export function createCapsuleResourcesTable(
       failureCode: text('failure_code'),
       failureMessage: text('failure_message'),
       failureDetails: jsonb('failure_details').$type<Record<string, unknown>>(),
-      createdAt: timestamp('created_at', {
-        withTimezone: true,
-        mode: 'date',
-      })
-        .notNull()
-        .defaultNow(),
-      updatedAt: timestamp('updated_at', {
-        withTimezone: true,
-        mode: 'date',
-      })
-        .notNull()
-        .defaultNow(),
+      ...timestamps(),
     },
     table => [
       index('capsule_resources_owner_idx').on(table.ownerId),

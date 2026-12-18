@@ -1,12 +1,12 @@
 import postgres from 'postgres'
-import { loadEnvironmentConfig } from '@server/env'
+import { loadDefaults } from '@server/env'
 
 /**
  * Database Reset Script.
  */
 async function reset() {
   console.log('[Reset] Loading configuration...')
-  const config = await loadEnvironmentConfig()
+  const config = await loadDefaults()
   if (!config.database?.url) {
     throw new Error('Database configuration missing. Check your .env file.')
   }

@@ -1,6 +1,6 @@
-import { CapsuleCreateCommandName, type CapsuleCommandHandlerOptions } from '@qiln/core/server'
-import { mapWorkerCapsuleCommandError } from '../../errors'
-import type { QilnWorkerRuntime } from '../../../runtime'
+import { CapsuleCreateCommandName } from '@qiln/core/server'
+import { commandOptions } from '../../errors'
+import type { ChannelHandlerDependencies } from '../../types'
 
 /**
  * Registers durable capsule-create and fork submission.
@@ -8,14 +8,11 @@ import type { QilnWorkerRuntime } from '../../../runtime'
  * The operation service returns after durable acceptance or idempotent replay.
  * Provider execution remains supervised and asynchronous.
  */
-export function registerCapsuleCreateHandler(worker: QilnWorkerRuntime): void {
-  const handlerOptions: CapsuleCommandHandlerOptions = {
-    mapError: mapWorkerCapsuleCommandError,
-  }
-  worker.channel.handle(
+export function registerCapsuleCreateHandler({ channel, capsule }: ChannelHandlerDependencies): void {
+  channel.handle(
     CapsuleCreateCommandName.CAPSULE_CREATE,
-    async input => {
-      return await worker.capsule.create.submit({
+    async input =>
+      await capsule.create.submit({
         ownerId: input.target.id,
         actor: input.actor,
         name: input.name,
@@ -24,18 +21,12 @@ export function registerCapsuleCreateHandler(worker: QilnWorkerRuntime): void {
         blueprintDigest: input.blueprintDigest,
         cpu: input.cpu,
         memory: input.memory,
-      })
-    },
-    handlerOptions,
+      }),
+    commandOptions,
   )
-  worker.channel.handle(
+  channel.handle(
     CapsuleCreateCommandName.CAPSULE_FORK,
-    async ({ target, ...fork }) => {
-      return await worker.capsule.create.fork({
-        ownerId: target.id,
-        ...fork,
-      })
-    },
-    handlerOptions,
+    async ({ target, ...fork }) => await capsule.create.fork({ ownerId: target.id, ...fork }),
+    commandOptions,
   )
 }

@@ -1,4 +1,3 @@
-import { SnapshotAbandonment } from '../operations/snapshot/abandonment'
 import { SnapshotExecutor } from '../operations/snapshot/executor'
 import { SnapshotRepository } from '../operations/snapshot/persistence'
 import { SnapshotProvider } from '../operations/snapshot/provider'
@@ -8,6 +7,7 @@ import { CapsuleSnapshotStore } from '../snapshot/store'
 import type { OperationSupervisor } from '../../../coordination'
 import type { IncusClient } from '../../../incus/client'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../events'
+import type { AbandonedOperationClassifier } from '../operations/abandonment'
 import type { CapsuleOperationStepStore } from '../operations/shared/operationStepStore'
 import type { PlacementService } from '../placement'
 import type { PreviewGate } from '../routing/preview/gate'
@@ -38,7 +38,7 @@ export interface ComposeCreateSnapshotCapabilityOptions<
 
 export interface ComposedCreateSnapshotCapability {
   submission: SnapshotSubmission
-  abandonment: SnapshotAbandonment
+  classifier: AbandonedOperationClassifier
 }
 
 /**
@@ -82,10 +82,6 @@ export function composeCreateSnapshotCapability<TDatabase extends PostgresJsData
       options.stateEvents,
       options.placement,
     ),
-    abandonment: new SnapshotAbandonment({
-      repository,
-      operationEvents: options.operationEvents,
-      stateEvents: options.stateEvents,
-    }),
+    classifier: repository,
   }
 }

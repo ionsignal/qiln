@@ -1,8 +1,9 @@
 import { IncusError } from '../../../../../errors'
+import { CapsuleCreatePhase } from '../execution/phases'
+import { createCapsuleCreateCompensationFailure } from '../execution/diagnostics'
+import { isProviderNotFound } from '../../../../../incus/client/transport/response'
 import type { CapsuleTables } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
-import { createCapsuleCreateCompensationFailure } from '../execution/diagnostics'
-import { CapsuleCreatePhase } from '../execution/phases'
 import type { CapsuleCreateCompensationScope, CapsuleCreateCompensationTarget } from '../execution/state'
 import type { CapsuleCreateCompensationFailure, CapsuleCreateCompensationResult } from '../types'
 import type { CapsuleResourceDriver } from '../../../resource/driver'
@@ -22,8 +23,9 @@ export interface CapsuleCreateCompensationContext {
 }
 
 /**
- * Compensates only direct provider resources with a durable successful-create
- * outcome recorded by this process.
+ * Compensates only direct capsule resources with a durable successful-create
+ * outcome recorded by this process. Shared seed artifacts never enter this
+ * scope, including after successful publication.
  */
 export class CapsuleCreateCompensation<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -50,6 +52,9 @@ export class CapsuleCreateCompensation<
             error,
           }),
         )
+        if (target.kind === 'instance') {
+          break
+        }
       }
     }
     for (const file of scope.listDerivedProvisioningFiles()) {
@@ -97,7 +102,7 @@ export class CapsuleCreateCompensation<
         })
       }
     } catch (error: unknown) {
-      if (error instanceof IncusError && error.code === 'NOT_FOUND') {
+      if (isProviderNotFound(error)) {
         outcome = 'missing'
       } else {
         await this.recordDeleteFailure(target, error)

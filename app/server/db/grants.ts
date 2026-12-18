@@ -1,5 +1,5 @@
 import postgres from 'postgres'
-import { loadEnvironmentConfig } from '@server/env'
+import { loadDefaults } from '@server/env'
 
 const SSH_ROLE = 'qiln-ssh'
 
@@ -29,7 +29,7 @@ const SSH_TABLE_PRIVILEGES = {
  */
 async function grant() {
   console.log('[Grant] Loading configuration...')
-  const config = await loadEnvironmentConfig()
+  const config = await loadDefaults()
   const sql = postgres(config.database.url, {
     max: 1,
     onnotice: () => {},

@@ -1,6 +1,6 @@
-import { CapsuleDestroyCommandName, type CapsuleCommandHandlerOptions } from '@qiln/core/server'
-import { mapWorkerCapsuleCommandError } from '../../errors'
-import type { QilnWorkerRuntime } from '../../../runtime'
+import { CapsuleDestroyCommandName } from '@qiln/core/server'
+import { commandOptions } from '../../errors'
+import type { ChannelHandlerDependencies } from '../../types'
 
 /**
  * Registers durable capsule-destroy submission.
@@ -8,14 +8,11 @@ import type { QilnWorkerRuntime } from '../../../runtime'
  * The handler returns the durable operation receipt without waiting for
  * provider deletion or terminal aggregate completion.
  */
-export function registerCapsuleDestroyHandler(worker: QilnWorkerRuntime): void {
-  const handlerOptions: CapsuleCommandHandlerOptions = {
-    mapError: mapWorkerCapsuleCommandError,
-  }
-  worker.channel.handle(
+export function registerCapsuleDestroyHandler({ channel, capsule }: ChannelHandlerDependencies): void {
+  channel.handle(
     CapsuleDestroyCommandName.CAPSULE_DESTROY,
-    async input => {
-      return await worker.capsule.destroy.submit({
+    async input =>
+      await capsule.destroy.submit({
         ownerId: input.target.id,
         actor: input.actor,
         capsuleId: input.capsuleId,
@@ -29,8 +26,7 @@ export function registerCapsuleDestroyHandler(worker: QilnWorkerRuntime): void {
           : {
               force: false,
             }),
-      })
-    },
-    handlerOptions,
+      }),
+    commandOptions,
   )
 }

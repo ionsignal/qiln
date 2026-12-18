@@ -1,5 +1,5 @@
-import { index, pgTable, timestamp, type PgColumn } from 'drizzle-orm/pg-core'
-import { foreign } from './foreign'
+import { index, pgTable, type PgColumn } from 'drizzle-orm/pg-core'
+import { foreign, timestampMs } from './columns'
 
 /**
  * Fork lineage: the committed snapshot a capsule was created from.
@@ -15,13 +15,7 @@ export function createCapsuleForksTable(capsuleIdColumn: PgColumn, originSnapsho
     {
       capsuleId: foreign.primary('capsule_id', capsuleIdColumn, 'cascade'),
       originSnapshotId: foreign.required('origin_snapshot_id', originSnapshotIdColumn, 'restrict'),
-      createdAt: timestamp('created_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      })
-        .notNull()
-        .defaultNow(),
+      createdAt: timestampMs('created_at').notNull().defaultNow(),
     },
     table => [index('capsule_forks_origin_snapshot_idx').on(table.originSnapshotId)],
   )

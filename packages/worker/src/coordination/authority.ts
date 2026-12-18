@@ -3,6 +3,7 @@ import { detailsFromUnknown } from '@qiln/core/server'
 
 const DEFAULT_LOGGER_PREFIX = '[WorkerAuthority]'
 const DEFAULT_VERIFICATION_INTERVAL_MS = 5_000
+const VERIFICATION_TIMEOUT_MS = 10_000
 const DATABASE_CLOSE_TIMEOUT_SECONDS = 5
 
 /**
@@ -38,15 +39,7 @@ export interface WorkerAuthorityOptions {
   connectionString: string
   verificationIntervalMs?: number
   loggerPrefix?: string
-
-  /**
-   * Called once when the dedicated PostgreSQL session, backend identity, or
-   * advisory-lock ownership can no longer be proven.
-   *
-   * The callback must initiate fail-stop handling. It must not attempt to
-   * reacquire mutation authority.
-   */
-  onFatalLoss?: (error: AuthorityLossError) => void | Promise<void>
+  onFatalLoss?: (error: AuthorityLossError) => void
 }
 
 export class AuthorityAcquisitionError extends Error {
@@ -154,6 +147,15 @@ export class WorkerAuthority {
       max: 1,
       idle_timeout: 0,
       max_lifetime: null,
+      onclose: () => {
+        if (this.state === 'held') {
+          this.signalFatalLoss(
+            new AuthorityLossError('The dedicated Worker PostgreSQL session closed while authority was held.', {
+              recordedBackendPid: this.backendPid,
+            }),
+          )
+        }
+      },
     })
     let connection: ReservedPostgresConnection | null = null
     try {
@@ -356,6 +358,25 @@ export class WorkerAuthority {
   }
 
   private async verifyOwnership(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(
+          new AuthorityLossError('Worker mutation-authority verification did not complete in time.', {
+            recordedBackendPid: this.backendPid,
+            timeoutMs: VERIFICATION_TIMEOUT_MS,
+          }),
+        )
+      }, VERIFICATION_TIMEOUT_MS)
+    })
+    try {
+      await Promise.race([this.queryOwnership(), timeout])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private async queryOwnership(): Promise<void> {
     const connection = this.connection
     const expectedBackendPid = this.backendPid
     if (!connection || expectedBackendPid === null) {
@@ -410,14 +431,8 @@ export class WorkerAuthority {
     this.state = 'lost'
     this.stopVerification()
     console.error(`${this.loggerPrefix} FATAL: Exclusive Worker mutation authority can no longer be proven.`, error)
-    if (!this.onFatalLoss) {
-      return
-    }
     try {
-      const notification = this.onFatalLoss(error)
-      void Promise.resolve(notification).catch((callbackError: unknown) => {
-        console.error(`${this.loggerPrefix} Fatal authority-loss callback rejected.`, callbackError)
-      })
+      this.onFatalLoss?.(error)
     } catch (callbackError: unknown) {
       console.error(`${this.loggerPrefix} Fatal authority-loss callback threw.`, callbackError)
     }

@@ -1,16 +1,5 @@
 import { sql } from 'drizzle-orm'
-import {
-  check,
-  index,
-  jsonb,
-  pgEnum,
-  pgTable,
-  text,
-  timestamp,
-  uniqueIndex,
-  uuid,
-  type PgColumn,
-} from 'drizzle-orm/pg-core'
+import { check, index, jsonb, pgEnum, pgTable, text, uniqueIndex, type PgColumn } from 'drizzle-orm/pg-core'
 import {
   CapsuleDestroyResourceStatusValues,
   type CapsuleDestroyDigest,
@@ -18,7 +7,7 @@ import {
   type CapsuleDestroyProof,
   type CapsuleDestroyTarget,
 } from '../../../../schemas'
-import { foreign } from '../../foreign'
+import { foreign, primaryId, timestampMs, timestamps } from '../../columns'
 
 export const capsuleDestroyResourceStatusEnum = pgEnum(
   'capsule_destroy_resource_status',
@@ -38,9 +27,7 @@ export function createCapsuleDestroyResourcesTable(operationIdColumn: PgColumn) 
   return pgTable(
     'capsule_destroy_resources',
     {
-      id: uuid('id')
-        .primaryKey()
-        .default(sql`uuidv7()`),
+      id: primaryId(),
       operationId: foreign.required('operation_id', operationIdColumn, 'restrict'),
       targetDigest: text('target_digest').$type<CapsuleDestroyDigest>().notNull(),
       target: jsonb('target').$type<CapsuleDestroyTarget>().notNull(),
@@ -48,30 +35,9 @@ export function createCapsuleDestroyResourcesTable(operationIdColumn: PgColumn) 
       status: capsuleDestroyResourceStatusEnum('status').notNull().default('planned'),
       before: jsonb('observation_before').$type<CapsuleDestroyObservation>(),
       after: jsonb('observation_after').$type<CapsuleDestroyObservation>(),
-      intentAt: timestamp('intent_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      }),
-      verifiedAt: timestamp('verified_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      }),
-      createdAt: timestamp('created_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      })
-        .notNull()
-        .defaultNow(),
-      updatedAt: timestamp('updated_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      })
-        .notNull()
-        .defaultNow(),
+      intentAt: timestampMs('intent_at'),
+      verifiedAt: timestampMs('verified_at'),
+      ...timestamps(),
     },
     table => [
       index('capsule_destroy_resources_operation_idx').on(table.operationId),

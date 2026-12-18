@@ -1,44 +1,18 @@
-import { CapsuleCreateReceiptSchema, CapsuleOperationType, type CapsuleTables } from '@qiln/core/server'
-import { toCapsuleOperationTransition, toCapsuleState } from '../../shared'
-import type { CapsuleOperationTransitionOutput, CapsuleStateSource } from '../../shared'
-import type { CapsuleCreateAcceptanceResult, CapsuleCreateTerminalResult } from '../types'
-
-type OperationResultRow = Pick<
-  CapsuleTables['capsuleOperations']['$inferSelect'],
-  'id' | 'ownerId' | 'capsuleId' | 'status'
->
+import { CapsuleCreateReceiptSchema, CapsuleOperationType } from '@qiln/core/server'
+import { toOperationOutcome, type CapsuleOperationOutcomeSource, type CapsuleStateSource } from '../../shared'
+import type { CapsuleCreateAcceptanceResult } from '../types'
 
 /**
  * Maps already-validated durable create rows without deciding eligibility,
  * opening transactions, or reconstructing state from executor assumptions.
  */
-export function toCreateOperationTransition(operation: OperationResultRow): CapsuleOperationTransitionOutput {
-  return toCapsuleOperationTransition({
-    ownerId: operation.ownerId,
-    operationId: operation.id,
-    capsuleId: operation.capsuleId,
-    operationType: CapsuleOperationType.CREATE,
-    operationStatus: operation.status,
-  })
-}
-
-export function toCreateTerminalResult(
-  operation: OperationResultRow,
-  capsule: CapsuleStateSource,
-): CapsuleCreateTerminalResult {
-  return {
-    operation: toCreateOperationTransition(operation),
-    capsule: toCapsuleState(capsule),
-  }
-}
-
 export function toCreateAcceptanceResult(
-  operation: OperationResultRow,
+  operation: CapsuleOperationOutcomeSource,
   capsule: CapsuleStateSource,
   newlyAccepted: boolean,
 ): CapsuleCreateAcceptanceResult {
   return {
-    ...toCreateTerminalResult(operation, capsule),
+    ...toOperationOutcome(operation, capsule),
     newlyAccepted,
     receipt: CapsuleCreateReceiptSchema.parse({
       operationId: operation.id,

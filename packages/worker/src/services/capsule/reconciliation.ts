@@ -34,12 +34,15 @@ export class CapsuleRuntimeReconciliationCoordinator {
     this.timer.unref()
   }
 
+  /**
+   * Stops periodic scheduling and waits for an in-flight pass. Preview disposal
+   * belongs to the runtime, after accepted operations no longer need previews.
+   */
   public async stop(): Promise<void> {
     if (this.timer) {
       clearInterval(this.timer)
       this.timer = null
     }
-    await this.dependencies.preview.stop()
     await this.running
   }
 

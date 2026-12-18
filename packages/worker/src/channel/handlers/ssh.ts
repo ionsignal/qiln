@@ -1,6 +1,6 @@
 import { CapsuleChannelErrorCode, type CapsuleCommandFailure } from '@qiln/core/server'
 import { IncusError } from '../../errors'
-import type { QilnWorkerRuntime } from '../../runtime'
+import type { ChannelHandlerDependencies } from '../types'
 
 function mapSshAuthorizedKeysSyncError(error: unknown): CapsuleCommandFailure {
   if (error instanceof IncusError) {
@@ -50,11 +50,14 @@ function mapSshAuthorizedKeysSyncError(error: unknown): CapsuleCommandFailure {
  * Detailed failures remain in Worker logs. Replies contain no key lines,
  * canonical file bytes, digests, provider payloads, or host paths.
  */
-export function registerSshAuthorizedKeysSyncHandler(worker: QilnWorkerRuntime): void {
-  worker.channel.handleSshAuthorizedKeysSync(
+export function registerSshAuthorizedKeysSyncHandler({
+  channel,
+  sshAuthorizedKeys,
+}: ChannelHandlerDependencies): void {
+  channel.handleSshAuthorizedKeysSync(
     async input => {
       try {
-        return await worker.sshAuthorizedKeys.synchronize(input)
+        return await sshAuthorizedKeys.synchronize(input)
       } catch (error: unknown) {
         console.error(`[SshAuthorizedKeysSyncHandler] Failed to synchronize capsule '${input.capsuleId}'.`, error)
         throw error

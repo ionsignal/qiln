@@ -1,16 +1,53 @@
 import type { PgColumn } from 'drizzle-orm/pg-core'
 import { createCapsuleForksTable } from './fork'
 import { createCapsuleGpuAssignmentsTable } from './gpu'
-import { createCapsuleResourcesTable } from './resource'
-import { createCapsuleDestroyOperationsTable, createCapsuleDestroyResourcesTable } from './operation/destroy'
-import { createCapsuleOperationsTable } from './operation/record'
-import { createCapsuleRecipeInstallsTable } from './operation/recipe'
-import { createCapsuleSnapshotCreateResourcesTable } from './operation/snapshot'
-import { createCapsuleOperationStepsTable } from './operation/step'
-import { createCapsulePreviewsTable } from './preview'
-import { createCapsulesTable } from './record'
+import { capsuleResourceCleanupPolicyEnum, capsuleResourceStatusEnum, capsuleResourceTypeEnum, createCapsuleResourcesTable } from './resource'
+import { createSeedBuildsTable, seedBuildStatusEnum } from './seed'
+import {
+  capsuleDestroyResourceStatusEnum,
+  createCapsuleDestroyOperationsTable,
+  createCapsuleDestroyResourcesTable,
+} from './operation/destroy'
+import {
+  capsuleActorTypeEnum,
+  capsuleOperationStatusEnum,
+  capsuleOperationTypeEnum,
+  createCapsuleOperationsTable,
+} from './operation/record'
+import { capsuleSeedRoleEnum, createCapsuleSeedBindingsTable } from './operation/seed'
+import { capsuleSnapshotCreateResourceStatusEnum, createCapsuleSnapshotCreateResourcesTable } from './operation/snapshot'
+import { capsuleOperationStepStatusEnum, createCapsuleOperationStepsTable } from './operation/step'
+import { capsulePreviewStatusEnum, createCapsulePreviewsTable } from './preview'
+import { capsuleLifecycleStatusEnum, capsuleRuntimeStatusEnum, createCapsulesTable } from './record'
 import { createCapsuleSnapshotsTable } from './snapshot/record'
-import { createCapsuleSnapshotResourceReferencesTable } from './snapshot/resource'
+import {
+  capsuleSnapshotResourceKindEnum,
+  capsuleSnapshotResourceProviderEnum,
+  createCapsuleSnapshotResourceReferencesTable,
+} from './snapshot/resource'
+
+/**
+ * Physical enum types of the capsule domain. Hosts export them beside the
+ * tables so migration tooling sees every type.
+ */
+export const capsuleEnums = {
+  capsuleActorTypeEnum,
+  capsuleDestroyResourceStatusEnum,
+  capsuleLifecycleStatusEnum,
+  capsuleOperationStatusEnum,
+  capsuleOperationStepStatusEnum,
+  capsuleOperationTypeEnum,
+  capsulePreviewStatusEnum,
+  capsuleResourceCleanupPolicyEnum,
+  capsuleResourceStatusEnum,
+  capsuleResourceTypeEnum,
+  capsuleRuntimeStatusEnum,
+  capsuleSeedRoleEnum,
+  capsuleSnapshotCreateResourceStatusEnum,
+  capsuleSnapshotResourceKindEnum,
+  capsuleSnapshotResourceProviderEnum,
+  seedBuildStatusEnum,
+} as const
 
 /**
  * Creates the complete capsule-domain physical schema using one host-provided
@@ -24,7 +61,8 @@ export function createCapsuleSchema<TUserIdColumn extends PgColumn>(userIdColumn
   const capsuleOperations = createCapsuleOperationsTable(userIdColumn, capsules.id)
   const capsuleDestroyOperations = createCapsuleDestroyOperationsTable(capsuleOperations.id)
   const capsuleDestroyResources = createCapsuleDestroyResourcesTable(capsuleDestroyOperations.operationId)
-  const capsuleRecipeInstalls = createCapsuleRecipeInstallsTable(capsuleOperations.id)
+  const seedBuilds = createSeedBuildsTable(capsuleOperations.id)
+  const capsuleSeedBindings = createCapsuleSeedBindingsTable(capsuleOperations.id, seedBuilds.id)
   const capsuleResources = createCapsuleResourcesTable(userIdColumn, capsules.id, capsuleOperations.id)
   const capsuleOperationSteps = createCapsuleOperationStepsTable(userIdColumn, capsules.id, capsuleOperations.id)
   const capsulePreviews = createCapsulePreviewsTable(userIdColumn, capsules.id)
@@ -45,7 +83,8 @@ export function createCapsuleSchema<TUserIdColumn extends PgColumn>(userIdColumn
     capsuleOperations,
     capsuleDestroyOperations,
     capsuleDestroyResources,
-    capsuleRecipeInstalls,
+    seedBuilds,
+    capsuleSeedBindings,
     capsuleOperationSteps,
     capsuleResources,
     capsulePreviews,

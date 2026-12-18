@@ -1,29 +1,17 @@
-import {
-  capsuleActorTypeEnum,
-  capsuleDestroyResourceStatusEnum,
-  capsuleLifecycleStatusEnum,
-  capsuleOperationStatusEnum,
-  capsuleOperationStepStatusEnum,
-  capsuleOperationTypeEnum,
-  capsulePreviewStatusEnum,
-  capsuleResourceCleanupPolicyEnum,
-  capsuleResourceStatusEnum,
-  capsuleResourceTypeEnum,
-  capsuleRuntimeStatusEnum,
-  capsuleSnapshotCreateResourceStatusEnum,
-  capsuleSnapshotResourceKindEnum,
-  capsuleSnapshotResourceProviderEnum,
-  createCapsuleSchema,
-} from '@qiln/core/server'
+import { capsuleEnums, createCapsuleSchema } from '@qiln/core/server'
 import { users } from './users'
 
 /**
- * Shared capsule handles keep Web, SSH, and migration composition bound to the
- * same physical identities without importing either application's runtime.
+ * Shared capsule handles keep Web, SSH, Worker, and migration composition bound
+ * to the same physical identities without importing application runtimes.
  */
 export const capsuleTables = createCapsuleSchema(users.id)
 
-export {
+/**
+ * Enums and tables are exported individually because migration tooling only
+ * discovers top-level exports.
+ */
+export const {
   capsuleActorTypeEnum,
   capsuleDestroyResourceStatusEnum,
   capsuleLifecycleStatusEnum,
@@ -35,17 +23,20 @@ export {
   capsuleResourceStatusEnum,
   capsuleResourceTypeEnum,
   capsuleRuntimeStatusEnum,
+  capsuleSeedRoleEnum,
   capsuleSnapshotCreateResourceStatusEnum,
   capsuleSnapshotResourceKindEnum,
   capsuleSnapshotResourceProviderEnum,
-}
+  seedBuildStatusEnum,
+} = capsuleEnums
 
 export const {
   capsules,
   capsuleOperations,
   capsuleDestroyOperations,
   capsuleDestroyResources,
-  capsuleRecipeInstalls,
+  seedBuilds,
+  capsuleSeedBindings,
   capsuleOperationSteps,
   capsuleResources,
   capsulePreviews,
@@ -57,19 +48,6 @@ export const {
 } = capsuleTables
 
 export const capsuleSchema = {
-  capsuleActorTypeEnum,
-  capsuleDestroyResourceStatusEnum,
-  capsuleLifecycleStatusEnum,
-  capsuleOperationStatusEnum,
-  capsuleOperationStepStatusEnum,
-  capsuleOperationTypeEnum,
-  capsulePreviewStatusEnum,
-  capsuleResourceCleanupPolicyEnum,
-  capsuleResourceStatusEnum,
-  capsuleResourceTypeEnum,
-  capsuleRuntimeStatusEnum,
-  capsuleSnapshotCreateResourceStatusEnum,
-  capsuleSnapshotResourceKindEnum,
-  capsuleSnapshotResourceProviderEnum,
+  ...capsuleEnums,
   ...capsuleTables,
 } as const

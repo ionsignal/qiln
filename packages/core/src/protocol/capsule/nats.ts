@@ -73,6 +73,7 @@ export interface CapsuleNatsChannelConfig {
 export interface CapsuleNatsChannelOptions {
   loggerPrefix?: string
   commandQueue?: string
+  onResponderFailure?: (error: Error) => void
 }
 
 interface CapsuleTargetedDefinition {
@@ -86,6 +87,13 @@ interface CapsuleTargetedDefinition {
 interface ZodErrorLike {
   issues: readonly z.core.$ZodIssue[]
 }
+interface Responder {
+  subscription: Subscription
+  loop: Promise<void>
+  draining: boolean
+}
+
+type ResponderGroup = 'commands' | 'sshAuthorizedKeysSync'
 
 type ParseResult<TData> =
   | {
@@ -132,6 +140,11 @@ export class CapsuleNatsChannel implements CapsuleChannel {
   private readonly connection: NatsConnectionManager
   private readonly commandQueue: string
   private readonly loggerPrefix: string
+  private readonly onResponderFailure?: (error: Error) => void
+  private readonly responders: Record<ResponderGroup, Responder[]> = {
+    commands: [],
+    sshAuthorizedKeysSync: [],
+  }
 
   /*
    * TODO: Capsule targets validate routing and payload/subject consistency, but they do not authenticate
@@ -145,6 +158,7 @@ export class CapsuleNatsChannel implements CapsuleChannel {
   constructor(config: CapsuleNatsChannelConfig, options: CapsuleNatsChannelOptions = {}) {
     this.loggerPrefix = options.loggerPrefix ?? DEFAULT_LOGGER_PREFIX
     this.commandQueue = options.commandQueue ?? DEFAULT_COMMAND_QUEUE
+    this.onResponderFailure = options.onResponderFailure
     this.connection = new NatsConnectionManager(config, {
       loggerPrefix: this.loggerPrefix,
     })
@@ -154,8 +168,20 @@ export class CapsuleNatsChannel implements CapsuleChannel {
     await this.connection.start()
   }
 
+  async flush(): Promise<void> {
+    await this.connection.requireConnection().flush()
+  }
+
   async shutdown(): Promise<void> {
     await this.connection.shutdown()
+  }
+
+  async stopCommands(): Promise<void> {
+    await this.stopResponders('commands')
+  }
+
+  async stopSshAuthorizedKeysSync(): Promise<void> {
+    await this.stopResponders('sshAuthorizedKeysSync')
   }
 
   handle<TName extends CapsuleCommandName>(
@@ -167,7 +193,7 @@ export class CapsuleNatsChannel implements CapsuleChannel {
     const subject = buildCapsuleCommandHandlerSubject(definition.target.type, name)
     const queue = options.queue ?? this.commandQueue
     const sub = queue ? this.connection.subscribe(subject, { queue }) : this.connection.subscribe(subject)
-    void this.runCommandResponder(sub, name, handler, options)
+    this.respond('commands', sub, `command '${name}'`, msg => this.processCommandMessage(msg, name, handler, options))
   }
 
   async command<TName extends CapsuleCommandName>(
@@ -190,31 +216,8 @@ export class CapsuleNatsChannel implements CapsuleChannel {
       })
     }
     const subject = buildCapsuleCommandSubject(resolvedTarget.data, name)
-    let rawEnvelope: unknown
-    try {
-      rawEnvelope = await requestJson(this.connection, subject, parsedInput.data, {
-        timeoutMs: definition.timeoutMs,
-        context: `capsule command '${name}'`,
-        responseEmptyFallback: {},
-      })
-    } catch (error: unknown) {
-      throw this.toCapsuleCommandTransportError(name, error)
-    }
-    const parsedEnvelope = this.safeParseRpcEnvelope(rawEnvelope)
-    if (!parsedEnvelope.ok) {
-      throw new CapsuleChannelError(`Malformed capsule command '${name}' response envelope.`, {
-        code: CapsuleChannelErrorCode.INTERNAL_ERROR,
-        details: parsedEnvelope.details,
-      })
-    }
-    const envelope = parsedEnvelope.data
-    if (!envelope.success) {
-      throw new CapsuleChannelError(envelope.message, {
-        code: envelope.code,
-        details: envelope.details,
-      })
-    }
-    const parsedOutput = this.safeParseCommandOutput(definition, envelope.data)
+    const data = await this.request(subject, parsedInput.data, definition.timeoutMs, `capsule command '${name}'`)
+    const parsedOutput = this.safeParseCommandOutput(definition, data)
     if (!parsedOutput.ok) {
       throw new CapsuleChannelError(`Invalid output for capsule command '${name}'.`, {
         code: CapsuleChannelErrorCode.INTERNAL_ERROR,
@@ -225,7 +228,7 @@ export class CapsuleNatsChannel implements CapsuleChannel {
   }
 
   /**
-   * Sends one private Host-to-Worker capsule authorized-key synchronization
+   * Sends one private SSH-to-Worker capsule authorized-key synchronization
    * request.
    *
    * This method intentionally exists only on the server-side concrete channel.
@@ -239,30 +242,13 @@ export class CapsuleNatsChannel implements CapsuleChannel {
         details: validationDetails(parsedInput.error),
       })
     }
-    let rawEnvelope: unknown
-    try {
-      rawEnvelope = await requestJson(this.connection, SSH_AUTHORIZED_KEYS_SYNC_SUBJECT, parsedInput.data, {
-        timeoutMs: SSH_AUTHORIZED_KEYS_SYNC_TIMEOUT_MS,
-        context: 'SSH authorized-key synchronization',
-        responseEmptyFallback: {},
-      })
-    } catch (error: unknown) {
-      throw this.toCapsuleCommandTransportError('SSH authorized-key synchronization', error)
-    }
-    const parsedEnvelope = this.safeParseRpcEnvelope(rawEnvelope)
-    if (!parsedEnvelope.ok) {
-      throw new CapsuleChannelError('Malformed SSH authorized-key synchronization response envelope.', {
-        code: CapsuleChannelErrorCode.INTERNAL_ERROR,
-        details: parsedEnvelope.details,
-      })
-    }
-    if (!parsedEnvelope.data.success) {
-      throw new CapsuleChannelError(parsedEnvelope.data.message, {
-        code: parsedEnvelope.data.code,
-        details: parsedEnvelope.data.details,
-      })
-    }
-    const acknowledgement = SshAuthorizedKeysSyncAckSchema.safeParse(parsedEnvelope.data.data)
+    const data = await this.request(
+      SSH_AUTHORIZED_KEYS_SYNC_SUBJECT,
+      parsedInput.data,
+      SSH_AUTHORIZED_KEYS_SYNC_TIMEOUT_MS,
+      'SSH authorized-key synchronization',
+    )
+    const acknowledgement = SshAuthorizedKeysSyncAckSchema.safeParse(data)
     if (!acknowledgement.success) {
       throw new CapsuleChannelError('Invalid SSH authorized-key synchronization acknowledgement.', {
         code: CapsuleChannelErrorCode.INTERNAL_ERROR,
@@ -270,6 +256,29 @@ export class CapsuleNatsChannel implements CapsuleChannel {
       })
     }
     return acknowledgement.data
+  }
+
+  private async request(subject: string, payload: unknown, timeoutMs: number, context: string): Promise<unknown> {
+    let raw: unknown
+    try {
+      raw = await requestJson(this.connection, subject, payload, { timeoutMs, context, responseEmptyFallback: {} })
+    } catch (error: unknown) {
+      throw this.toCapsuleCommandTransportError(context, error)
+    }
+    const envelope = CapsuleRpcEnvelopeSchema.safeParse(raw)
+    if (!envelope.success) {
+      throw new CapsuleChannelError(`Malformed ${context} response envelope.`, {
+        code: CapsuleChannelErrorCode.INTERNAL_ERROR,
+        details: validationDetails(envelope.error),
+      })
+    }
+    if (!envelope.data.success) {
+      throw new CapsuleChannelError(envelope.data.message, {
+        code: envelope.data.code,
+        details: envelope.data.details,
+      })
+    }
+    return envelope.data.data
   }
 
   /**
@@ -283,7 +292,9 @@ export class CapsuleNatsChannel implements CapsuleChannel {
     const sub = this.connection.subscribe(SSH_AUTHORIZED_KEYS_SYNC_SUBJECT, {
       queue: SSH_AUTHORIZED_KEYS_SYNC_QUEUE,
     })
-    void this.runSshAuthorizedKeysSyncResponder(sub, handler, options)
+    this.respond('sshAuthorizedKeysSync', sub, 'SSH authorized-key synchronization', msg =>
+      this.processSshAuthorizedKeysSyncMessage(msg, handler, options),
+    )
   }
 
   async publish<TName extends CapsuleEventName>(name: TName, eventValue: CapsuleEventInput<TName>): Promise<void> {
@@ -354,59 +365,77 @@ export class CapsuleNatsChannel implements CapsuleChannel {
     }
   }
 
-  private async runCommandResponder<TName extends CapsuleCommandName>(
+  /**
+   * A subscription can close while its handler is awaiting another service.
+   * Monitor closure independently of the iterator, but report a loss only once.
+   */
+  private respond(
+    group: ResponderGroup,
     sub: Subscription,
-    name: TName,
-    handler: CapsuleCommandHandler<TName>,
-    options: CapsuleCommandHandlerOptions,
-  ): Promise<void> {
-    const shutdownSignal = this.connection.signal
-    try {
-      for await (const msg of sub) {
-        if (shutdownSignal.aborted) {
-          break
-        }
-        if (!msg.reply) {
-          continue
-        }
-        const envelope = await this.processCommandMessage(msg, name, handler, options)
-        this.respondJson(msg, envelope)
+    label: string,
+    reply: (msg: Msg) => Promise<CapsuleRpcEnvelope>,
+  ): void {
+    const signal = this.connection.signal
+    const responder: Responder = { subscription: sub, draining: false, loop: Promise.resolve() }
+    this.responders[group].push(responder)
+    let reported = false
+    const lost = () => {
+      if (reported || signal.aborted || responder.draining) {
+        return
       }
-    } catch (error: unknown) {
-      if (!shutdownSignal.aborted) {
-        console.error(`${this.loggerPrefix} Command responder loop terminated for '${name}'.`, error)
-      }
-    } finally {
-      this.connection.untrack(sub)
-      this.connection.unsubscribeSafely(sub)
+      reported = true
+      const error = new Error(`NATS responder terminated unexpectedly for ${label}.`)
+      console.error(`${this.loggerPrefix} ${error.message}`)
+      this.onResponderFailure?.(error)
     }
+    void sub.closed.then(lost, lost)
+    responder.loop = (async () => {
+      try {
+        for await (const msg of sub) {
+          if (signal.aborted) {
+            break
+          }
+          if (!msg.reply) {
+            continue
+          }
+          let response: CapsuleRpcEnvelope
+          try {
+            response = await reply(msg)
+          } catch {
+            // Do not log a malformed payload, invoke the handler again, or
+            // claim that a mutation had no effect.
+            console.error(`${this.loggerPrefix} Unexpected request processing failure for ${label}.`)
+            response = this.failureEnvelope(CapsuleChannelErrorCode.INTERNAL_ERROR, 'Request processing failed.')
+          }
+          this.respondJson(msg, response)
+        }
+      } catch (error: unknown) {
+        if (responder.draining && !signal.aborted) {
+          throw new Error(`NATS responder failed while draining ${label}.`, { cause: error })
+        }
+      } finally {
+        this.connection.untrack(sub)
+        this.connection.unsubscribeSafely(sub)
+        lost()
+      }
+    })()
   }
 
-  private async runSshAuthorizedKeysSyncResponder(
-    sub: Subscription,
-    handler: SshAuthorizedKeysSyncHandler,
-    options: Pick<CapsuleCommandHandlerOptions, 'mapError'>,
-  ): Promise<void> {
-    const shutdownSignal = this.connection.signal
-    try {
-      for await (const msg of sub) {
-        if (shutdownSignal.aborted) {
-          break
-        }
-        if (!msg.reply) {
-          continue
-        }
-        const envelope = await this.processSshAuthorizedKeysSyncMessage(msg, handler, options)
-        this.respondJson(msg, envelope)
-      }
-    } catch (error: unknown) {
-      if (!shutdownSignal.aborted) {
-        console.error(`${this.loggerPrefix} SSH authorized-key synchronization responder terminated.`, error)
-      }
-    } finally {
-      this.connection.untrack(sub)
-      this.connection.unsubscribeSafely(sub)
+  /**
+   * Stop only the selected subscriptions. In particular, a command handler
+   * may still issue requests and receive replies on this connection.
+   */
+  private async stopResponders(group: ResponderGroup): Promise<void> {
+    const responders = this.responders[group]
+    for (const responder of responders) {
+      responder.draining = true
     }
+    await Promise.all(
+      responders.map(async ({ subscription, loop }) => {
+        await Promise.all([subscription.drain(), loop])
+      }),
+    )
+    responders.length = 0
   }
 
   private async processSshAuthorizedKeysSyncMessage(
@@ -537,11 +566,8 @@ export class CapsuleNatsChannel implements CapsuleChannel {
         ? options.mapError(error)
         : toCapsuleCommandFailure(error, 'Internal capsule command handler error.')
       return createCapsuleRpcFailureEnvelope(failure)
-    } catch (mapperError: unknown) {
-      return this.failureEnvelope(CapsuleChannelErrorCode.INTERNAL_ERROR, 'Capsule command error mapper failed.', {
-        originalError: detailsFromUnknown(error),
-        mapperError: detailsFromUnknown(mapperError),
-      })
+    } catch {
+      return this.failureEnvelope(CapsuleChannelErrorCode.INTERNAL_ERROR, 'Capsule command error mapper failed.')
     }
   }
 
@@ -690,24 +716,9 @@ export class CapsuleNatsChannel implements CapsuleChannel {
         details: validationDetails(parsed.error),
       }
     }
-
     return {
       ok: true,
       data: parsed.data as unknown as CapsuleEventOutput<TName>,
-    }
-  }
-
-  private safeParseRpcEnvelope(value: unknown): ParseResult<CapsuleRpcEnvelope> {
-    const parsed = CapsuleRpcEnvelopeSchema.safeParse(value)
-    if (!parsed.success) {
-      return {
-        ok: false,
-        details: validationDetails(parsed.error),
-      }
-    }
-    return {
-      ok: true,
-      data: parsed.data,
     }
   }
 
@@ -721,43 +732,43 @@ export class CapsuleNatsChannel implements CapsuleChannel {
 
   private respondJson(msg: Msg, payload: unknown): void {
     try {
-      respondNatsJson(msg, payload, {
+      const sent = respondNatsJson(msg, payload, {
         context: `capsule RPC response on subject '${msg.subject}'`,
         fallbackPayload: this.failureEnvelope(
           CapsuleChannelErrorCode.INTERNAL_ERROR,
           'Capsule command returned a non-serializable response.',
         ),
       })
-    } catch (error: unknown) {
-      console.error(
-        `${this.loggerPrefix} Failed to serialize/send capsule RPC response on subject '${msg.subject}'.`,
-        error,
-      )
+      if (!sent) {
+        console.warn(`${this.loggerPrefix} Capsule RPC reply was not sent.`)
+      }
+    } catch {
+      console.error(`${this.loggerPrefix} Failed to serialize or send a capsule RPC response.`)
     }
   }
 
-  private toCapsuleCommandTransportError(commandName: string, error: unknown): CapsuleChannelError {
+  private toCapsuleCommandTransportError(context: string, error: unknown): CapsuleChannelError {
     if (!isNatsTransportError(error)) {
-      return new CapsuleChannelError(`Failed to send capsule command '${commandName}'.`, {
+      return new CapsuleChannelError(`Failed to send ${context}.`, {
         code: CapsuleChannelErrorCode.TRANSPORT_ERROR,
         details: detailsFromUnknown(error),
       })
     }
     const details = this.transportErrorDetails(error)
     if (error.code === NatsTransportErrorCode.TIMEOUT) {
-      return new CapsuleChannelError(`Capsule command '${commandName}' timed out.`, {
+      return new CapsuleChannelError(`${context} timed out.`, {
         code: CapsuleChannelErrorCode.TIMEOUT,
         details,
       })
     }
     if (error.code === NatsTransportErrorCode.SERIALIZATION_ERROR) {
-      return new CapsuleChannelError(`Failed to serialize capsule command '${commandName}' request.`, {
+      return new CapsuleChannelError(`Failed to serialize ${context} request.`, {
         code: CapsuleChannelErrorCode.BAD_REQUEST,
         details,
       })
     }
     if (error.code === NatsTransportErrorCode.PARSE_ERROR) {
-      return new CapsuleChannelError(`Failed to parse capsule command '${commandName}' response JSON.`, {
+      return new CapsuleChannelError(`Failed to parse ${context} response JSON.`, {
         code: CapsuleChannelErrorCode.INTERNAL_ERROR,
         details,
       })
@@ -768,7 +779,7 @@ export class CapsuleNatsChannel implements CapsuleChannel {
         details,
       })
     }
-    return new CapsuleChannelError(`Failed to send capsule command '${commandName}'.`, {
+    return new CapsuleChannelError(`Failed to send ${context}.`, {
       code: CapsuleChannelErrorCode.TRANSPORT_ERROR,
       details,
     })

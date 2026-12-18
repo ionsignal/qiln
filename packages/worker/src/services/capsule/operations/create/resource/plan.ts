@@ -15,16 +15,18 @@ import {
   volumeResourceKey,
 } from '../../../resource/identity'
 import { createProvisioningFileResourceMetadata } from '../../../resource/metadata'
-import { mergeCloudInit } from '../../../resource/bootstrap/cloudinit'
 import {
   resolveFileTarget,
   type AttachedVolume,
   type ProvisioningFileTarget,
 } from '../../../resource/bootstrap/targets'
 import { IncusError } from '../../../../../errors'
+import { installationPolicy } from '../../../../seed'
+import { installationPlan } from './installation'
 import type { CapsuleResourceInventoryEntry } from '../../../resource/inventory'
 import type {
   CapsuleCreateBindMountResource,
+  CapsuleCreateInstanceResource,
   CapsuleCreateProvisioningFileResource,
   CapsuleCreateResourcePlan,
   CapsuleCreateResourcePlanInput,
@@ -36,8 +38,8 @@ import type { IncusDeviceMap } from '../../../../../incus/client'
  * Maps a deterministic create plan into the immutable resource identity set
  * whose digest is committed before the operation-wide provider-intent fence.
  *
- * Runtime resource status is deliberately excluded because the inventory proof
- * describes planned ownership identity rather than mutable provider progress.
+ * Installation uses the same instance and application volume as the final
+ * capsule. Shared seed resources belong to the independent publication ledger.
  */
 export function createResourceInventoryEntries(
   plan: CapsuleCreateResourcePlan,
@@ -61,8 +63,7 @@ export function createResourceInventoryEntries(
  *
  * `rootfsImagePin` is immutable create-time reconstruction authority. The
  * Blueprint alias remains audit evidence only and must not be resolved during
- * provider execution. `volumeSources` likewise decides which managed volumes
- * are cloned from a pinned snapshot; every other managed volume starts empty.
+ * provider execution. `volumeSources` includes any resolved seed consumer pin.
  *
  * `placement` supplies every host-owned value: the pool, network, ACL, volume
  * quota, and bind paths. GPUs are not planned here, because they are assigned
@@ -70,10 +71,7 @@ export function createResourceInventoryEntries(
  */
 export class CapsuleCreateResourcePlanner {
   public plan(input: CapsuleCreateResourcePlanInput): CapsuleCreateResourcePlan {
-    const { namespace, capsuleId, name, cpu, memory, rootfsImagePin, placement, volumeSources } = input
-    // Reuse the verified immutable Blueprint pin before resolving any
-    // provisioning target. Clone, non-versioned, and bind paths must never
-    // become planned writes.
+    const { namespace, capsuleId, name, cpu, memory, rootfsImagePin, placement, volumeSources, seed } = input
     const blueprint = verifyCapsuleBlueprintPin(input.blueprintPin).blueprint
     const instanceName = capsuleInstanceName(capsuleId)
     const dynamicDevices: IncusDeviceMap = {}
@@ -83,6 +81,11 @@ export class CapsuleCreateResourcePlanner {
     for (const volume of blueprint.provisioning.volumes) {
       const volumeName = capsuleVolumeName(capsuleId, volume.name)
       if (volume.type === 'bind') {
+        if (!Object.hasOwn(placement.binds, volume.name)) {
+          throw new IncusError('A Blueprint bind mount has no accepted host placement.', 'CONFLICT', {
+            volumeName: volume.name,
+          })
+        }
         const hostPath = placement.binds[volume.name]
         dynamicDevices[volume.name] = {
           type: 'disk',
@@ -112,18 +115,35 @@ export class CapsuleCreateResourcePlanner {
         })
         continue
       }
-      const source = volumeSources[volume.name] ?? null
-      if (volume.type === 'clone' && source === null) {
-        throw new IncusError(`Clone volume '${volume.name}' has no pinned source.`, 'VALIDATION_ERROR', {
+      const source = Object.hasOwn(volumeSources, volume.name) ? volumeSources[volume.name] : null
+      const recipeTarget = seed?.binding.volumeName === volume.name
+      const builder = recipeTarget && seed?.binding.role === 'builder'
+      if ((volume.type === 'clone' || (recipeTarget && !builder)) && source === null) {
+        throw new IncusError(`Volume '${volume.name}' has no required pinned source.`, 'VALIDATION_ERROR', {
           volumeName: volume.name,
         })
       }
       const versioned = isVersionedVolume(volume)
+      if (source && (!versioned || builder || source.pool !== placement.pool)) {
+        throw new IncusError('Managed volume source contradicts the accepted storage boundary.', 'CONFLICT', {
+          volumeName: volume.name,
+        })
+      }
       const config: Record<string, string> = {
         size: String(placement.volumeQuotaBytes),
       }
       if (volume.shifted) {
         config['security.shifted'] = 'true'
+      }
+      // Fresh writable volumes need ownership before any guest boot. Clones
+      // retain their source filesystem ownership and are never reinitialized.
+      if (source === null && !volume.readonly) {
+        config['initial.uid'] = String(installationPolicy.user)
+        config['initial.gid'] = String(installationPolicy.group)
+        config['initial.mode'] = '0755'
+      }
+      if (builder && seed) {
+        config['user.qiln.seed_source_id'] = seed.build.id
       }
       volumes.push({
         kind: 'volume',
@@ -167,15 +187,11 @@ export class CapsuleCreateResourcePlanner {
     attachedVolumes.sort((left, right) => right.mountPath.length - left.mountPath.length)
 
     const config: Record<string, string> = {
+      ...(blueprint.recipe ? installationPolicy.config : {}),
       ...blueprint.runtime.config,
       'environment.QILN_TENANT_ID': name,
       'limits.cpu': cpu,
       'limits.memory': memory,
-    }
-    const writableVolumes = attachedVolumes.filter(volume => !volume.readonly)
-    if (writableVolumes.length > 0) {
-      const chownCommands = writableVolumes.map(volume => ['chown', '1000:1000', volume.mountPath])
-      config['user.vendor-data'] = mergeCloudInit(config['user.vendor-data'], chownCommands)
     }
     const devices: IncusDeviceMap = {
       root: {
@@ -194,6 +210,22 @@ export class CapsuleCreateResourcePlanner {
       },
       ...dynamicDevices,
     }
+    const instance: CapsuleCreateInstanceResource = {
+      kind: 'instance',
+      instanceName,
+      rootfsImagePin,
+      config,
+      devices,
+      resourceType: CapsuleResourceType.INCUS_INSTANCE,
+      resourceKey: instanceResourceKey(namespace, instanceName),
+      blueprintVolumeName: null,
+      cleanupPolicy: CapsuleResourceCleanupPolicy.DELETE_WITH_CAPSULE,
+      metadata: {
+        namespace,
+        instanceName,
+        rootfsImagePin,
+      },
+    }
     return {
       project: {
         kind: 'project',
@@ -208,22 +240,8 @@ export class CapsuleCreateResourcePlanner {
       },
       bindMounts,
       volumes,
-      instance: {
-        kind: 'instance',
-        instanceName,
-        rootfsImagePin,
-        config,
-        devices,
-        resourceType: CapsuleResourceType.INCUS_INSTANCE,
-        resourceKey: instanceResourceKey(namespace, instanceName),
-        blueprintVolumeName: null,
-        cleanupPolicy: CapsuleResourceCleanupPolicy.DELETE_WITH_CAPSULE,
-        metadata: {
-          namespace,
-          instanceName,
-          rootfsImagePin,
-        },
-      },
+      instance,
+      installation: installationPlan(seed, instance, volumes),
       files: this.planProvisioningFiles(blueprint, {
         namespace,
         name,
@@ -296,9 +314,8 @@ export class CapsuleCreateResourcePlanner {
   }
 
   /**
-   * Historical blueprint pins may predate the catalog validation invariant. Do
-   * not redirect a write beneath a readonly mount to rootfs: the mounted volume
-   * would still mask that path at runtime.
+   * Do not redirect a write beneath a readonly mount to rootfs: the mounted
+   * volume would still mask that path at runtime.
    */
   private assertWritableProvisioningTarget(
     filePath: string,
@@ -323,7 +340,6 @@ export class CapsuleCreateResourcePlanner {
         filePath,
         pool: volume.pool,
         volumeName: volume.volumeName,
-        mountPath: volume.mountPath,
       })
     }
   }

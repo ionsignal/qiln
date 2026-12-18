@@ -1,6 +1,24 @@
-import { uuid, type PgColumn } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import { timestamp, uuid, type PgColumn } from 'drizzle-orm/pg-core'
 
 type OnDelete = 'cascade' | 'restrict' | 'set null'
+
+/**
+ * Every capsule timestamp has millisecond precision, matching JavaScript Date,
+ * so persisted instants compare exactly with values read back.
+ */
+export const timestampMs = <TName extends string>(name: TName) =>
+  timestamp(name, { withTimezone: true, mode: 'date', precision: 3 })
+
+export const primaryId = () =>
+  uuid('id')
+    .primaryKey()
+    .default(sql`uuidv7()`)
+
+export const timestamps = () => ({
+  createdAt: timestampMs('created_at').notNull().defaultNow(),
+  updatedAt: timestampMs('updated_at').notNull().defaultNow(),
+})
 
 /**
  * Foreign-key uuid columns shared by every capsule table.

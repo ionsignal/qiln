@@ -1,12 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import type { QilnEngineController } from '@qiln/engine/server'
-import type { CapsuleNatsChannel } from '@qiln/core/server'
-import type {
-  QilnWorkerRuntime,
-  WorkerRuntimeConfig,
-  WorkerCaddyConfig,
-  WorkerRoutingConfig,
-} from '@qiln/worker/server'
+import type { CapsuleNatsChannel, CapsuleNatsChannelConfig } from '@qiln/core/server'
 import type { Session } from '@server/plugins/session'
 import type { Database, Persistence } from '@server/db'
 import type { SshControlClient } from '@server/ssh'
@@ -41,21 +35,15 @@ type MailgunConfig = {
   mailingList: string
 }
 
-type WorkerConfig = {
-  embedded: boolean
-}
-
 type ObservabilityConfig = {
   queries: boolean
 }
 
-type DatabaseConfig = NonNullable<WorkerRuntimeConfig['database']>
-type DefinitionConfig = NonNullable<WorkerRuntimeConfig['definitions']>
-type IncusConfig = NonNullable<WorkerRuntimeConfig['incus']>
-type NatsConfig = NonNullable<WorkerRuntimeConfig['nats']>
-type WorkerHostConfig = Required<Omit<WorkerRuntimeConfig, 'bindings'>>
-type CaddyConfig = WorkerCaddyConfig
-type RoutingConfig = WorkerRoutingConfig
+type DatabaseConfig = {
+  url: string
+}
+
+type NatsConfig = CapsuleNatsChannelConfig
 
 type Server = {
   server: FastifyInstance
@@ -63,14 +51,15 @@ type Server = {
   stop: () => Promise<void>
 }
 
-type Config = WorkerHostConfig & {
+type Config = {
   dev: boolean
   host: string
   port: number
   path: string
   ssl: string
   development: DevelopmentConfig
-  worker: WorkerConfig
+  database: DatabaseConfig
+  nats: NatsConfig
   observability: ObservabilityConfig
   cookies: CookiesConfig
   multipart: MultipartConfig
@@ -79,8 +68,9 @@ type Config = WorkerHostConfig & {
 
 type EnvironmentConfig = Config
 
-type EnvironmentDefaults = Omit<Config, 'cookies'> & {
+type EnvironmentDefaults = Omit<Config, 'cookies' | 'nats'> & {
   cookies: Omit<CookiesConfig, 'secret'>
+  nats: Omit<NatsConfig, 'token'>
 }
 
 declare module 'http' {
@@ -98,7 +88,6 @@ declare module 'fastify' {
     db: Database
     persistence: Persistence
     engine: QilnEngineController
-    worker: QilnWorkerRuntime | null
     channel: CapsuleNatsChannel
     ssh: SshControlClient
     upgrades: UpgradeRouter
@@ -117,10 +106,5 @@ export type {
   MailgunConfig,
   NatsConfig,
   DatabaseConfig,
-  DefinitionConfig,
-  IncusConfig,
-  CaddyConfig,
-  RoutingConfig,
-  WorkerConfig,
   ObservabilityConfig,
 }

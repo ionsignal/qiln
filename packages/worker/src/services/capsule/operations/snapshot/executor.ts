@@ -10,9 +10,10 @@ import { CapsuleOperationStepRunner } from '../shared/operationStepRunner'
 import { SnapshotStep } from './steps'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { CapsuleOperationStepStore } from '../shared/operationStepStore'
+import type { CapsuleOperationOutcome } from '../shared/types'
 import type { SnapshotRepository } from './persistence'
 import type { SnapshotProvider } from './provider'
-import type { SnapshotExecution, SnapshotRuntimeEvidence, SnapshotTransition } from './types'
+import type { SnapshotExecution, SnapshotRuntimeEvidence } from './types'
 
 export interface SnapshotExecutorDependencies {
   repository: SnapshotRepository
@@ -54,7 +55,7 @@ export class SnapshotExecutor {
     try {
       const running = await this.dependencies.repository.claim(operationId)
       claimed = true
-      this.publish(running.transition)
+      this.publish(running.outcome)
       const execution = running.execution
       state.execution = execution
       await this.step(execution, SnapshotStep.REVOKE_SSH, async () => {
@@ -173,7 +174,7 @@ export class SnapshotExecutor {
     )
   }
 
-  private publish(result: SnapshotTransition): void {
+  private publish(result: CapsuleOperationOutcome): void {
     this.dependencies.operationEvents.publishChanged(result.operation)
     this.dependencies.stateEvents.publishChanged(result.operation.ownerId, result.capsule)
   }

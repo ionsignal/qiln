@@ -1,19 +1,7 @@
 import { sql } from 'drizzle-orm'
-import {
-  boolean,
-  check,
-  index,
-  jsonb,
-  pgEnum,
-  pgTable,
-  text,
-  timestamp,
-  uniqueIndex,
-  uuid,
-  type PgColumn,
-} from 'drizzle-orm/pg-core'
+import { boolean, check, index, jsonb, pgEnum, pgTable, text, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
 import { CapsuleActorTypeValues, CapsuleOperationStatusValues, CapsuleOperationTypeValues } from '../../../schemas'
-import { foreign } from '../foreign'
+import { foreign, primaryId, timestampMs, timestamps } from '../columns'
 
 export const capsuleActorTypeEnum = pgEnum('capsule_actor_type', CapsuleActorTypeValues)
 export const capsuleOperationTypeEnum = pgEnum('capsule_operation_type', CapsuleOperationTypeValues)
@@ -39,9 +27,7 @@ export function createCapsuleOperationsTable(ownerIdColumn: PgColumn, capsuleIdC
   return pgTable(
     'capsule_operations',
     {
-      id: uuid('id')
-        .primaryKey()
-        .default(sql`uuidv7()`),
+      id: primaryId(),
       ownerId: foreign.required('owner_id', ownerIdColumn, 'cascade'),
       actorType: capsuleActorTypeEnum('actor_type').notNull(),
       actorId: uuid('actor_id').notNull(),
@@ -53,43 +39,15 @@ export function createCapsuleOperationsTable(ownerIdColumn: PgColumn, capsuleIdC
       destroyForce: boolean('destroy_force').notNull().default(false),
       destroyForceReason: text('destroy_force_reason'),
       destroyForceAcknowledged: boolean('destroy_force_acknowledged').notNull().default(false),
-      acceptedAt: timestamp('accepted_at', {
-        withTimezone: true,
-        mode: 'date',
-      })
-        .notNull()
-        .defaultNow(),
-      executionStartedAt: timestamp('execution_started_at', {
-        withTimezone: true,
-        mode: 'date',
-      }),
-      providerMutationStartedAt: timestamp('provider_mutation_started_at', {
-        withTimezone: true,
-        mode: 'date',
-      }),
-      completedAt: timestamp('completed_at', {
-        withTimezone: true,
-        mode: 'date',
-      }),
-      failedAt: timestamp('failed_at', {
-        withTimezone: true,
-        mode: 'date',
-      }),
+      acceptedAt: timestampMs('accepted_at').notNull().defaultNow(),
+      executionStartedAt: timestampMs('execution_started_at'),
+      providerMutationStartedAt: timestampMs('provider_mutation_started_at'),
+      completedAt: timestampMs('completed_at'),
+      failedAt: timestampMs('failed_at'),
       failureCode: text('failure_code'),
       failureMessage: text('failure_message'),
       failureDetails: jsonb('failure_details').$type<Record<string, unknown>>(),
-      createdAt: timestamp('created_at', {
-        withTimezone: true,
-        mode: 'date',
-      })
-        .notNull()
-        .defaultNow(),
-      updatedAt: timestamp('updated_at', {
-        withTimezone: true,
-        mode: 'date',
-      })
-        .notNull()
-        .defaultNow(),
+      ...timestamps(),
     },
     table => [
       index('capsule_operations_owner_status_idx').on(table.ownerId, table.status),

@@ -8,6 +8,13 @@ import type { ProvisioningFileTarget } from './bootstrap/targets'
  */
 export type VolumeSourceRef = Omit<CapsuleVolumeSourcePin, 'createdAt'>
 
+/**
+ * Destination identity is independent of the optional clone source.
+ *
+ * The create planner supplies explicit destination configuration, including
+ * initial ownership for fresh writable volumes. Clones retain their source
+ * filesystem contents and ownership.
+ */
 export interface VolumeCreateInput {
   pool: string
   volumeName: string
@@ -15,11 +22,12 @@ export interface VolumeCreateInput {
   config: Record<string, string>
 }
 
-export interface VolumeDeleteInput {
-  pool: string
-  volumeName: string
-}
+export type VolumeDeleteInput = Pick<VolumeCreateInput, 'pool' | 'volumeName'>
 
+/**
+ * Both minimal installation and final capsule instances use the same pinned
+ * image creation capability. The planner owns their different configurations.
+ */
 export interface InstanceCreateInput {
   instanceName: string
   rootfsImagePin: CapsuleRootfsImagePin

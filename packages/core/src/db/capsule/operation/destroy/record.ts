@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
-import { check, integer, jsonb, pgTable, text, timestamp, type PgColumn } from 'drizzle-orm/pg-core'
-import { foreign } from '../../foreign'
+import { check, integer, jsonb, pgTable, text, type PgColumn } from 'drizzle-orm/pg-core'
+import { foreign, timestampMs } from '../../columns'
 import type { CapsuleDestroyDigest, SshAccessMutationOutput } from '../../../../schemas'
 
 /**
@@ -18,19 +18,9 @@ export function createCapsuleDestroyOperationsTable(operationIdColumn: PgColumn)
       schemaVersion: integer('schema_version').notNull(),
       planDigest: text('plan_digest').$type<CapsuleDestroyDigest>().notNull(),
       targetCount: integer('target_count').notNull(),
-      plannedAt: timestamp('planned_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      })
-        .notNull()
-        .defaultNow(),
+      plannedAt: timestampMs('planned_at').notNull().defaultNow(),
       sshRevocation: jsonb('ssh_revocation').$type<SshAccessMutationOutput>(),
-      sshRevokedAt: timestamp('ssh_revoked_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      }),
+      sshRevokedAt: timestampMs('ssh_revoked_at'),
     },
     table => [
       check('capsule_destroy_operations_version_check', sql`${table.schemaVersion} = 1`),

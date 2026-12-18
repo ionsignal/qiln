@@ -1,11 +1,11 @@
 import { sql } from 'drizzle-orm'
-import { check, index, pgEnum, pgTable, text, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
+import { check, index, pgEnum, pgTable, text, uniqueIndex, type PgColumn } from 'drizzle-orm/pg-core'
 import {
   CapsuleSnapshotResourceKindValues,
   CapsuleSnapshotResourceProviderValues,
   type CapsuleBlueprintIdentifier,
 } from '../../../schemas'
-import { foreign } from '../foreign'
+import { foreign, primaryId } from '../columns'
 
 export const capsuleSnapshotResourceProviderEnum = pgEnum(
   'capsule_snapshot_resource_provider',
@@ -37,9 +37,7 @@ export function createCapsuleSnapshotResourceReferencesTable(
   return pgTable(
     'capsule_snapshot_resource_references',
     {
-      id: uuid('id')
-        .primaryKey()
-        .default(sql`uuidv7()`),
+      id: primaryId(),
       snapshotId: foreign.required('snapshot_id', snapshotIdColumn, 'cascade'),
       sourceResourceId: foreign.required('source_resource_id', sourceResourceIdColumn, 'restrict'),
       createResourceId: foreign.required('create_resource_id', snapshotCreateResourceIdColumn, 'restrict'),

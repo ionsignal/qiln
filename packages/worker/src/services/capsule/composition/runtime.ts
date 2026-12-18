@@ -1,10 +1,11 @@
 import { CapsuleOperationType } from '@qiln/core/server'
 import { CapsuleRuntimeObserver, CapsuleRuntimeReconciler, CapsuleRuntimeRepository } from '../runtime'
-import { RuntimeAbandonment, RuntimeRepository, RuntimeSubmission, StartExecutor, StopExecutor } from '../operations/runtime'
+import { RuntimeRepository, RuntimeSubmission, StartExecutor, StopExecutor } from '../operations/runtime'
 import type { OperationSupervisor } from '../../../coordination'
 import type { IncusClient } from '../../../incus/client/index'
 import type { ProjectService } from '../../project'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../events'
+import type { AbandonedOperationClassifier } from '../operations/abandonment'
 import type { CapsuleOperationStepStore } from '../operations/shared'
 import type { PreviewGate, PreviewService } from '../routing/preview'
 import type { CapsuleChannel, CapsulePersistence, CapsuleTables } from '@qiln/core/server'
@@ -30,15 +31,18 @@ export interface ComposedRuntimeCapability {
   reconciler: CapsuleRuntimeReconciler
   start: RuntimeSubmission<'start'>
   stop: RuntimeSubmission<'stop'>
-  abandonment: readonly [RuntimeAbandonment<'start'>, RuntimeAbandonment<'stop'>]
+  classifiers: {
+    start: AbandonedOperationClassifier
+    stop: AbandonedOperationClassifier
+  }
 }
 
 /**
  * Composes observation-only reconciliation and the durable start and stop
  * capabilities around one runtime observer.
  *
- * Persistence, submission, and abandonment share discriminator-bound mechanics.
- * The two explicit executors retain their different provider, SSH, and preview
+ * Persistence and submission share discriminator-bound mechanics. The two
+ * explicit executors retain their different provider, SSH, and preview
  * workflows. Construction performs no SQL, provider work, or scheduling.
  */
 export function composeRuntimeCapability<TDatabase extends PostgresJsDatabase, TTables extends CapsuleTables>(
@@ -88,17 +92,9 @@ export function composeRuntimeCapability<TDatabase extends PostgresJsDatabase, T
       options.operationEvents,
       options.stateEvents,
     ),
-    abandonment: [
-      new RuntimeAbandonment<'start'>({
-        repository: startRepository,
-        operationEvents: options.operationEvents,
-        stateEvents: options.stateEvents,
-      }),
-      new RuntimeAbandonment<'stop'>({
-        repository: stopRepository,
-        operationEvents: options.operationEvents,
-        stateEvents: options.stateEvents,
-      }),
-    ],
+    classifiers: {
+      start: startRepository,
+      stop: stopRepository,
+    },
   }
 }

@@ -11,8 +11,11 @@ import {
 } from '@qiln/core/server'
 import { IncusError, isUniqueConstraintViolation } from '../../../../../errors'
 import { lockCapsule, lockOperation } from '../../../locks'
+import { assertVolumeNames } from '../../../resource/identity'
 import { assertOperationReplayIdentity } from '../../shared'
 import { toCreateAcceptanceResult } from './result'
+import type { StorageAdmission } from '../../../placement'
+import type { CapsuleCreateEvidence } from './evidence'
 import type { CapsuleOperationReader } from '../../shared'
 import type {
   CapsuleCreateAcceptanceInput,
@@ -23,16 +26,16 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
 type AdmissionIdentity = Pick<
   CapsuleCreateAcceptanceInput,
-  'ownerId' | 'actor' | 'name' | 'idempotencyKey' | 'requestHash'
+  'ownerId' | 'actor' | 'name' | 'idempotencyKey' | 'requestHash' | 'placementPin'
 >
 
 /**
  * The immutable create input of the new capsule. A recipe create additionally
- * records its accepted recipe, and a fork the snapshot it originates from.
+ * binds to one seed build, and a fork to the snapshot it originates from.
  */
 type ResolvedCapsuleInput = Pick<
   CapsuleCreateAcceptanceInput,
-  'cpu' | 'memory' | 'blueprintPin' | 'rootfsImagePin' | 'placementPin' | 'volumeSources'
+  'cpu' | 'memory' | 'blueprintPin' | 'rootfsImagePin' | 'volumeSources'
 > & {
   originSnapshotId?: string
   recipe?: SeedRecipeBundle | null
@@ -52,6 +55,8 @@ export class CapsuleCreateAcceptance<
   constructor(
     private readonly persistence: CapsulePersistence<TDatabase, TTables>,
     private readonly reader: CapsuleOperationReader<TDatabase, TTables>,
+    private readonly evidence: CapsuleCreateEvidence<TDatabase, TTables>,
+    private readonly storage: StorageAdmission<TDatabase>,
   ) {}
 
   /**
@@ -100,85 +105,91 @@ export class CapsuleCreateAcceptance<
   }
 
   /**
-   * The capsule row carries the immutable create input, so identity, pins, the
-   * accepted recipe, and the accepted operation commit together before any
-   * provider work.
+   * The capsule, operation, provenance, seed reservation and storage admission
+   * commit together. A rejected admission rolls back the complete reservation.
+   *
+   * Capacity is observed before opening the transaction. The pool-scoped
+   * admission lock is acquired only after the create path has been resolved,
+   * so consumers never reserve another builder's publication footprint.
    */
   private async admit(
     identity: AdmissionIdentity,
     resolve: (tx: CapsuleTransaction<TDatabase>) => Promise<ResolvedCapsuleInput>,
   ): Promise<CapsuleCreateAcceptanceResult> {
-    const replay = await this.findReplay(identity.ownerId, identity.actor, identity.idempotencyKey, identity.requestHash)
+    const { ownerId, actor, name, idempotencyKey, requestHash, placementPin } = identity
+    const replay = await this.findReplay(ownerId, actor, idempotencyKey, requestHash)
     if (replay) {
       return replay
     }
-    const { capsules, capsuleOperations, capsuleForks, capsuleRecipeInstalls } = this.persistence.tables
+    const capacity = await this.storage.observe(placementPin.pool)
+    const { capsules, capsuleOperations, capsuleForks } = this.persistence.tables
     try {
-      return await this.persistence.db.transaction(async tx => {
-        const { cpu, memory, blueprintPin, rootfsImagePin, placementPin, volumeSources, originSnapshotId, recipe } =
-          await resolve(tx)
-        const [capsule] = await tx
-          .insert(capsules)
-          .values({
-            ownerId: identity.ownerId,
-            name: identity.name,
-            lifecycleStatus: 'provisioning',
-            cpu,
-            memory,
-            blueprintPin,
-            rootfsImagePin,
-            placementPin,
-            volumeSources,
-          })
-          .returning()
-        if (!capsule) {
-          throw new IncusError('Failed to create the durable capsule.', 'API_ERROR')
-        }
-        const [operation] = await tx
-          .insert(capsuleOperations)
-          .values({
-            ownerId: identity.ownerId,
-            actorType: identity.actor.type,
-            actorId: identity.actor.id,
-            capsuleId: capsule.id,
-            type: CapsuleOperationType.CREATE,
-            status: CapsuleOperationStatus.ACCEPTED,
-            idempotencyKey: identity.idempotencyKey,
-            requestHash: identity.requestHash,
-          })
-          .returning()
-        if (!operation) {
-          throw new IncusError('Failed to accept the durable capsule create operation.', 'API_ERROR')
-        }
-        if (originSnapshotId !== undefined) {
-          await tx.insert(capsuleForks).values({ capsuleId: capsule.id, originSnapshotId })
-        }
-        if (recipe) {
-          await tx
-            .insert(capsuleRecipeInstalls)
-            .values({ operationId: operation.id, digest: recipe.digest, files: recipe.files })
-        }
-        return toCreateAcceptanceResult(operation, capsule, true)
-      })
+      return await this.persistence.db.transaction(
+        async tx => {
+          const { cpu, memory, blueprintPin, rootfsImagePin, volumeSources, originSnapshotId, recipe } =
+            await resolve(tx)
+          const [capsule] = await tx
+            .insert(capsules)
+            .values({
+              ownerId,
+              name,
+              lifecycleStatus: 'provisioning',
+              cpu,
+              memory,
+              blueprintPin,
+              rootfsImagePin,
+              placementPin,
+              volumeSources,
+            })
+            .returning()
+          if (!capsule) {
+            throw new IncusError('Failed to create the durable capsule.', 'API_ERROR')
+          }
+          assertVolumeNames(capsule.id, blueprintPin.blueprint)
+          const [operation] = await tx
+            .insert(capsuleOperations)
+            .values({
+              ownerId,
+              actorType: actor.type,
+              actorId: actor.id,
+              capsuleId: capsule.id,
+              type: CapsuleOperationType.CREATE,
+              status: CapsuleOperationStatus.ACCEPTED,
+              idempotencyKey,
+              requestHash,
+            })
+            .returning()
+          if (!operation) {
+            throw new IncusError('Failed to accept the durable capsule create operation.', 'API_ERROR')
+          }
+          if (originSnapshotId !== undefined) {
+            await tx.insert(capsuleForks).values({ capsuleId: capsule.id, originSnapshotId })
+          } else if (recipe) {
+            await this.evidence.seeds.bind(tx, operation.id, capsule, recipe)
+          }
+          await this.evidence.read(tx, operation, capsule, 'accepted')
+          await this.storage.admit(tx, capsule.id, capacity)
+          return toCreateAcceptanceResult(operation, capsule, true)
+        },
+        { isolationLevel: 'read committed' },
+      )
     } catch (error: unknown) {
       if (!isUniqueConstraintViolation(error)) {
         throw error
       }
       // A concurrent request may have committed the same idempotency key after
       // the preflight lookup. Reloading is the race-safe half of the protocol.
-      const racedReplay = await this.findReplay(
-        identity.ownerId,
-        identity.actor,
-        identity.idempotencyKey,
-        identity.requestHash,
-      )
+      const racedReplay = await this.findReplay(ownerId, actor, idempotencyKey, requestHash)
       if (racedReplay) {
         return racedReplay
       }
-      throw new IncusError(`Capsule name '${identity.name}' conflicts with existing durable state.`, 'CONFLICT', {
-        ownerId: identity.ownerId,
-        name: identity.name,
-      })
+      if (isUniqueConstraintViolation(error, 'capsules_owner_name_unique_idx')) {
+        throw new IncusError(`Capsule name '${name}' conflicts with existing durable state.`, 'CONFLICT', {
+          ownerId,
+          name,
+        })
+      }
+      throw new IncusError('Capsule creation conflicts with another durable reservation.', 'CONFLICT')
     }
   }
 
@@ -213,7 +224,6 @@ export class CapsuleCreateAcceptance<
       memory: source.memory,
       blueprintPin: source.blueprintPin,
       rootfsImagePin: source.rootfsImagePin,
-      placementPin: input.placementPin,
       volumeSources: input.volumeSources,
       originSnapshotId: snapshot.id,
     }

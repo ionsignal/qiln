@@ -166,6 +166,10 @@ export class CapsuleBlueprintRegistry {
     return this.cache.get(name)
   }
 
+  public list(): readonly CapsuleBlueprint[] {
+    return [...this.cache.values()]
+  }
+
   /**
    * Returns an immutable client-safe manifest of provisionable capsule
    * blueprints.

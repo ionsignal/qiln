@@ -6,7 +6,6 @@ import {
   CapsuleStateEventPublisher,
 } from '../events'
 import { CapsuleOperationAbandonmentCoordinator } from '../operations/abandonment/coordinator'
-import { CapsuleOperationAbandonmentHandlerRegistry } from '../operations/abandonment/handler'
 import { CapsuleOperationReader } from '../operations/shared/operationReader'
 import { CapsuleOperationStepStore } from '../operations/shared/operationStepStore'
 import { PlacementService } from '../placement'
@@ -19,10 +18,10 @@ import { composeDestroyCapability } from './destroy'
 import { composeRoutingCapability } from './routing'
 import { composeRuntimeCapability } from './runtime'
 import { composeCreateSnapshotCapability, composeSnapshotCapability } from './snapshot'
+import type { SeedCache, SeedRecipeCatalog } from '../../seed'
 import type { CaddyClient } from '../../../caddy'
 import type { WorkerRoutingConfig } from '../../../types'
 import type { ProjectService } from '../../project'
-import type { SeedRecipeCatalog } from '../../seed/recipe'
 import type { IncusClient } from '../../../incus/client/index'
 import type { OperationSupervisor } from '../../../coordination/supervisor'
 import type {
@@ -50,13 +49,17 @@ export interface ComposeCapsuleServiceOptions<
   bindings: HostBindings
   blueprints: CapsuleBlueprintRegistry
   recipes: SeedRecipeCatalog
+  seeds: SeedCache<TDatabase, TTables>
   supervisor: OperationSupervisor
 }
 
 /**
  * Composes the complete capsule-domain dependency graph for one Worker runtime.
  *
- * Shared objects here provide persistence or invalidation mechanics only.
+ * The runtime owns the shared seed cache and waiter lifecycle. Every create
+ * executor uses that cache. Destroy receives only its transactional publication
+ * guard, never a shared-artifact mutation capability.
+ *
  * Operation-specific acceptance, execution, provider fencing, compensation,
  * terminal classification, and abandonment policy remain inside their vertical
  * slices.
@@ -68,31 +71,30 @@ export interface ComposeCapsuleServiceOptions<
 export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTables extends CapsuleTables>(
   options: ComposeCapsuleServiceOptions<TDatabase, TTables>,
 ): CapsuleService<TDatabase, TTables> {
-  const operationReader = new CapsuleOperationReader(options.persistence)
-  const operationSteps = new CapsuleOperationStepStore(options.persistence)
-  const previewGate = new PreviewGate(options.persistence)
-  const placement = new PlacementService(options.persistence, options.bindings, options.incus.resources)
-  const operationEvents = new CapsuleOperationEventPublisher(options.channel)
-  const stateEvents = new CapsuleStateEventPublisher(options.channel)
-  const previewEvents = new CapsulePreviewEventPublisher(options.channel)
-  const read = new CapsuleReadService(
-    new CapsuleReadStore(options.persistence),
-    new PreviewUrl(options.routing.publicOrigin),
-  )
+  const { persistence, incus, channel, project, seeds, supervisor } = options
+  const operationReader = new CapsuleOperationReader(persistence)
+  const operationSteps = new CapsuleOperationStepStore(persistence)
+  const previewGate = new PreviewGate(persistence)
+  const placement = new PlacementService(persistence, options.bindings, incus.resources)
+  const operationEvents = new CapsuleOperationEventPublisher(channel)
+  const stateEvents = new CapsuleStateEventPublisher(channel)
+  const previewEvents = new CapsulePreviewEventPublisher(channel)
+  const read = new CapsuleReadService(new CapsuleReadStore(persistence), new PreviewUrl(options.routing.publicOrigin))
   const route = composeRoutingCapability({
-    persistence: options.persistence,
+    persistence,
     caddy: options.caddy,
     routing: options.routing,
     previewEvents,
   })
   const create = composeCapsuleCreateCapability({
-    persistence: options.persistence,
-    incus: options.incus,
-    channel: options.channel,
-    project: options.project,
+    persistence,
+    incus,
+    channel,
+    project,
     blueprints: options.blueprints,
     recipes: options.recipes,
-    supervisor: options.supervisor,
+    seeds,
+    supervisor,
     placement,
     operationReader,
     operationSteps,
@@ -100,23 +102,24 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     stateEvents,
   })
   const destroy = composeDestroyCapability({
-    persistence: options.persistence,
-    incus: options.incus,
+    persistence,
+    incus,
     caddy: options.caddy,
     caddyServer: options.caddyServer,
-    channel: options.channel,
-    project: options.project,
-    supervisor: options.supervisor,
+    channel,
+    project,
+    seeds: seeds.store,
+    supervisor,
     operationSteps,
     operationEvents,
     stateEvents,
     previewGate,
   })
   const createSnapshot = composeCreateSnapshotCapability({
-    persistence: options.persistence,
-    incus: options.incus,
-    channel: options.channel,
-    supervisor: options.supervisor,
+    persistence,
+    incus,
+    channel,
+    supervisor,
     placement,
     operationSteps,
     operationEvents,
@@ -124,14 +127,14 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     previewGate,
   })
   const snapshot = composeSnapshotCapability({
-    persistence: options.persistence,
+    persistence,
   })
   const runtime = composeRuntimeCapability({
-    persistence: options.persistence,
-    incus: options.incus,
-    channel: options.channel,
-    project: options.project,
-    supervisor: options.supervisor,
+    persistence,
+    incus,
+    channel,
+    project,
+    supervisor,
     operationSteps,
     operationEvents,
     stateEvents,
@@ -143,18 +146,18 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     preview: route.preview,
     intervalMs: options.routing.reconcileIntervalMs ?? DEFAULT_RUNTIME_RECONCILE_INTERVAL_MS,
   })
-  const abandonmentHandlers = new CapsuleOperationAbandonmentHandlerRegistry([
-    create.abandonment,
-    destroy.abandonment,
-    createSnapshot.abandonment,
-    ...runtime.abandonment,
-  ])
-  const abandonmentCoordinator = new CapsuleOperationAbandonmentCoordinator({
+  const abandonment = new CapsuleOperationAbandonmentCoordinator({
     reader: operationReader,
     steps: operationSteps,
-    handlers: abandonmentHandlers,
+    classifiers: {
+      create: create.classifier,
+      destroy: destroy.classifier,
+      snapshot_create: createSnapshot.classifier,
+      ...runtime.classifiers,
+    },
+    operationEvents,
+    stateEvents,
   })
-
   return new CapsuleService({
     create: create.submission,
     destroy: destroy.submission,
@@ -166,6 +169,6 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     snapshot,
     preview: route.preview,
     reconciliation,
-    abandonment: abandonmentCoordinator,
+    abandonment,
   })
 }

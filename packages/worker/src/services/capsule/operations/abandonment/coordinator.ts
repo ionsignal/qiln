@@ -1,4 +1,5 @@
-import { assertAbandonedOperationTransitionIdentity, type CapsuleOperationAbandonmentHandlerRegistry } from './handler'
+import { assertAbandonedClassification, type AbandonedOperationClassifiers } from './handler'
+import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type {
   CapsuleOperationReader,
   CapsuleOperationStepStore,
@@ -13,22 +14,22 @@ const ABANDONED_STEP_FAILURE_MESSAGE = 'Capsule operation was abandoned before c
 export interface CapsuleOperationAbandonmentCoordinatorDependencies {
   reader: CapsuleOperationReader
   steps: CapsuleOperationStepStore
-  handlers: CapsuleOperationAbandonmentHandlerRegistry
+  classifiers: AbandonedOperationClassifiers
+  operationEvents: CapsuleOperationEventPublisher
+  stateEvents: CapsuleStateEventPublisher
 }
 
 /**
  * Coordinates startup classification of durable nonterminal capsule operations.
  *
- * Operation-specific classification, aggregate transitions, identity
- * validation, and invalidation publication belong to registered handlers. This
- * coordinator owns only startup dispatch and common post-classification step
- * accounting.
+ * Operation-specific repositories own classification transactions and failure
+ * policy. This coordinator owns dispatch, committed-result validation,
+ * invalidation publication, and post-classification step accounting.
  *
  * Classification remains fail-closed:
  *
- * - Every durable operation type must have a registered handler;
  * - Operations are classified sequentially;
- * - A handler failure aborts Worker startup;
+ * - A classification failure aborts Worker startup;
  * - Executors are never invoked;
  * - Provider mutations are never retried;
  * - Operation steps are never treated as resumable checkpoints.
@@ -36,18 +37,9 @@ export interface CapsuleOperationAbandonmentCoordinatorDependencies {
 export class CapsuleOperationAbandonmentCoordinator {
   constructor(private readonly dependencies: CapsuleOperationAbandonmentCoordinatorDependencies) {}
 
-  /**
-   * Classifies operations left accepted or running by an earlier Worker
-   * process.
-   *
-   * Handler coverage is validated before reading or dispatching operations so a
-   * newly introduced operation type cannot silently omit its startup
-   * abandonment policy merely because no nonterminal row currently exists for
-   * that type.
-   */
   public async classifyAtStartup(): Promise<void> {
-    this.dependencies.handlers.assertComplete()
-    const operations = await this.dependencies.reader.listNonterminal()
+    const { reader, classifiers, operationEvents, stateEvents } = this.dependencies
+    const operations = await reader.listNonterminal()
     if (operations.length === 0) {
       return
     }
@@ -55,46 +47,31 @@ export class CapsuleOperationAbandonmentCoordinator {
       `${LOGGER_PREFIX} Found ${operations.length} nonterminal capsule operation(s) from an earlier Worker process. Classifying without resuming execution.`,
     )
     let classifiedCount = 0
-    let noChangeCount = 0
     for (const operation of operations) {
       try {
-        const handler = this.dependencies.handlers.require(operation.type)
-        const result = await handler.classify(operation)
-        if (!result.classified) {
-          noChangeCount++
+        const result = await classifiers[operation.type].classifyAbandoned(operation.id)
+        if (!result) {
           continue
         }
-
-        /**
-         * Operation-local handlers must perform this assertion before
-         * publishing invalidations. Repeating it here protects shared
-         * post-classification accounting from an incorrectly implemented
-         * handler.
-         */
-        assertAbandonedOperationTransitionIdentity(operation, result.operation)
-
+        assertAbandonedClassification(operation, result)
         classifiedCount++
-
+        operationEvents.publishChanged(result.operation)
+        stateEvents.publishChanged(result.operation.ownerId, result.capsule)
         await this.markAbandonedStepsFailedBestEffort(operation, result.operation)
       } catch (error: unknown) {
         console.error(
           `${LOGGER_PREFIX} Failed to classify abandoned '${operation.type}' operation '${operation.id}'. Worker startup must fail closed.`,
           error,
         )
-
         throw error
       }
     }
     console.warn(
-      `${LOGGER_PREFIX} Startup abandonment classification finished. Classified ${classifiedCount}; no longer nonterminal ${noChangeCount}.`,
+      `${LOGGER_PREFIX} Startup abandonment classification finished. Classified ${classifiedCount}; no longer nonterminal ${operations.length - classifiedCount}.`,
     )
   }
 
   /**
-   * Fails remaining nonterminal step rows only after an operation-local handler
-   * has committed aggregate classification and published its best-effort
-   * invalidations.
-   *
    * Step accounting is inspection data. Failure to update it must not alter,
    * retry, or obscure the committed operation-specific classification.
    */

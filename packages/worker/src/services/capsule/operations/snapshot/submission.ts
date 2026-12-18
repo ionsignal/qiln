@@ -25,9 +25,10 @@ const SubmissionSchema = z
 /**
  * Returns durable acceptance or replay without waiting for provider execution.
  *
- * Pool headroom is checked before acceptance, so a full pool refuses the
- * request instead of accepting an operation that cannot complete. Replays never
- * schedule a replacement executor.
+ * Replay resolves before any provider read, so an accepted request stays
+ * replayable when the provider is unavailable or the pool fills. A new request
+ * checks headroom in its capsule's pinned pool before acceptance. Replays
+ * never schedule a replacement executor.
  */
 export class SnapshotSubmission {
   constructor(
@@ -41,20 +42,24 @@ export class SnapshotSubmission {
 
   public async submit(input: SnapshotSubmissionInput): Promise<CapsuleSnapshotCreateReceipt> {
     const request = SubmissionSchema.parse(input)
-    const requestHash = createOperationRequestHash(
-      {
-        operationType: CapsuleOperationType.SNAPSHOT_CREATE,
-        ownerId: request.ownerId,
-        actor: request.actor,
-        capsuleId: request.capsuleId,
-      },
-      'Create Snapshot request',
-    )
-    await this.placement.assertSnapshotHeadroom()
-    const acceptance = await this.repository.accept({
+    const acceptanceInput = {
       ...request,
-      requestHash,
-    })
+      requestHash: createOperationRequestHash(
+        {
+          operationType: CapsuleOperationType.SNAPSHOT_CREATE,
+          ownerId: request.ownerId,
+          actor: request.actor,
+          capsuleId: request.capsuleId,
+        },
+        'Create Snapshot request',
+      ),
+    }
+    const preflight = await this.repository.preflight(acceptanceInput)
+    if (preflight.kind === 'replay') {
+      return preflight.acceptance.receipt
+    }
+    await this.placement.assertSnapshotHeadroom(preflight.pool)
+    const acceptance = await this.repository.accept(acceptanceInput)
     if (!acceptance.newlyAccepted) {
       return acceptance.receipt
     }

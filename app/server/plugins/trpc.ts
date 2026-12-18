@@ -38,6 +38,6 @@ export default fp(
   },
   {
     name: 'trpc',
-    dependencies: ['socket', 'db', 'middleware', 'engine', 'worker', 'session', 'ssh'],
+    dependencies: ['socket', 'db', 'middleware', 'engine', 'session', 'ssh'],
   },
 )

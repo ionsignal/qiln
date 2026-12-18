@@ -1,12 +1,9 @@
+import { isManagedVolume, type CapsuleBlueprint } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
 import type { ProvisioningFileTarget } from './bootstrap/targets'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const MAX_INCUS_IDENTITY_LENGTH = 255
-
-function encodeResourceKeySegment(value: string): string {
-  return encodeURIComponent(value)
-}
+const MAX_INCUS_VOLUME_NAME_LENGTH = 64
 
 function capsuleProviderPrefix(capsuleId: string): string {
   if (!UUID_PATTERN.test(capsuleId)) {
@@ -30,18 +27,33 @@ export function capsuleInstanceName(capsuleId: string): string {
 /**
  * Derives one managed Incus volume identity from the durable capsule UUID and
  * stable Blueprint volume identity.
+ *
+ * Historical identity derivation must remain independent of admission policy.
+ * Never truncate or silently rename a recorded provider resource.
  */
 export function capsuleVolumeName(capsuleId: string, volumeName: string): string {
-  const name = `${capsuleProviderPrefix(capsuleId)}-${volumeName}`
-  if (name.length > MAX_INCUS_IDENTITY_LENGTH) {
-    throw new IncusError('Generated capsule volume identity is too long.', 'VALIDATION_ERROR', {
-      capsuleId,
-      volumeName,
-      length: name.length,
-      maxLength: MAX_INCUS_IDENTITY_LENGTH,
-    })
+  return `${capsuleProviderPrefix(capsuleId)}-${volumeName}`
+}
+
+/**
+ * Validate provider naming limits before committing a new capsule. Bind
+ * mounts are device names, not custom storage volumes. Snapshot names use
+ * the same UUID and Blueprint-name layout as managed volumes.
+ */
+export function assertVolumeNames(capsuleId: string, blueprint: CapsuleBlueprint): void {
+  for (const volume of blueprint.provisioning.volumes) {
+    if (!isManagedVolume(volume)) {
+      continue
+    }
+    const name = capsuleVolumeName(capsuleId, volume.name)
+    if (name.length > MAX_INCUS_VOLUME_NAME_LENGTH) {
+      throw new IncusError('Generated capsule volume identity exceeds the Incus name limit.', 'VALIDATION_ERROR', {
+        volumeName: volume.name,
+        length: name.length,
+        maxLength: MAX_INCUS_VOLUME_NAME_LENGTH,
+      })
+    }
   }
-  return name
 }
 
 export function projectResourceKey(namespace: string): string {
@@ -66,23 +78,9 @@ export function provisioningFileResourceKey(
   filePath: string,
   target: ProvisioningFileTarget,
 ): string {
-  if (target.target === 'volume') {
-    return [
-      'incus',
-      'provisioning-file',
-      encodeResourceKeySegment(namespace),
-      'volume',
-      encodeResourceKeySegment(target.pool),
-      encodeResourceKeySegment(target.volumeName),
-      encodeResourceKeySegment(target.internalPath),
-    ].join(':')
-  }
-  return [
-    'incus',
-    'provisioning-file',
-    encodeResourceKeySegment(namespace),
-    'instance',
-    encodeResourceKeySegment(instanceName),
-    encodeResourceKeySegment(filePath),
-  ].join(':')
+  const identity =
+    target.target === 'volume'
+      ? [namespace, 'volume', target.pool, target.volumeName, target.internalPath]
+      : [namespace, 'instance', instanceName, filePath]
+  return `incus:provisioning-file:${identity.map(encodeURIComponent).join(':')}`
 }

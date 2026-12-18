@@ -6,11 +6,11 @@ import type {
   CapsuleOperationRequestHash,
   CapsulePlacementPin,
   CapsuleRootfsImagePin,
-  CapsuleState,
   CapsuleVolumeSourcePins,
   SeedRecipeBundle,
 } from '@qiln/core/server'
-import type { CapsuleOperationTransitionOutput } from '../shared'
+import type { SeedUse } from '../../../seed'
+import type { CapsuleOperationOutcome } from '../shared'
 import type { CapsuleCreatePhase } from './execution/phases'
 
 export interface CapsuleCreateSubmissionInput {
@@ -54,25 +54,16 @@ export interface CapsuleForkAcceptanceInput extends CapsuleForkSubmissionInput {
   volumeSources: CapsuleVolumeSourcePins
 }
 
-export interface CapsuleCreateTerminalResult {
-  operation: CapsuleOperationTransitionOutput
-  capsule: CapsuleState
-}
-
-export interface CapsuleCreateAcceptanceResult extends CapsuleCreateTerminalResult {
+export interface CapsuleCreateAcceptanceResult extends CapsuleOperationOutcome {
   newlyAccepted: boolean
   receipt: CapsuleCreateReceipt
 }
 
 /**
- * Recipe installation reloaded from durable acceptance. `directory` is the
- * mount path of the Blueprint volume the recipe installs into.
+ * Effective execution sources are reconstructed from immutable capsule inputs
+ * and, for a consumer, its write-once seed resolution. The capsule's accepted
+ * source map is never rewritten.
  */
-export interface CapsuleCreateRecipe {
-  bundle: SeedRecipeBundle
-  directory: string
-}
-
 export interface CapsuleCreateExecutionInput {
   operationId: string
   capsuleId: string
@@ -82,7 +73,7 @@ export interface CapsuleCreateExecutionInput {
   rootfsImagePin: CapsuleRootfsImagePin
   placementPin: CapsulePlacementPin
   volumeSources: CapsuleVolumeSourcePins
-  recipe: CapsuleCreateRecipe | null
+  seed: SeedUse | null
   cpu: string
   memory: string
 }
@@ -116,6 +107,7 @@ export interface CapsuleCreateFailureInput {
   phase: CapsuleCreatePhase
   providerIntentConfirmed: boolean
   providerOwnershipUncertain: boolean
+  publicationUncertain: boolean
   completionAttempted: boolean
   compensation: CapsuleCreateCompensationResult | null
 }

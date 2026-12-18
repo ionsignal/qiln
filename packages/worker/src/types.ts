@@ -1,17 +1,13 @@
-import type { CapsulePersistence, CapsuleTables, HostBindings } from '@qiln/core/server'
+import type { CapsuleNatsChannelConfig, CapsulePersistence, CapsuleTables, HostBindings } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
-
-export interface WorkerNatsConfig {
-  servers: string | string[]
-  token?: string
-}
 
 export interface WorkerDatabaseConfig {
   url: string
 }
 
-export interface WorkerDefinitionsConfig {
-  path: string
+export interface WorkerCatalogConfig {
+  blueprints: string
+  seeds: string
 }
 
 export interface WorkerIncusConfig {
@@ -39,13 +35,13 @@ export interface WorkerRoutingConfig {
 }
 
 export interface WorkerRuntimeConfig {
-  database?: WorkerDatabaseConfig
-  nats?: WorkerNatsConfig
-  definitions?: WorkerDefinitionsConfig
-  incus?: WorkerIncusConfig
-  caddy?: WorkerCaddyConfig
-  routing?: WorkerRoutingConfig
-  bindings?: HostBindings
+  database: WorkerDatabaseConfig
+  nats: CapsuleNatsChannelConfig
+  catalog: WorkerCatalogConfig
+  incus: WorkerIncusConfig
+  caddy: WorkerCaddyConfig
+  routing: WorkerRoutingConfig
+  bindings: HostBindings
 }
 
 export interface WorkerRuntimeOptions<
@@ -53,5 +49,6 @@ export interface WorkerRuntimeOptions<
   TTables extends CapsuleTables = CapsuleTables,
 > {
   persistence: CapsulePersistence<TDatabase, TTables>
-  config?: WorkerRuntimeConfig
+  config: WorkerRuntimeConfig
+  onFatal: (error: Error) => void
 }

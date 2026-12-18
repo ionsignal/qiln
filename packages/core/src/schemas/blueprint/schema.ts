@@ -8,10 +8,14 @@ import {
 import { DEFAULT_CAPSULE_BLUEPRINT_NAME, CapsuleBlueprintDigestSchema } from './catalog'
 import { CapsuleBlueprintSnapshotSchema } from './snapshot'
 import { classifyAbsolutePosixPathRelationship } from '../posix'
+import { SEED_BUILD_VOLUME_PREFIX } from '../seed/build'
 import { SeedRecipeRequirementSchema } from '../seed/recipe'
 import { CapsuleBlueprintApplicationSchema } from './application'
 
 export const CAPSULE_BLUEPRINT_SCHEMA_VERSION = 1 as const
+
+const RESERVED_DEVICE_NAME = /^(?:root|eth0|gpu[0-9]+)$/
+const CLOUD_INIT_CONFIG = /^(?:cloud-init\.|user\.(?:user-data|vendor-data|network-config|meta-data)$)/
 
 export const CapsuleBlueprintSchema = z
   .object({
@@ -50,6 +54,20 @@ export const CapsuleBlueprintSchema = z
         })
       } else {
         volumeIndexes.set(volume.name, index)
+      }
+      if (RESERVED_DEVICE_NAME.test(volume.name)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['provisioning', 'volumes', index, 'name'],
+          message: `Volume name '${volume.name}' conflicts with a Worker-managed device.`,
+        })
+      }
+      if (volume.type === 'clone' && volume.source.volume.startsWith(SEED_BUILD_VOLUME_PREFIX)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['provisioning', 'volumes', index, 'source', 'volume'],
+          message: 'Worker-managed seeds must be selected through a reviewed recipe requirement.',
+        })
       }
       const existingMountIndex = mountIndexes.get(volume.mount_path)
       if (existingMountIndex !== undefined) {
@@ -114,30 +132,46 @@ export const CapsuleBlueprintSchema = z
 
     /**
      * Provisioning initializes rootfs paths and writable versioned empty
-     * volumes only. Checking every enclosing mount prevents a nested bind from
-     * inheriting the writable provisioning policy of its enclosing managed
-     * volume. Ancestor directories such as /workspace remain rootfs targets.
+     * volumes only. Recipe contents must be identical for builders and
+     * consumers, so personalization never writes into the installation volume.
      */
+    const filePaths = new Set<string>()
     blueprint.provisioning.files.forEach((file, index) => {
+      if (filePaths.has(file.path)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['provisioning', 'files', index, 'path'],
+          message: `Duplicate provisioning path '${file.path}'.`,
+        })
+      }
+      filePaths.add(file.path)
       for (const { volume } of volumes) {
         const relationship = classifyAbsolutePosixPathRelationship(file.path, volume.mount_path)
+        if (relationship === 'ancestor' && file.type !== 'directory') {
+          context.addIssue({
+            code: 'custom',
+            path: ['provisioning', 'files', index, 'path'],
+            message: `Provisioning file '${file.path}' would obstruct volume '${volume.name}'.`,
+          })
+        }
         if (relationship !== 'equal' && relationship !== 'descendant') {
           continue
         }
-        if (volume.type === 'empty' && volume.versioned) {
-          if (volume.readonly) {
-            context.addIssue({
-              code: 'custom',
-              path: ['provisioning', 'files', index, 'path'],
-              message: `Provisioning path '${file.path}' targets readonly versioned volume '${volume.name}'. Provisioning files require a writable target.`,
-            })
-          }
+        if (volume.name === blueprint.recipe?.volume) {
+          context.addIssue({
+            code: 'custom',
+            path: ['provisioning', 'files', index, 'path'],
+            message: `Provisioning path '${file.path}' targets the recipe installation volume.`,
+          })
+          continue
+        }
+        if (volume.type === 'empty' && volume.versioned && !volume.readonly) {
           continue
         }
         context.addIssue({
           code: 'custom',
           path: ['provisioning', 'files', index, 'path'],
-          message: `Provisioning path '${file.path}' targets volume '${volume.name}'. Only rootfs paths and versioned empty volumes may receive provisioning files.`,
+          message: `Provisioning path '${file.path}' requires a rootfs path or writable versioned empty volume.`,
         })
       }
     })
@@ -156,17 +190,45 @@ export const CapsuleBlueprintSchema = z
     })
 
     /**
-     * A recipe installs into one writable, versioned empty volume so its result
-     * is captured by snapshots and restored by forks instead of reinstalled.
+     * Installation happens before personalization, without additional storage
+     * devices. The installation path must remain an independent workspace
+     * boundary on subsequent capsule boots.
      */
     const { recipe } = blueprint
-    if (recipe) {
-      const target = blueprint.provisioning.volumes.find(volume => volume.name === recipe.volume)
-      if (!target || target.type !== 'empty' || !target.versioned || target.readonly) {
+    if (!recipe) {
+      return
+    }
+    const target = blueprint.provisioning.volumes.find(volume => volume.name === recipe.volume)
+    if (!target || target.type !== 'empty' || !target.versioned || target.readonly) {
+      context.addIssue({
+        code: 'custom',
+        path: ['recipe', 'volume'],
+        message: `Recipe volume '${recipe.volume}' must name a writable, versioned empty volume.`,
+      })
+      return
+    }
+    if (classifyAbsolutePosixPathRelationship(target.mount_path, '/workspace') !== 'descendant') {
+      context.addIssue({
+        code: 'custom',
+        path: ['recipe', 'volume'],
+        message: 'Recipe installation volumes must be mounted beneath /workspace.',
+      })
+    }
+    for (const { volume, index } of bindMounts) {
+      if (classifyAbsolutePosixPathRelationship(volume.mount_path, target.mount_path) !== 'disjoint') {
         context.addIssue({
           code: 'custom',
-          path: ['recipe', 'volume'],
-          message: `Recipe volume '${recipe.volume}' must name a writable, versioned empty volume.`,
+          path: ['provisioning', 'volumes', index, 'mount_path'],
+          message: 'Bind mounts must not overlap the recipe installation volume.',
+        })
+      }
+    }
+    for (const key of Object.keys(blueprint.runtime.config)) {
+      if (CLOUD_INIT_CONFIG.test(key)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['runtime', 'config', key],
+          message: 'Recipe-backed Blueprints cannot depend on capsule-specific first-boot cloud-init configuration.',
         })
       }
     }

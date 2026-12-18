@@ -1,23 +1,20 @@
-import { CapsuleReadCommandName, type CapsuleCommandHandlerOptions } from '@qiln/core/server'
-import { mapWorkerCapsuleCommandError } from '../../errors'
-import type { QilnWorkerRuntime } from '../../../runtime'
+import { CapsuleReadCommandName } from '@qiln/core/server'
+import { commandOptions } from '../../errors'
+import type { ChannelHandlerDependencies } from '../../types'
 
 /**
  * Owner targets are supplied by the trusted authenticated publisher.
  * Projections remain Worker-owned and never perform live provider reads.
  */
-export function registerCapsuleReadHandlers(worker: QilnWorkerRuntime): void {
-  const options: CapsuleCommandHandlerOptions = {
-    mapError: mapWorkerCapsuleCommandError,
-  }
-  worker.channel.handle(
+export function registerCapsuleReadHandlers({ channel, capsule }: ChannelHandlerDependencies): void {
+  channel.handle(
     CapsuleReadCommandName.CAPSULE_LIST,
-    async input => await worker.capsule.read.list(input.target.id),
-    options,
+    async input => await capsule.read.list(input.target.id),
+    commandOptions,
   )
-  worker.channel.handle(
+  channel.handle(
     CapsuleReadCommandName.CAPSULE_DETAIL,
-    async input => await worker.capsule.read.detail(input.target.id, input.capsuleId),
-    options,
+    async input => await capsule.read.detail(input.target.id, input.capsuleId),
+    commandOptions,
   )
 }

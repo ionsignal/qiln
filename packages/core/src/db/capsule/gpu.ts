@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
-import { check, index, pgTable, text, timestamp, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
-import { foreign } from './foreign'
+import { check, index, pgTable, text, uniqueIndex, type PgColumn } from 'drizzle-orm/pg-core'
+import { foreign, primaryId, timestampMs } from './columns'
 
 /**
  * Host GPU assignment ledger.
@@ -15,24 +15,12 @@ export function createCapsuleGpuAssignmentsTable(capsuleIdColumn: PgColumn, oper
   return pgTable(
     'capsule_gpu_assignments',
     {
-      id: uuid('id')
-        .primaryKey()
-        .default(sql`uuidv7()`),
+      id: primaryId(),
       capsuleId: foreign.required('capsule_id', capsuleIdColumn, 'cascade'),
       operationId: foreign.required('operation_id', operationIdColumn, 'cascade'),
       pciAddress: text('pci_address').notNull(),
-      assignedAt: timestamp('assigned_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      })
-        .notNull()
-        .defaultNow(),
-      releasedAt: timestamp('released_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      }),
+      assignedAt: timestampMs('assigned_at').notNull().defaultNow(),
+      releasedAt: timestampMs('released_at'),
     },
     table => [
       index('capsule_gpu_assignments_capsule_idx').on(table.capsuleId),

@@ -4,6 +4,7 @@ import {
   GlobalErrorCode,
   toCapsuleCommandFailure,
   type CapsuleCommandFailure,
+  type CapsuleCommandHandlerOptions,
 } from '@qiln/core/server'
 import { IncusError } from '../errors'
 
@@ -49,13 +50,7 @@ function mapGlobalErrorCode(code: GlobalErrorCode): CapsuleChannelErrorCode {
 }
 
 /**
- * Maps privileged worker/runtime failures into the Capsule Channel failure
- * model.
- *
- * Command handlers should throw domain/runtime errors. The channel owns the RPC
- * envelope and validates success outputs, so business failures must travel
- * through this mapper rather than through `{ success: false }` command return
- * unions.
+ * Maps privileged worker/runtime failures into the Capsule Channel failure model.
  */
 export function mapWorkerCapsuleCommandError(error: unknown): CapsuleCommandFailure {
   if (error instanceof IncusError) {
@@ -107,4 +102,11 @@ export function mapWorkerCapsuleCommandError(error: unknown): CapsuleCommandFail
     }
   }
   return toCapsuleCommandFailure(error, 'Internal capsule branch runtime error.')
+}
+
+/**
+ * Shared registration options for every capsule command handler.
+ */
+export const commandOptions: CapsuleCommandHandlerOptions = {
+  mapError: mapWorkerCapsuleCommandError,
 }

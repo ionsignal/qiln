@@ -1,65 +1,61 @@
 import { z } from 'zod'
-import { CapsuleRootfsImagePinSchema, CapsuleVolumeSourcePinSchema } from '@qiln/core/server'
+import {
+  CapsuleBlueprintAbsolutePathSchema,
+  CapsuleRootfsImagePinSchema,
+  CapsuleVolumeIdentityComponentSchema,
+  CapsuleVolumeSourcePinSchema,
+} from '@qiln/core/server'
 import { IncusError } from '../../../errors'
 import type { ProvisioningFileTarget } from './bootstrap/targets'
 
-const NonEmptyStringSchema = z.string().trim().min(1)
-
 export const ProjectResourceMetadataSchema = z
   .object({
-    namespace: NonEmptyStringSchema,
+    namespace: CapsuleVolumeIdentityComponentSchema,
   })
   .strict()
 
-export const InstanceResourceMetadataSchema = z
-  .object({
-    namespace: NonEmptyStringSchema,
-    instanceName: NonEmptyStringSchema,
-    rootfsImagePin: CapsuleRootfsImagePinSchema,
-  })
-  .strict()
+export const InstanceResourceMetadataSchema = ProjectResourceMetadataSchema.extend({
+  instanceName: CapsuleVolumeIdentityComponentSchema,
+  rootfsImagePin: CapsuleRootfsImagePinSchema,
+}).strict()
 
-export const VolumeResourceMetadataSchema = z
-  .object({
-    namespace: NonEmptyStringSchema,
-    pool: NonEmptyStringSchema,
-    volumeName: NonEmptyStringSchema,
-    mountPath: NonEmptyStringSchema,
-    versioned: z.boolean(),
-    source: CapsuleVolumeSourcePinSchema.nullable(),
-  })
-  .strict()
+/**
+ * The resource identity always describes the capsule-owned destination.
+ *
+ * A source pin records clone provenance only. It never authorizes deletion of
+ * a shared seed, an ordinary Blueprint source, or a fork's origin snapshot.
+ * Builders have no source pin because they retain their installation volume.
+ */
+export const VolumeResourceMetadataSchema = ProjectResourceMetadataSchema.extend({
+  pool: CapsuleVolumeIdentityComponentSchema,
+  volumeName: CapsuleVolumeIdentityComponentSchema,
+  mountPath: CapsuleBlueprintAbsolutePathSchema,
+  versioned: z.boolean(),
+  source: CapsuleVolumeSourcePinSchema.nullable(),
+}).strict()
 
-export const BindMountResourceMetadataSchema = z
-  .object({
-    namespace: NonEmptyStringSchema,
-    hostPath: NonEmptyStringSchema,
-    mountPath: NonEmptyStringSchema,
-    readonly: z.boolean(),
-    shifted: z.boolean(),
-  })
-  .strict()
+export const BindMountResourceMetadataSchema = ProjectResourceMetadataSchema.extend({
+  hostPath: CapsuleBlueprintAbsolutePathSchema,
+  mountPath: CapsuleBlueprintAbsolutePathSchema,
+  readonly: z.boolean(),
+  shifted: z.boolean(),
+}).strict()
 
-export const InstanceProvisioningFileResourceMetadataSchema = z
-  .object({
-    namespace: NonEmptyStringSchema,
-    instanceName: NonEmptyStringSchema,
-    path: NonEmptyStringSchema,
-    target: z.literal('instance'),
-  })
-  .strict()
+const ProvisioningFileMetadataSchema = ProjectResourceMetadataSchema.extend({
+  instanceName: CapsuleVolumeIdentityComponentSchema,
+  path: CapsuleBlueprintAbsolutePathSchema,
+}).strict()
 
-export const VolumeProvisioningFileResourceMetadataSchema = z
-  .object({
-    namespace: NonEmptyStringSchema,
-    instanceName: NonEmptyStringSchema,
-    path: NonEmptyStringSchema,
-    target: z.literal('volume'),
-    pool: NonEmptyStringSchema,
-    volumeName: NonEmptyStringSchema,
-    internalPath: NonEmptyStringSchema,
-  })
-  .strict()
+export const InstanceProvisioningFileResourceMetadataSchema = ProvisioningFileMetadataSchema.extend({
+  target: z.literal('instance'),
+}).strict()
+
+export const VolumeProvisioningFileResourceMetadataSchema = ProvisioningFileMetadataSchema.extend({
+  target: z.literal('volume'),
+  pool: CapsuleVolumeIdentityComponentSchema,
+  volumeName: CapsuleVolumeIdentityComponentSchema,
+  internalPath: CapsuleBlueprintAbsolutePathSchema,
+}).strict()
 
 export const ProvisioningFileResourceMetadataSchema = z.discriminatedUnion('target', [
   InstanceProvisioningFileResourceMetadataSchema,
@@ -118,21 +114,10 @@ export function createProvisioningFileResourceMetadata(
   filePath: string,
   target: ProvisioningFileTarget,
 ): ProvisioningFileResourceMetadata {
-  if (target.target === 'volume') {
-    return ProvisioningFileResourceMetadataSchema.parse({
-      namespace,
-      instanceName,
-      path: filePath,
-      target: 'volume',
-      pool: target.pool,
-      volumeName: target.volumeName,
-      internalPath: target.internalPath,
-    })
-  }
   return ProvisioningFileResourceMetadataSchema.parse({
     namespace,
     instanceName,
     path: filePath,
-    target: 'instance',
+    ...target,
   })
 }

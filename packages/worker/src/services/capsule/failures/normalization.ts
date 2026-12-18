@@ -1,9 +1,6 @@
 import { CapsuleChannelError, GlobalError, isRecord } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
-
-type JsonPrimitive = string | number | boolean | null
-type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue }
-type JsonObject = { [key: string]: JsonValue }
+import { isJsonObject, isPlainObject, type JsonObject, type JsonValue } from '../persistence/json'
 
 export interface FailureNormalizationOptions {
   maxDepth?: number
@@ -11,15 +8,6 @@ export interface FailureNormalizationOptions {
 }
 
 const DEFAULT_MAX_FAILURE_DETAIL_DEPTH = 8
-
-function isJsonObject(value: JsonValue): value is JsonObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isPlainObject(value: object): boolean {
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-}
 
 function objectTypeName(value: object): string {
   const constructorValue = (value as { constructor?: unknown }).constructor

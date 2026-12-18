@@ -1,6 +1,5 @@
 import { and, eq } from 'drizzle-orm'
 import {
-  CapsuleOperationStatus,
   CapsuleOperationType,
   digestCanonicalJsonValue,
   type CapsulePersistence,
@@ -11,6 +10,7 @@ import { IncusError } from '../../../../../errors'
 import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../../../failures'
 import { lockOperation } from '../../../locks'
 import { toJsonObject } from '../../../persistence/json'
+import { assertOperationLedger } from '../../shared'
 import type { CapsuleCreateResourceInput } from './types'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
@@ -176,34 +176,24 @@ export class CapsuleCreateResourceStore<
   }
 
   private async lockCreate(tx: CapsuleTransaction<TDatabase>, input: CapsuleCreateResourceInput): Promise<void> {
+    const message = 'Resource transition requires a fenced running create and its provisioning capsule.'
     const { operation, capsule } = await lockOperation<TDatabase>(
       tx,
       this.persistence.tables,
       input.operationId,
       CapsuleOperationType.CREATE,
     )
+    assertOperationLedger(operation, { status: 'running', intent: 'recorded' }, message)
     if (
       operation.ownerId !== input.ownerId ||
       operation.capsuleId !== input.capsuleId ||
-      operation.status !== CapsuleOperationStatus.RUNNING ||
-      operation.executionStartedAt === null ||
-      operation.providerMutationStartedAt === null ||
-      operation.completedAt !== null ||
-      operation.failedAt !== null ||
-      operation.failureCode !== null ||
-      operation.failureMessage !== null ||
-      operation.failureDetails !== null ||
       capsule.lifecycleStatus !== 'provisioning' ||
       capsule.resourceInventoryDigest === null
     ) {
-      throw new IncusError(
-        'Resource transition requires a fenced running create and its provisioning capsule.',
-        'CONFLICT',
-        {
-          operationId: input.operationId,
-          capsuleId: input.capsuleId,
-        },
-      )
+      throw new IncusError(message, 'CONFLICT', {
+        operationId: input.operationId,
+        capsuleId: input.capsuleId,
+      })
     }
   }
 

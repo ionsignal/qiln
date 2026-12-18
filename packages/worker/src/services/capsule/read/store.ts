@@ -1,5 +1,10 @@
 import { and, asc, eq, inArray } from 'drizzle-orm'
-import type { CapsulePersistence, CapsuleTables, CapsuleTransaction } from '@qiln/core/server'
+import {
+  CapsuleOperationNonterminalStatusValues,
+  type CapsulePersistence,
+  type CapsuleTables,
+  type CapsuleTransaction,
+} from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError } from '../../../errors'
 import type { CapsuleReadScope, CapsuleRow, OperationRow, PreviewRow } from './types'
@@ -57,7 +62,7 @@ export class CapsuleReadStore<
     return await tx
       .select()
       .from(operations)
-      .where(and(inArray(operations.capsuleId, capsuleIds), inArray(operations.status, ['accepted', 'running'])))
+      .where(and(inArray(operations.capsuleId, capsuleIds), inArray(operations.status, CapsuleOperationNonterminalStatusValues)))
       .orderBy(asc(operations.acceptedAt), asc(operations.id))
   }
 

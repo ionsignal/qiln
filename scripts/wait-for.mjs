@@ -45,7 +45,6 @@ async function checkFiles() {
       targetPaths.forEach(p => console.error(`  - ${p}`))
       process.exit(1)
     }
-    // Yield the event loop to allow parallel compilers (tsc/vite) to do their work
     await setTimeout(INTERVAL_MS)
   }
 }

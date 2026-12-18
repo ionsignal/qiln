@@ -12,8 +12,7 @@ import { logger } from '@server/utils/logger'
 import type { FastifyRequest, FastifyReply } from 'fastify'
 import type { EnvironmentConfig } from '@/types'
 
-// Caddy is the only public listener. The tRPC context trusts forwarded client
-// addresses solely from a loopback peer, so Web must never bind elsewhere.
+// caddy is the only public listener.
 const loopbackHost = '127.0.0.1'
 
 interface DevelopmentTransport {
@@ -21,45 +20,51 @@ interface DevelopmentTransport {
 }
 
 async function createFastifyServer(config: EnvironmentConfig) {
+  // fastify
   const server = fastify({
     loggerInstance: logger,
     disableRequestLogging: true,
   })
+  // add fastify hooks
   const upgrades = new UpgradeRouter(server.server, config.dev)
   server.decorate('config', config)
   server.decorate('upgrades', upgrades)
-
+  // register and setup
   let development: DevelopmentTransport | undefined
   server.addHook('preClose', async () => {
     upgrades.stop()
     await development?.close()
   })
-
-  const distPath = path.resolve(config.path, 'dist/server')
-  await server.register(autoload, {
-    forceESM: true,
-    dir: path.join(distPath, 'plugins'),
-    options: {},
-  })
-  await server.register(autoload, {
-    forceESM: true,
-    dir: path.join(distPath, 'routes'),
-    options: {},
-  })
-  if (!server.config.dev) {
-    await server.register(serve, {
-      prefix: '/',
-      wildcard: false,
-      decorateReply: false,
-      root: path.join(config.path, 'dist/client'),
+  try {
+    const distPath = path.resolve(config.path, 'dist/server')
+    await server.register(autoload, {
+      forceESM: true,
+      dir: path.join(distPath, 'plugins'),
+      options: {},
     })
-  } else {
-    const { ViteTransport } = await import('@server/websocket/vite')
-    const transport = new ViteTransport(config.development.publicOrigin)
-    development = transport
-    upgrades.setHmr(() => transport.target())
-    const middleware = await transport.open(config.path)
-    await server.use(middleware)
+    await server.register(autoload, {
+      forceESM: true,
+      dir: path.join(distPath, 'routes'),
+      options: {},
+    })
+    if (!config.dev) {
+      await server.register(serve, {
+        prefix: '/',
+        wildcard: false,
+        decorateReply: false,
+        root: path.join(config.path, 'dist/client'),
+      })
+    } else {
+      const { ViteTransport } = await import('@server/websocket/vite')
+      const transport = new ViteTransport(config.development.publicOrigin)
+      development = transport
+      upgrades.setHmr(() => transport.target())
+      const middleware = await transport.open(config.path)
+      await server.use(middleware)
+    }
+  } catch (error: unknown) {
+    await server.close().catch(() => undefined)
+    throw error
   }
 
   server.get('*', async (request: FastifyRequest, reply: FastifyReply) => {
@@ -105,7 +110,6 @@ async function createFastifyServer(config: EnvironmentConfig) {
   }
 
   async function stop() {
-    upgrades.stop()
     await server.close()
   }
 

@@ -1,10 +1,10 @@
 import { CapsuleResourceStatus, type CapsuleTables } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
-import { readPins, readPlacement, readVolumeSources } from '../../../pins'
 import { assertCapsuleResourceInventoryMatches } from '../../../resource/inventory'
 import { createResourceInventoryEntries } from '../resource/plan'
 import type { ProjectService } from '../../../../project'
 import type { CapsuleCreateResourcePlanner } from '../resource/plan'
+import type { CapsuleCreateExecutionInput } from '../types'
 
 type CapsuleRow = CapsuleTables['capsules']['$inferSelect']
 type ResourceRow = CapsuleTables['capsuleResources']['$inferSelect']
@@ -16,8 +16,8 @@ export interface CapsuleCreateInventoryInspection {
 }
 
 /**
- * Reconstructs and validates create inventory from the capsule's immutable
- * create input.
+ * Reconstructs and validates create inventory from immutable creation evidence,
+ * including the exact published source selected by a seed consumer.
  *
  * The recorded digest is evidence to verify, never a value to replace when
  * current planning rules no longer reproduce historical identities.
@@ -28,23 +28,23 @@ export class CapsuleCreateInventoryPolicy {
     private readonly projects: ProjectService,
   ) {}
 
-  public plan(capsule: CapsuleRow) {
-    const pins = readPins(capsule)
+  public plan(input: CapsuleCreateExecutionInput) {
     return this.planner.plan({
-      namespace: this.projects.getNamespace(capsule.ownerId),
-      capsuleId: capsule.id,
-      name: capsule.name,
-      cpu: capsule.cpu,
-      memory: capsule.memory,
-      blueprintPin: pins.blueprint,
-      rootfsImagePin: pins.rootfsImagePin,
-      placement: readPlacement(capsule),
-      volumeSources: readVolumeSources(capsule),
+      namespace: this.projects.getNamespace(input.ownerId),
+      capsuleId: input.capsuleId,
+      name: input.name,
+      cpu: input.cpu,
+      memory: input.memory,
+      blueprintPin: input.blueprintPin,
+      rootfsImagePin: input.rootfsImagePin,
+      placement: input.placementPin,
+      volumeSources: input.volumeSources,
+      seed: input.seed,
     })
   }
 
   public inspect(
-    operationId: string,
+    input: CapsuleCreateExecutionInput,
     capsule: CapsuleRow,
     resources: readonly ResourceRow[],
   ): CapsuleCreateInventoryInspection {
@@ -62,7 +62,7 @@ export class CapsuleCreateInventoryPolicy {
       try {
         assertCapsuleResourceInventoryMatches(
           capsule.resourceInventoryDigest,
-          createResourceInventoryEntries(this.plan(capsule)),
+          createResourceInventoryEntries(this.plan(input)),
         )
         assertCapsuleResourceInventoryMatches(
           capsule.resourceInventoryDigest,
@@ -83,8 +83,8 @@ export class CapsuleCreateInventoryPolicy {
       if (
         resource.ownerId !== capsule.ownerId ||
         resource.capsuleId !== capsule.id ||
-        resource.createdByOperationId !== operationId ||
-        resource.lastOperationId !== operationId ||
+        resource.createdByOperationId !== input.operationId ||
+        resource.lastOperationId !== input.operationId ||
         resource.provider !== 'incus'
       ) {
         contradictions.push(`resource_attribution_mismatch:${resource.id}`)
@@ -111,15 +111,15 @@ export class CapsuleCreateInventoryPolicy {
   }
 
   public assertComplete(
-    operationId: string,
+    input: CapsuleCreateExecutionInput,
     capsule: CapsuleRow,
     resources: readonly ResourceRow[],
     requireUntouched = false,
   ): void {
-    const inspection = this.inspect(operationId, capsule, resources)
+    const inspection = this.inspect(input, capsule, resources)
     if (inspection.kind !== 'complete' || (requireUntouched && !inspection.untouched)) {
       throw new IncusError('Capsule create inventory does not satisfy its required durable evidence.', 'CONFLICT', {
-        operationId,
+        operationId: input.operationId,
         capsuleId: capsule.id,
         inventoryState: inspection.kind,
         untouched: inspection.untouched,

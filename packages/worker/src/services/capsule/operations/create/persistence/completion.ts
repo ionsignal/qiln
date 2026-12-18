@@ -9,18 +9,19 @@ import {
 } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
 import { lockOperation, lockResources } from '../../../locks'
-import { toCreateTerminalResult } from './result'
+import { assertOperationLedger, toOperationOutcome, type CapsuleOperationOutcome } from '../../shared'
+import type { CapsuleCreateEvidence } from './evidence'
 import type { CapsuleCreateInventoryPolicy } from '../policy/inventory'
-import type { CapsuleCreateTerminalResult } from '../types'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
 /**
  * Commits successful capsule creation only after locked PostgreSQL evidence
  * proves the exact deterministic resource plan reached its expected terminal
- * accounting states, and any accepted recipe was confirmed installed.
+ * accounting states and the accepted creation path is complete.
  *
- * This boundary performs no live Incus discovery. Provider state that cannot be
- * proven from the durable ledger must be classified cleanup-required instead.
+ * Recipe-backed creation additionally requires committed publication and
+ * confirmed capsule-specific personalization. Forks use committed restoration
+ * evidence instead.
  */
 export class CapsuleCreateCompletion<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -29,10 +30,11 @@ export class CapsuleCreateCompletion<
   constructor(
     private readonly persistence: CapsulePersistence<TDatabase, TTables>,
     private readonly inventory: CapsuleCreateInventoryPolicy,
+    private readonly evidence: CapsuleCreateEvidence<TDatabase, TTables>,
   ) {}
 
-  public async complete(operationId: string): Promise<CapsuleCreateTerminalResult> {
-    const { capsuleOperations, capsules, capsuleRecipeInstalls } = this.persistence.tables
+  public async complete(operationId: string): Promise<CapsuleOperationOutcome> {
+    const { capsuleOperations, capsules } = this.persistence.tables
     return await this.persistence.db.transaction(async tx => {
       const { operation, capsule } = await lockOperation<TDatabase>(
         tx,
@@ -40,22 +42,11 @@ export class CapsuleCreateCompletion<
         operationId,
         CapsuleOperationType.CREATE,
       )
-      if (
-        operation.status !== CapsuleOperationStatus.RUNNING ||
-        operation.executionStartedAt === null ||
-        operation.providerMutationStartedAt === null ||
-        operation.completedAt !== null ||
-        operation.failedAt !== null ||
-        operation.failureCode !== null ||
-        operation.failureMessage !== null ||
-        operation.failureDetails !== null
-      ) {
-        throw new IncusError('Capsule create operation is not eligible for successful completion.', 'CONFLICT', {
-          operationId,
-          operationStatus: operation.status,
-          hasProviderIntent: operation.providerMutationStartedAt !== null,
-        })
-      }
+      assertOperationLedger(
+        operation,
+        { status: CapsuleOperationStatus.RUNNING, intent: 'recorded' },
+        'Capsule create operation is not eligible for successful completion.',
+      )
       if (capsule.lifecycleStatus !== 'provisioning') {
         throw new IncusError('Capsule is not eligible for create completion.', 'CONFLICT', {
           operationId,
@@ -63,8 +54,9 @@ export class CapsuleCreateCompletion<
           lifecycleStatus: capsule.lifecycleStatus,
         })
       }
+      const input = await this.evidence.read(tx, operation, capsule, 'complete')
       const resources = await lockResources<TDatabase>(tx, this.persistence.tables, capsule.id)
-      this.inventory.assertComplete(operation.id, capsule, resources)
+      this.inventory.assertComplete(input, capsule, resources)
       for (const resource of resources) {
         const expectedStatus =
           resource.resourceType === CapsuleResourceType.INCUS_PROJECT ||
@@ -85,16 +77,6 @@ export class CapsuleCreateCompletion<
             actualStatus: resource.status,
           })
         }
-      }
-      const [install] = await tx
-        .select({ installedAt: capsuleRecipeInstalls.installedAt })
-        .from(capsuleRecipeInstalls)
-        .where(eq(capsuleRecipeInstalls.operationId, operation.id))
-        .limit(1)
-      if (install && install.installedAt === null) {
-        throw new IncusError('Capsule create recipe installation has not been confirmed.', 'CONFLICT', {
-          operationId,
-        })
       }
       const now = new Date()
       const [completedOperation] = await tx
@@ -133,7 +115,7 @@ export class CapsuleCreateCompletion<
           operationId,
         })
       }
-      return toCreateTerminalResult(completedOperation, activeCapsule)
+      return toOperationOutcome(completedOperation, activeCapsule)
     })
   }
 }

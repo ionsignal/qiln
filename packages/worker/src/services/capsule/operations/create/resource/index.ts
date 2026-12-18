@@ -1,5 +1,6 @@
 export * from './types'
 export * from './plan'
+export * from './installation'
 export * from './store'
 export * from './compensate'
 export * from './provision'

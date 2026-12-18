@@ -1,6 +1,6 @@
-import { CapsuleRuntimeCommandName, type CapsuleCommandHandlerOptions, type CapsuleStart } from '@qiln/core/server'
-import { mapWorkerCapsuleCommandError } from '../../errors'
-import type { QilnWorkerRuntime } from '../../../runtime'
+import { CapsuleRuntimeCommandName, type CapsuleStart } from '@qiln/core/server'
+import { commandOptions } from '../../errors'
+import type { ChannelHandlerDependencies } from '../../types'
 
 function toSubmission({ target, actor, capsuleId, idempotencyKey }: CapsuleStart) {
   return {
@@ -18,18 +18,15 @@ function toSubmission({ target, actor, capsuleId, idempotencyKey }: CapsuleStart
  * SSH, or preview coordination. Actor provenance and idempotency keys pass
  * through unchanged from the validated command.
  */
-export function registerCapsuleRuntimeHandlers(worker: QilnWorkerRuntime): void {
-  const options: CapsuleCommandHandlerOptions = {
-    mapError: mapWorkerCapsuleCommandError,
-  }
-  worker.channel.handle(
+export function registerCapsuleRuntimeHandlers({ channel, capsule }: ChannelHandlerDependencies): void {
+  channel.handle(
     CapsuleRuntimeCommandName.CAPSULE_START,
-    async input => await worker.capsule.start.submit(toSubmission(input)),
-    options,
+    async input => await capsule.start.submit(toSubmission(input)),
+    commandOptions,
   )
-  worker.channel.handle(
+  channel.handle(
     CapsuleRuntimeCommandName.CAPSULE_STOP,
-    async input => await worker.capsule.stop.submit(toSubmission(input)),
-    options,
+    async input => await capsule.stop.submit(toSubmission(input)),
+    commandOptions,
   )
 }

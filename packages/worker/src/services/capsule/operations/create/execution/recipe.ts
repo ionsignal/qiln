@@ -1,61 +1,190 @@
 import { IncusError } from '../../../../../errors'
-import type { SeedRecipeFiles } from '@qiln/core/server'
-import type { IncusClient } from '../../../../../incus/client'
-import type { CapsuleCreateRecipe } from '../types'
+import { isObservedTerminalProviderFailure } from '../../../../../incus/client/transport/response'
+import type { SeedInstallationPolicy, SeedRecipeFiles } from '@qiln/core/server'
+import type { IncusClient, IncusExecResult } from '../../../../../incus/client'
+import type { SeedInstallation } from '../../../../seed'
+import type { CapsuleCreateInstanceResource } from '../resource/types'
 import type { CapsuleCreateExecutionState } from './state'
 
 type ProjectClients = ReturnType<IncusClient['project']>
+type InstallationPhase = 'start' | 'verify_start' | 'readiness' | 'install' | 'shutdown'
+
+interface InstallationFailure {
+  error: unknown
+  phase: InstallationPhase
+}
+
+interface BootOutcome {
+  result?: IncusExecResult
+  failure?: InstallationFailure
+}
 
 const STAGING_PARENT = '/var/lib/qiln'
 const STAGING_DIRECTORY = '/var/lib/qiln/recipe'
-const GUEST_ID = 1000
-const GUEST_HOME = '/home/qiln'
-const GUEST_PATH = '/usr/local/bin:/usr/bin:/bin'
 const READINESS_TIMEOUT_MS = 10 * 60_000
 const SHUTDOWN_TIMEOUT_SECONDS = 90
-// cloud-init exits 2 when initialization finished with recoverable warnings.
 const READY_EXIT_CODES = [0, 2] as const
+
+class GuestExitError extends IncusError {
+  constructor(step: string, result: IncusExecResult) {
+    super(`Capsule ${step} failed with exit code ${result.exitCode}.`, 'API_ERROR', {
+      step,
+      operationId: result.operationId,
+      exitCode: result.exitCode,
+      terminalProviderStateObserved: true,
+      uncertainProviderOutcome: false,
+    })
+  }
+}
 
 export interface CapsuleCreateRecipeInstallInput {
   namespace: string
-  instanceName: string
-  recipe: CapsuleCreateRecipe
+  instance: CapsuleCreateInstanceResource
+  installation: SeedInstallation
 }
 
 /**
- * Installs one accepted seed recipe into a provisioning capsule.
+ * Keep installation diagnostics useful without persisting arbitrary provider
+ * messages, command arguments, recipe contents or environment values.
+ */
+function installationFailure(error: unknown, phase: InstallationPhase): IncusError {
+  if (error instanceof GuestExitError) {
+    return error
+  }
+  return new IncusError(`Seed installation failed during '${phase}'.`, 'TRANSPORT_ERROR', {
+    phase,
+    providerCode: error instanceof IncusError ? error.code : 'UNKNOWN',
+    uncertainProviderOutcome: true,
+    terminalProviderStateObserved: false,
+  })
+}
+
+/**
+ * Installs one accepted recipe into a minimal provisioning capsule.
  *
- * The capsule boots once while its lifecycle remains `provisioning`, without a
- * GPU. The recipe is staged on the rebuildable rootfs, outside every managed
- * volume, and runs as the unprivileged runtime account. Application services
- * must gate themselves on recipe output, so they stay down until the next
- * normal start.
+ * Only the application volume is attached. The instance has no inherited
+ * profiles, Blueprint configuration, personalized files, shared directories
+ * or accelerator devices.
  *
- * Runtime uncertainty persists until the capsule is positively observed
- * stopped. Only then may an installation failure enter compensation.
+ * Runtime uncertainty persists unless the capsule is positively observed
+ * stopped after a known outcome. An unsettled guest command cannot be made
+ * safe merely by observing the capsule stopped later.
  */
 export class CapsuleCreateRecipeInstaller {
   constructor(private readonly incus: IncusClient) {}
 
-  public async install(input: CapsuleCreateRecipeInstallInput, state: CapsuleCreateExecutionState): Promise<void> {
-    const { bundle, directory } = input.recipe
-    const { manifest } = bundle
+  public async install(
+    input: CapsuleCreateRecipeInstallInput,
+    state: CapsuleCreateExecutionState,
+  ): Promise<string> {
+    const { instance, installation } = input
+    const { build, bundle } = installation
     const project = this.incus.project(input.namespace)
-    await this.stage(project, input.instanceName, bundle.files)
-    state.runtimeUncertain = true
-    let failure: unknown
+    const { instanceName } = instance
     try {
-      await project.instances.start(input.instanceName)
-      await this.exec(project, input.instanceName, 'cloud-init readiness', {
-        command: ['cloud-init', 'status', '--wait'],
+      await project.instances.verifyOffline(instanceName, {
+        config: instance.config,
+        devices: instance.devices,
+      })
+      await this.incus.images.verify(instance.rootfsImagePin, build.identity.architecture)
+      await this.stage(project, instanceName, bundle.files)
+    } catch (error: unknown) {
+      if (!isObservedTerminalProviderFailure(error)) {
+        state.providerOwnershipUncertain = true
+      }
+      throw error
+    }
+    state.runtimeUncertain = true
+    const { result, failure } = await this.boot(project, instanceName, installation)
+    let alreadyStopped: boolean
+    try {
+      alreadyStopped = await this.stop(project, instanceName)
+    } catch (error: unknown) {
+      throw new IncusError('Recipe provisioning did not establish safe shutdown.', 'TRANSPORT_ERROR', {
+        buildId: build.id,
+        phase: 'shutdown',
+        failedPhase: failure?.phase ?? null,
+        installationOperationId: result?.operationId ?? null,
+        installationExitCode: failure?.error instanceof GuestExitError ? failure.error.details : null,
+        shutdownCode: error instanceof IncusError ? error.code : 'UNKNOWN',
+        uncertainProviderOutcome: true,
+        terminalProviderStateObserved: false,
+      })
+    }
+    if (failure) {
+      const rejectedStart =
+        failure.phase === 'start' && alreadyStopped && isObservedTerminalProviderFailure(failure.error)
+      state.runtimeUncertain = !rejectedStart && !(failure.error instanceof GuestExitError)
+      throw installationFailure(failure.error, failure.phase)
+    }
+    if (!result) {
+      throw new IncusError('Seed installation did not produce confirmed execution evidence.', 'CONFLICT')
+    }
+    await project.instances.verifyOffline(instanceName, {
+      config: instance.config,
+      devices: instance.devices,
+    })
+    state.runtimeUncertain = false
+    return result.operationId
+  }
+
+  /**
+   * The installation instance remains stopped throughout personalization.
+   * A failed conditional update or readback must not authorize compensation
+   * against an instance whose configuration can no longer be proven.
+   */
+  public async personalize(
+    namespace: string,
+    initial: CapsuleCreateInstanceResource,
+    desired: CapsuleCreateInstanceResource,
+    state: CapsuleCreateExecutionState,
+  ): Promise<void> {
+    if (initial.instanceName !== desired.instanceName) {
+      throw new IncusError('Personalization cannot replace the installation instance.', 'CONFLICT')
+    }
+    try {
+      await this.incus.project(namespace).instances.configureOffline(
+        initial.instanceName,
+        { config: initial.config, devices: initial.devices },
+        { config: desired.config, devices: desired.devices },
+      )
+    } catch (error: unknown) {
+      state.providerOwnershipUncertain = true
+      throw error
+    }
+  }
+
+  /**
+   * Boots the installation capsule and runs the reviewed recipe, recording the
+   * phase reached so a failure can be classified after shutdown.
+   */
+  private async boot(
+    project: ProjectClients,
+    instanceName: string,
+    { build, bundle }: SeedInstallation,
+  ): Promise<BootOutcome> {
+    const { manifest } = bundle
+    const policy = build.identity.installation
+    let phase: InstallationPhase = 'start'
+    try {
+      await project.instances.start(instanceName)
+      phase = 'verify_start'
+      const { data } = await project.instances.state(instanceName)
+      if (data.status !== 'Running') {
+        throw new IncusError('Recipe boot did not produce a running capsule.', 'CONFLICT')
+      }
+      phase = 'readiness'
+      await this.exec(project, instanceName, policy, 'cloud-init readiness', {
+        command: ['/usr/bin/cloud-init', 'status', '--wait'],
         timeoutMs: READINESS_TIMEOUT_MS,
         accepted: READY_EXIT_CODES,
       })
-      await this.exec(project, input.instanceName, `seed recipe '${manifest.name}' installation`, {
+      phase = 'install'
+      const result = await this.exec(project, instanceName, policy, 'seed recipe installation', {
         command: ['/bin/bash', `${STAGING_DIRECTORY}/install.sh`],
         environment: {
           QILN_RECIPE_DIR: STAGING_DIRECTORY,
-          QILN_APP_DIR: directory,
+          QILN_APP_DIR: build.identity.mountPath,
           QILN_SOURCE_REPOSITORY: manifest.source.repository,
           QILN_SOURCE_COMMIT: manifest.source.commit,
           QILN_UV_VERSION: manifest.uv.version,
@@ -63,13 +192,9 @@ export class CapsuleCreateRecipeInstaller {
         },
         timeoutMs: manifest.timeout_seconds * 1000,
       })
+      return { result }
     } catch (error: unknown) {
-      failure = error
-    }
-    await this.stop(project, input.instanceName)
-    state.runtimeUncertain = false
-    if (failure !== undefined) {
-      throw failure
+      return { failure: { error, phase } }
     }
   }
 
@@ -89,12 +214,13 @@ export class CapsuleCreateRecipeInstaller {
   }
 
   /**
-   * Diagnostics name the step and exit status only, never arguments or
-   * environment values.
+   * Incus merges instance environment variables with exec's environment.
+   * Explicitly clear that inherited environment before running reviewed code.
    */
   private async exec(
     project: ProjectClients,
     instanceName: string,
+    policy: SeedInstallationPolicy,
     step: string,
     options: {
       command: string[]
@@ -102,32 +228,52 @@ export class CapsuleCreateRecipeInstaller {
       timeoutMs: number
       accepted?: readonly number[]
     },
-  ): Promise<void> {
-    const { operationId, exitCode } = await project.instances.exec(instanceName, {
-      command: options.command,
-      user: GUEST_ID,
-      group: GUEST_ID,
-      cwd: GUEST_HOME,
-      environment: { HOME: GUEST_HOME, PATH: GUEST_PATH, ...options.environment },
+  ): Promise<IncusExecResult> {
+    const environment = {
+      HOME: policy.home,
+      PATH: policy.path,
+      LANG: 'C.UTF-8',
+      ...options.environment,
+    }
+    const result = await project.instances.exec(instanceName, {
+      command: [
+        '/usr/bin/env',
+        '-i',
+        ...Object.entries(environment).map(([key, value]) => `${key}=${value}`),
+        ...options.command,
+      ],
+      user: policy.user,
+      group: policy.group,
+      cwd: policy.home,
+      environment: {},
       timeoutMs: options.timeoutMs,
     })
-    if (!(options.accepted ?? [0]).includes(exitCode)) {
-      throw new IncusError(`Capsule ${step} failed.`, 'API_ERROR', { instanceName, step, operationId, exitCode })
+    if (!(options.accepted ?? [0]).includes(result.exitCode)) {
+      throw new GuestExitError(step, result)
     }
+    return result
   }
 
-  private async stop(project: ProjectClients, instanceName: string): Promise<void> {
-    if (await this.stopped(project, instanceName)) {
-      return
+  /**
+   * A rejected start is safe only if the guest was already stopped. Shutting
+   * down a running guest cannot reconcile a contradictory start result.
+   */
+  private async stop(project: ProjectClients, instanceName: string): Promise<boolean> {
+    const { data } = await project.instances.state(instanceName)
+    if (data.status === 'Stopped') {
+      return true
+    }
+    if (data.status !== 'Running') {
+      throw new IncusError('Recipe shutdown encountered an unsupported runtime state.', 'CONFLICT', {
+        instanceName,
+        providerStatus: data.status,
+      })
     }
     await project.instances.shutdown(instanceName, SHUTDOWN_TIMEOUT_SECONDS)
-    if (!(await this.stopped(project, instanceName))) {
+    const stopped = await project.instances.state(instanceName)
+    if (stopped.data.status !== 'Stopped') {
       throw new IncusError('Capsule did not stop after recipe installation.', 'CONFLICT', { instanceName })
     }
-  }
-
-  private async stopped(project: ProjectClients, instanceName: string): Promise<boolean> {
-    const { data } = await project.instances.state(instanceName)
-    return data.status === 'Stopped'
+    return false
   }
 }

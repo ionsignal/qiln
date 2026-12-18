@@ -1,17 +1,6 @@
 import { sql } from 'drizzle-orm'
-import {
-  check,
-  index,
-  jsonb,
-  pgEnum,
-  pgTable,
-  text,
-  timestamp,
-  uniqueIndex,
-  uuid,
-  type PgColumn,
-} from 'drizzle-orm/pg-core'
-import { foreign } from '../foreign'
+import { check, index, jsonb, pgEnum, pgTable, text, uniqueIndex, type PgColumn } from 'drizzle-orm/pg-core'
+import { foreign, primaryId, timestamps } from '../columns'
 import { capsuleSnapshotResourceKindEnum, capsuleSnapshotResourceProviderEnum } from '../snapshot/resource'
 import { CapsuleSnapshotCreateResourceStatusValues, type CapsuleBlueprintIdentifier } from '../../../schemas'
 
@@ -35,9 +24,7 @@ export function createCapsuleSnapshotCreateResourcesTable(
   return pgTable(
     'capsule_snapshot_create_resources',
     {
-      id: uuid('id')
-        .primaryKey()
-        .default(sql`uuidv7()`),
+      id: primaryId(),
       operationId: foreign.required('operation_id', operationIdColumn, 'restrict'),
       sourceResourceId: foreign.required('source_resource_id', sourceResourceIdColumn, 'restrict'),
       provider: capsuleSnapshotResourceProviderEnum('provider').notNull(),
@@ -51,20 +38,7 @@ export function createCapsuleSnapshotCreateResourcesTable(
       failureCode: text('failure_code'),
       failureMessage: text('failure_message'),
       failureDetails: jsonb('failure_details').$type<Record<string, unknown>>(),
-      createdAt: timestamp('created_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      })
-        .notNull()
-        .defaultNow(),
-      updatedAt: timestamp('updated_at', {
-        withTimezone: true,
-        mode: 'date',
-        precision: 3,
-      })
-        .notNull()
-        .defaultNow(),
+      ...timestamps(),
     },
     table => [
       index('capsule_snap_create_resources_operation_idx').on(table.operationId),

@@ -78,6 +78,16 @@ export function defineCapsuleRelations(helpers: CapsuleRelationHelpers) {
         to: helpers.capsuleDestroyOperations.operationId,
         optional: true,
       }),
+      seedBinding: helpers.one.capsuleSeedBindings({
+        from: helpers.capsuleOperations.id,
+        to: helpers.capsuleSeedBindings.operationId,
+        optional: true,
+      }),
+      seedBuild: helpers.one.seedBuilds({
+        from: helpers.capsuleOperations.id,
+        to: helpers.seedBuilds.builderOperationId,
+        optional: true,
+      }),
       createdSnapshot: helpers.one.capsuleSnapshots({
         from: helpers.capsuleOperations.id,
         to: helpers.capsuleSnapshots.createdByOperationId,
@@ -102,6 +112,29 @@ export function defineCapsuleRelations(helpers: CapsuleRelationHelpers) {
       resourcesLastTouched: helpers.many.capsuleResources({
         from: helpers.capsuleOperations.id,
         to: helpers.capsuleResources.lastOperationId,
+      }),
+    },
+    seedBuilds: {
+      builderOperation: helpers.one.capsuleOperations({
+        from: helpers.seedBuilds.builderOperationId,
+        to: helpers.capsuleOperations.id,
+        optional: false,
+      }),
+      bindings: helpers.many.capsuleSeedBindings({
+        from: helpers.seedBuilds.id,
+        to: helpers.capsuleSeedBindings.buildId,
+      }),
+    },
+    capsuleSeedBindings: {
+      operation: helpers.one.capsuleOperations({
+        from: helpers.capsuleSeedBindings.operationId,
+        to: helpers.capsuleOperations.id,
+        optional: false,
+      }),
+      build: helpers.one.seedBuilds({
+        from: helpers.capsuleSeedBindings.buildId,
+        to: helpers.seedBuilds.id,
+        optional: false,
       }),
     },
     capsuleDestroyOperations: {

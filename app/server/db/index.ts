@@ -1,19 +1,12 @@
 import postgres from 'postgres'
-import { capsuleTables } from '../../db/capsule'
+import { capsuleTables } from '@/db/capsule'
 import { relations } from '@server/db/relations'
 import { QueryLogger } from '@server/db/log'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import type { CapsulePersistence } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
-/**
- * Host database type containing host-owned and composed package relations.
- */
 export type Database = PostgresJsDatabase<typeof relations>
-
-/**
- * Package persistence dependency backed by the host's final composed schema.
- */
 export type Persistence = CapsulePersistence<Database, typeof capsuleTables>
 
 export interface DatabaseOptions {

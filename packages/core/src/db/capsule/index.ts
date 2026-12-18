@@ -4,8 +4,9 @@ export * from './operation'
 export * from './snapshot'
 export * from './preview'
 export * from './gpu'
+export * from './seed'
 
-export { createCapsuleSchema } from './schema'
+export { capsuleEnums, createCapsuleSchema } from './schema'
 export { defineCapsuleRelations } from './relations'
 
 export type { CapsuleTables } from './schema'

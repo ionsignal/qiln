@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 import {
-  CapsuleOperationStatus,
+  CapsuleOperationNonterminalStatusValues,
   digestCapsuleRouteConfiguration,
   verifyCapsuleRouteApplicationPin,
   type CapsulePersistence,
@@ -39,7 +39,6 @@ type PreviewUpdate = Partial<
   >
 >
 
-const NONTERMINAL_OPERATION_STATUSES = [CapsuleOperationStatus.ACCEPTED, CapsuleOperationStatus.RUNNING] as const
 const LIVE: readonly PreviewStatus[] = ['verifying', 'active', 'degraded']
 const APPLYABLE: readonly PreviewStatus[] = ['inactive', ...LIVE]
 const INACTIVATABLE: readonly PreviewStatus[] = ['inactive', 'applying', 'removing', ...LIVE]
@@ -144,7 +143,7 @@ export class PreviewRepository<
       db
         .select({ capsuleId: capsuleOperations.capsuleId })
         .from(capsuleOperations)
-        .where(inArray(capsuleOperations.status, NONTERMINAL_OPERATION_STATUSES)),
+        .where(inArray(capsuleOperations.status, CapsuleOperationNonterminalStatusValues)),
     ])
     const blocked = new Set(operations.map(operation => operation.capsuleId))
     return rows.map(row => ({ ...row, operationBlocked: blocked.has(row.id) }))
@@ -449,7 +448,7 @@ export class PreviewRepository<
     const [operation] = await tx
       .select({ id: operations.id })
       .from(operations)
-      .where(and(eq(operations.capsuleId, capsule.id), inArray(operations.status, NONTERMINAL_OPERATION_STATUSES)))
+      .where(and(eq(operations.capsuleId, capsule.id), inArray(operations.status, CapsuleOperationNonterminalStatusValues)))
       .limit(1)
     if (operation) {
       return 'operation_blocked'

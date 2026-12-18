@@ -2,15 +2,16 @@ import fp from 'fastify-plugin'
 import { enginePlugin } from '@qiln/engine/server'
 
 export default fp(
-  async fastify => {
-    await fastify.register(enginePlugin, {
-      persistence: fastify.persistence,
-      config: fastify.config,
+  async server => {
+    const { persistence, config } = server
+    await server.register(enginePlugin, {
+      persistence,
+      config: { nats: config.nats },
     })
-    fastify.log.info('[Engine] QilnEngine module registered.')
+    server.log.info('[Engine] Capsule integration initialized.')
   },
   {
     name: 'engine',
-    dependencies: ['db', 'worker'],
+    dependencies: ['db'],
   },
 )

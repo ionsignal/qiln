@@ -2,28 +2,24 @@ import { and, eq, isNull } from 'drizzle-orm'
 import {
   CapsuleOperationStatus,
   CapsuleOperationType,
-  verifySeedRecipeBundle,
-  type CapsuleBlueprintPin,
   type CapsulePersistence,
   type CapsuleTables,
   type CapsuleTransaction,
-  type CapsuleVolumeSourcePins,
 } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
 import { lockOperation, lockResources } from '../../../locks'
-import { readPins, readPlacement, readVolumeSources } from '../../../pins'
 import { createCapsuleResourceInventoryDigest } from '../../../resource/inventory'
+import { assertOperationLedger, toOperationOutcome } from '../../shared'
 import { createResourceInventoryEntries } from '../resource/plan'
-import { toCreateOperationTransition } from './result'
+import type { CapsuleCreateEvidence } from './evidence'
 import type { CapsuleOperationTransitionOutput } from '../../shared'
 import type { CapsuleCreateInventoryPolicy } from '../policy/inventory'
 import type { CapsuleCreateResourcePlan } from '../resource/types'
-import type { CapsuleCreateExecutionInput, CapsuleCreateRecipe } from '../types'
+import type { CapsuleCreateExecutionInput } from '../types'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 
 /**
- * Owns durable execution input, claim, complete inventory, provider intent, and
- * recipe installation evidence.
+ * Owns durable execution input, claim, complete inventory and provider intent.
  *
  * Each authority boundary validates its locked operation and capsule. Provider
  * execution cannot reuse a transport payload as immutable execution authority.
@@ -35,33 +31,21 @@ export class CapsuleCreateExecution<
   constructor(
     private readonly persistence: CapsulePersistence<TDatabase, TTables>,
     private readonly inventory: CapsuleCreateInventoryPolicy,
+    private readonly evidence: CapsuleCreateEvidence<TDatabase, TTables>,
   ) {}
 
-  public async loadExecution(operationId: string): Promise<CapsuleCreateExecutionInput> {
-    return await this.persistence.db.transaction(async tx => {
-      const { operation, capsule } = await this.lockInput(tx, operationId, CapsuleOperationStatus.ACCEPTED)
-      const pins = readPins(capsule)
-      const volumeSources = readVolumeSources(capsule)
-      return {
-        operationId: operation.id,
-        capsuleId: capsule.id,
-        ownerId: capsule.ownerId,
-        name: capsule.name,
-        blueprintPin: pins.blueprint,
-        rootfsImagePin: pins.rootfsImagePin,
-        placementPin: readPlacement(capsule),
-        volumeSources,
-        recipe: await this.recipe(tx, operation.id, pins.blueprint, volumeSources),
-        cpu: capsule.cpu,
-        memory: capsule.memory,
-      }
-    })
-  }
-
-  public async claim(operationId: string): Promise<CapsuleOperationTransitionOutput> {
+  /**
+   * Claim and input validation share one transaction. A successful claim is
+   * required before this executor may undertake any operation work.
+   */
+  public async claim(operationId: string): Promise<{
+    input: CapsuleCreateExecutionInput
+    operation: CapsuleOperationTransitionOutput
+  }> {
     const operations = this.persistence.tables.capsuleOperations
     return await this.persistence.db.transaction(async tx => {
-      await this.lockInput(tx, operationId, CapsuleOperationStatus.ACCEPTED)
+      const { operation, capsule } = await this.lockInput(tx, operationId, CapsuleOperationStatus.ACCEPTED)
+      const input = await this.evidence.read(tx, operation, capsule, 'accepted')
       const now = new Date()
       const [claimed] = await tx
         .update(operations)
@@ -84,7 +68,10 @@ export class CapsuleCreateExecution<
           operationId,
         })
       }
-      return toCreateOperationTransition(claimed)
+      return {
+        input,
+        operation: toOperationOutcome(claimed, capsule).operation,
+      }
     })
   }
 
@@ -92,13 +79,17 @@ export class CapsuleCreateExecution<
    * Commits every planned identity and its digest in one transaction, then
    * returns the validated plan the executor provisions from.
    *
-   * This is initial materialization, not recovery or replay. Existing partial
-   * evidence must remain visible for conservative failure classification.
+   * Waiting seed consumers must have resolved their exact published source
+   * before this boundary. Existing partial evidence is never overwritten.
    */
-  public async materialize(operationId: string): Promise<CapsuleCreateResourcePlan> {
+  public async materialize(operationId: string): Promise<{
+    input: CapsuleCreateExecutionInput
+    plan: CapsuleCreateResourcePlan
+  }> {
     const { capsules, capsuleResources } = this.persistence.tables
     return await this.persistence.db.transaction(async tx => {
       const { operation, capsule } = await this.lockInput(tx, operationId, CapsuleOperationStatus.RUNNING)
+      const input = await this.evidence.read(tx, operation, capsule, 'resolved')
       const existing = await lockResources<TDatabase>(tx, this.persistence.tables, capsule.id)
       if (capsule.resourceInventoryDigest !== null || existing.length > 0) {
         throw new IncusError('Capsule create inventory already contains durable evidence.', 'CONFLICT', {
@@ -107,7 +98,7 @@ export class CapsuleCreateExecution<
           resourceCount: existing.length,
         })
       }
-      const plan = this.inventory.plan(capsule)
+      const plan = this.inventory.plan(input)
       const entries = createResourceInventoryEntries(plan)
       const digest = createCapsuleResourceInventoryDigest(entries, 'capsule create planned resource inventory')
       const [updated] = await tx
@@ -145,8 +136,8 @@ export class CapsuleCreateExecution<
         })),
       )
       const resources = await lockResources<TDatabase>(tx, this.persistence.tables, capsule.id)
-      this.inventory.assertComplete(operation.id, updated, resources, true)
-      return plan
+      this.inventory.assertComplete(input, updated, resources, true)
+      return { input, plan }
     })
   }
 
@@ -161,8 +152,9 @@ export class CapsuleCreateExecution<
     const operations = this.persistence.tables.capsuleOperations
     await this.persistence.db.transaction(async tx => {
       const { operation, capsule } = await this.lockInput(tx, operationId, CapsuleOperationStatus.RUNNING)
+      const input = await this.evidence.read(tx, operation, capsule, 'resolved')
       const resources = await lockResources<TDatabase>(tx, this.persistence.tables, capsule.id)
-      this.inventory.assertComplete(operation.id, capsule, resources, true)
+      this.inventory.assertComplete(input, capsule, resources, true)
       const now = new Date()
       const [updated] = await tx
         .update(operations)
@@ -189,70 +181,6 @@ export class CapsuleCreateExecution<
     })
   }
 
-  /**
-   * Records confirmed recipe installation. Completion requires this evidence
-   * whenever a recipe was accepted.
-   */
-  public async installed(operationId: string): Promise<void> {
-    const installs = this.persistence.tables.capsuleRecipeInstalls
-    await this.persistence.db.transaction(async tx => {
-      const { operation, capsule } = await lockOperation<TDatabase>(
-        tx,
-        this.persistence.tables,
-        operationId,
-        CapsuleOperationType.CREATE,
-      )
-      if (
-        operation.status !== CapsuleOperationStatus.RUNNING ||
-        operation.providerMutationStartedAt === null ||
-        capsule.lifecycleStatus !== 'provisioning'
-      ) {
-        throw new IncusError('Recipe installation requires a fenced running create.', 'CONFLICT', { operationId })
-      }
-      const [updated] = await tx
-        .update(installs)
-        .set({ installedAt: new Date() })
-        .where(and(eq(installs.operationId, operationId), isNull(installs.installedAt)))
-        .returning({ operationId: installs.operationId })
-      if (!updated) {
-        throw new IncusError('Failed to record capsule recipe installation.', 'CONFLICT', { operationId })
-      }
-    })
-  }
-
-  /**
-   * A recipe volume is filled by exactly one source: the recipe accepted with
-   * this create, or the snapshot a fork restores.
-   */
-  private async recipe(
-    tx: CapsuleTransaction<TDatabase>,
-    operationId: string,
-    blueprint: CapsuleBlueprintPin,
-    volumeSources: CapsuleVolumeSourcePins,
-  ): Promise<CapsuleCreateRecipe | null> {
-    const installs = this.persistence.tables.capsuleRecipeInstalls
-    const [install] = await tx.select().from(installs).where(eq(installs.operationId, operationId)).limit(1)
-    const requirement = blueprint.blueprint.recipe
-    if (requirement === undefined || Object.hasOwn(volumeSources, requirement.volume)) {
-      if (install) {
-        throw new IncusError('Capsule create carries a recipe its Blueprint volume does not accept.', 'CONFLICT', {
-          operationId,
-        })
-      }
-      return null
-    }
-    const volume = blueprint.blueprint.provisioning.volumes.find(candidate => candidate.name === requirement.volume)
-    if (!install || install.digest !== requirement.digest || !volume) {
-      throw new IncusError('Capsule create has no accepted recipe matching its Blueprint.', 'CONFLICT', {
-        operationId,
-      })
-    }
-    return {
-      bundle: verifySeedRecipeBundle(install.files, requirement),
-      directory: volume.mount_path,
-    }
-  }
-
   private async lockInput(
     tx: CapsuleTransaction<TDatabase>,
     operationId: string,
@@ -264,34 +192,16 @@ export class CapsuleCreateExecution<
       operationId,
       CapsuleOperationType.CREATE,
     )
-    const { operation, capsule } = locked
-    if (
-      operation.status !== requiredStatus ||
-      operation.providerMutationStartedAt !== null ||
-      operation.completedAt !== null ||
-      operation.failedAt !== null ||
-      operation.failureCode !== null ||
-      operation.failureMessage !== null ||
-      operation.failureDetails !== null ||
-      (requiredStatus === CapsuleOperationStatus.ACCEPTED && operation.executionStartedAt !== null) ||
-      (requiredStatus === CapsuleOperationStatus.RUNNING && operation.executionStartedAt === null)
-    ) {
-      throw new IncusError(
-        'Capsule create operation is not eligible for this pre-provider execution boundary.',
-        'CONFLICT',
-        {
-          operationId,
-          requiredStatus,
-          operationStatus: operation.status,
-          providerIntentRecorded: operation.providerMutationStartedAt !== null,
-        },
-      )
-    }
-    if (capsule.lifecycleStatus !== 'provisioning') {
+    assertOperationLedger(
+      locked.operation,
+      { status: requiredStatus, intent: 'absent' },
+      'Capsule create operation is not eligible for this pre-provider execution boundary.',
+    )
+    if (locked.capsule.lifecycleStatus !== 'provisioning') {
       throw new IncusError('Capsule is not eligible for create execution.', 'CONFLICT', {
         operationId,
-        capsuleId: capsule.id,
-        lifecycleStatus: capsule.lifecycleStatus,
+        capsuleId: locked.capsule.id,
+        lifecycleStatus: locked.capsule.lifecycleStatus,
       })
     }
     return locked
