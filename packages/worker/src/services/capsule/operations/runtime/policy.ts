@@ -1,11 +1,14 @@
 import {
-  CapsuleOperationStatus,
   CapsuleOperationType,
   CapsuleStartReceiptSchema,
   CapsuleStopReceiptSchema,
+  inspectOperationLedger,
 } from '@qiln/core/server'
 import type { ZodType } from 'zod'
-import { toCapsuleOperationTransition, toCapsuleState } from '../shared'
+import { IncusError } from '../../../../errors'
+import { isObservedTerminalProviderFailure } from '../../../../incus/client/transport/response'
+import { normalizeFailureDetails } from '../../failures'
+import type { CapsuleRuntimeObservation } from '../../runtime'
 import type {
   LockedRuntimeOperation,
   RuntimeCapsuleRow,
@@ -13,7 +16,6 @@ import type {
   RuntimeOperationRow,
   RuntimeOperationType,
   RuntimeReceipt,
-  RuntimeTransition,
 } from './types'
 
 interface RuntimeDefinition<TOperation extends RuntimeOperationType> {
@@ -54,42 +56,57 @@ const receiptSchemas: {
   stop: CapsuleStopReceiptSchema,
 }
 
-export function isNonterminal(status: RuntimeOperationRow['status']): boolean {
-  return status === CapsuleOperationStatus.ACCEPTED || status === CapsuleOperationStatus.RUNNING
+type MutationResult =
+  | { ok: true; runtimeIp: string | null }
+  | { ok: false; error: IncusError; runtimeIp: string | null }
+
+/**
+ * A state read cannot settle an outstanding mutation. The only recoverable
+ * rejection is a known terminal failure with a confirmed previous state.
+ * All other failures throw while the executor still holds cleanup disposition.
+ */
+export async function observeMutation(
+  action: 'patch_devices' | 'start' | 'stop',
+  mutate: () => Promise<void>,
+  observe: () => Promise<CapsuleRuntimeObservation>,
+): Promise<MutationResult> {
+  const previous = action === 'stop' ? 'online' : 'offline'
+  const expected = action === 'start' ? 'online' : 'offline'
+  let rejected: IncusError | undefined
+  try {
+    await mutate()
+  } catch (error: unknown) {
+    if (!isObservedTerminalProviderFailure(error)) {
+      throw new IncusError(`Incus ${action} outcome is uncertain.`, 'TRANSPORT_ERROR', {
+        action,
+        uncertainProviderOutcome: true,
+        terminalProviderStateObserved: false,
+        providerError: normalizeFailureDetails(error) ?? null,
+      })
+    }
+    rejected = error
+  }
+  const observation = await observe()
+  if (observation.kind === 'confirmed') {
+    if (rejected && observation.status === previous) {
+      return { ok: false, error: rejected, runtimeIp: observation.runtimeIp }
+    }
+    if (!rejected && observation.status === expected) {
+      return { ok: true, runtimeIp: observation.runtimeIp }
+    }
+  }
+  throw new IncusError(`Runtime observation did not confirm the Incus ${action} outcome.`, 'CONFLICT', {
+    action,
+    expected: rejected ? previous : expected,
+    mutation: rejected ? 'rejected' : 'succeeded',
+    providerError: normalizeFailureDetails(rejected) ?? null,
+    observation: normalizeFailureDetails(observation),
+    uncertainProviderOutcome: true,
+  })
 }
 
 export function isActive(capsule: RuntimeCapsuleRow): boolean {
   return capsule.lifecycleStatus === 'active' && capsule.destroyedAt === null
-}
-
-/**
- * Basic ledger consistency is checked independently from the requested
- * transition. A nonterminal status cannot conceal terminal evidence.
- */
-export function inspectOperation(operation: RuntimeOperationRow): string[] {
-  const reasons: string[] = []
-  if (
-    operation.completedAt !== null ||
-    operation.failedAt !== null ||
-    operation.failureCode !== null ||
-    operation.failureMessage !== null ||
-    operation.failureDetails !== null
-  ) {
-    reasons.push('nonterminal_operation_contains_terminal_evidence')
-  }
-  if (operation.status === CapsuleOperationStatus.ACCEPTED && operation.executionStartedAt !== null) {
-    reasons.push('accepted_operation_contains_execution_timestamp')
-  }
-  if (operation.status === CapsuleOperationStatus.RUNNING && operation.executionStartedAt === null) {
-    reasons.push('running_operation_missing_execution_timestamp')
-  }
-  if (
-    operation.providerMutationStartedAt !== null &&
-    (operation.status !== CapsuleOperationStatus.RUNNING || operation.executionStartedAt === null)
-  ) {
-    reasons.push('provider_intent_without_running_execution')
-  }
-  return reasons
 }
 
 /**
@@ -102,10 +119,10 @@ export function inspectOperation(operation: RuntimeOperationRow): string[] {
 export function classify(
   { operation, capsule }: LockedRuntimeOperation,
   type: RuntimeOperationType,
-  input: Pick<RuntimeFailureInput, 'disposition' | 'runtimeIp'>,
+  input: Pick<RuntimeFailureInput, 'disposition' | 'runtimeIp' | 'error'>,
   origin: 'live' | 'abandoned',
 ): { cleanupRequired: boolean; reasons: string[] } {
-  const reasons = inspectOperation(operation)
+  const reasons = inspectOperationLedger(operation)
   const providerIntentRecorded = operation.providerMutationStartedAt !== null
   if (!isActive(capsule)) {
     reasons.push('capsule_no_longer_active')
@@ -126,6 +143,9 @@ export function classify(
     if (!providerIntentRecorded) {
       reasons.push('runtime_observation_without_provider_intent')
     }
+    if (!isObservedTerminalProviderFailure(input.error)) {
+      reasons.push('previous_state_without_terminal_provider_failure')
+    }
     if (type === CapsuleOperationType.STOP && input.runtimeIp === undefined) {
       reasons.push('confirmed_stop_failure_missing_runtime_observation')
     }
@@ -135,19 +155,6 @@ export function classify(
   return {
     cleanupRequired: reasons.length > 0,
     reasons,
-  }
-}
-
-export function transition(operation: RuntimeOperationRow, capsule: RuntimeCapsuleRow): RuntimeTransition {
-  return {
-    operation: toCapsuleOperationTransition({
-      ownerId: operation.ownerId,
-      operationId: operation.id,
-      operationType: operation.type,
-      operationStatus: operation.status,
-      capsuleId: operation.capsuleId,
-    }),
-    capsule: toCapsuleState(capsule),
   }
 }
 

@@ -6,11 +6,17 @@ import {
   CapsuleRootfsImageProjectSchema,
   CapsuleRootfsImageProvider,
   type CapsuleRootfsImagePin,
+  type SeedRecipeArchitecture,
 } from '@qiln/core/server'
 import { IncusError } from '../../errors'
 import { IncusImageAliasSchema, IncusImageSchema } from './schemas/image'
 import type { IncusImage, IncusImageAlias } from './schemas/image'
 import type { IIncusTransport } from './types'
+
+const READ_TIMEOUT_MS = 15_000
+const ARCHITECTURES = {
+  amd64: 'x86_64',
+} satisfies Record<SeedRecipeArchitecture, string>
 
 export const DEFAULT_INCUS_IMAGE_PROJECT = 'default'
 
@@ -27,52 +33,48 @@ export class IncusImagesClient {
    * The resulting fingerprint, not the alias, becomes durable rootfs authority
    * for create execution, Snapshot Capture, and committed snapshots.
    */
-  public async resolve(alias: string, project: string = DEFAULT_INCUS_IMAGE_PROJECT): Promise<CapsuleRootfsImagePin> {
+  public async resolve(
+    alias: string,
+    project: string = DEFAULT_INCUS_IMAGE_PROJECT,
+    architecture?: SeedRecipeArchitecture,
+  ): Promise<CapsuleRootfsImagePin> {
     const sourceAlias = this.parseAlias(alias)
     const sourceProject = this.parseProject(project)
     const aliasRecord = await this.readAlias(sourceProject, sourceAlias)
-    const image = await this.readImage(sourceProject, aliasRecord.target)
-    if (image.fingerprint !== aliasRecord.target) {
-      throw new IncusError(
-        'Incus alias target does not match the fingerprint returned by the resolved image.',
-        'CONFLICT',
-        {
-          project: sourceProject,
-          alias: sourceAlias,
-          expectedFingerprint: aliasRecord.target,
-          actualFingerprint: image.fingerprint,
-        },
-      )
-    }
-    return this.parsePin(
+    const pin = this.parsePin(
       {
         schemaVersion: CAPSULE_ROOTFS_IMAGE_PIN_SCHEMA_VERSION,
         provider: CapsuleRootfsImageProvider.INCUS,
         project: sourceProject,
-        fingerprint: image.fingerprint,
+        fingerprint: aliasRecord.target,
         sourceAlias,
       },
       'resolved Incus rootfs image pin',
     )
+    return await this.verify(pin, architecture)
   }
 
   /**
    * Positively verifies that one persisted exact image identity remains
    * available. This method never falls back to the pin's historical alias.
    */
-  public async verify(value: unknown): Promise<CapsuleRootfsImagePin> {
+  public async verify(value: unknown, architecture?: SeedRecipeArchitecture): Promise<CapsuleRootfsImagePin> {
     const pin = this.parsePin(value, 'persisted Incus rootfs image pin')
     const image = await this.readImage(pin.project, pin.fingerprint)
-    if (image.fingerprint !== pin.fingerprint) {
-      throw new IncusError(
-        'Incus returned an image whose fingerprint does not match the persisted rootfs pin.',
-        'CONFLICT',
-        {
-          project: pin.project,
-          expectedFingerprint: pin.fingerprint,
-          actualFingerprint: image.fingerprint,
-        },
-      )
+    if (image.fingerprint !== pin.fingerprint || image.type !== 'container') {
+      throw new IncusError('Incus returned an image that does not match the pinned container identity.', 'CONFLICT', {
+        project: pin.project,
+        expectedFingerprint: pin.fingerprint,
+        actualFingerprint: image.fingerprint,
+        imageType: image.type,
+      })
+    }
+    if (architecture !== undefined && image.architecture !== ARCHITECTURES[architecture]) {
+      throw new IncusError('The Incus image architecture is incompatible with the reviewed seed recipe.', 'CONFLICT', {
+        fingerprint: pin.fingerprint,
+        expectedArchitecture: ARCHITECTURES[architecture],
+        actualArchitecture: image.architecture,
+      })
     }
     return pin
   }
@@ -80,6 +82,7 @@ export class IncusImagesClient {
   private async readAlias(project: string, alias: string): Promise<IncusImageAlias> {
     const { data } = await this.transport.read(`/images/aliases/${encodeURIComponent(alias)}`, 'GET', {
       project,
+      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
     })
     const parsed = IncusImageAliasSchema.safeParse(data)
     if (!parsed.success) {
@@ -95,6 +98,7 @@ export class IncusImagesClient {
   private async readImage(project: string, fingerprint: string): Promise<IncusImage> {
     const { data } = await this.transport.read(`/images/${encodeURIComponent(fingerprint)}`, 'GET', {
       project,
+      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
     })
     const parsed = IncusImageSchema.safeParse(data)
     if (!parsed.success) {

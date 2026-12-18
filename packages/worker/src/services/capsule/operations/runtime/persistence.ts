@@ -1,7 +1,10 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import {
+  CapsuleOperationNonterminalStatusValues,
   CapsuleOperationStatus,
   CapsuleOperationType,
+  inspectOperationLedger,
+  isNonterminalOperationStatus,
   type CapsulePersistence,
   type CapsuleRuntimeStatus,
   type CapsuleState,
@@ -14,8 +17,8 @@ import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown
 import { lockCapsule, lockOperation } from '../../locks'
 import { assignedGpus, releaseGpus, reserveGpus } from '../../placement'
 import { toJsonObject } from '../../persistence/json'
-import { assertOperationReplayIdentity, toCapsuleState } from '../shared'
-import { classify, definitions, inspectOperation, isActive, isNonterminal, receipt, transition } from './policy'
+import { loadReplay, toCapsuleState, toOperationOutcome, type CapsuleOperationOutcome } from '../shared'
+import { classify, definitions, isActive, receipt } from './policy'
 import type { PreviewGate } from '../../routing/preview/gate'
 import type {
   AcceptRuntimeInput,
@@ -27,10 +30,7 @@ import type {
   RuntimeOperationRow,
   RuntimeOperationType,
   RuntimeReceipt,
-  RuntimeTransition,
 } from './types'
-
-const NONTERMINAL_STATUSES = [CapsuleOperationStatus.ACCEPTED, CapsuleOperationStatus.RUNNING] as const
 
 export type RuntimeRepositoryOptions<
   TOperation extends RuntimeOperationType,
@@ -172,7 +172,7 @@ export class RuntimeRepository<
     })
   }
 
-  public async claim(operationId: string): Promise<RuntimeTransition> {
+  public async claim(operationId: string): Promise<CapsuleOperationOutcome> {
     const operations = this.persistence.tables.capsuleOperations
     return await this.persistence.db.transaction(async tx => {
       const { operation, capsule } = await this.ready(tx, operationId, 'accepted', 'absent', [
@@ -196,7 +196,7 @@ export class RuntimeRepository<
           operationType: this.type,
         })
       }
-      return transition(claimed, capsule)
+      return toOperationOutcome(claimed, capsule)
     })
   }
 
@@ -271,7 +271,7 @@ export class RuntimeRepository<
    * the capsule's GPUs. Start has already committed online state and completes
    * only its operation here.
    */
-  public async complete(operationId: string): Promise<RuntimeTransition> {
+  public async complete(operationId: string): Promise<CapsuleOperationOutcome> {
     const definition = definitions[this.type]
     const stopping = this.type === CapsuleOperationType.STOP
     const { capsules, capsuleOperations } = this.persistence.tables
@@ -314,14 +314,14 @@ export class RuntimeRepository<
           operationType: this.type,
         })
       }
-      return transition(completed, capsule)
+      return toOperationOutcome(completed, capsule)
     })
   }
 
-  public async fail(input: RuntimeFailureInput): Promise<RuntimeTransition> {
+  public async fail(input: RuntimeFailureInput): Promise<CapsuleOperationOutcome> {
     return await this.persistence.db.transaction(async tx => {
       const scope = await this.lock(tx, input.operationId)
-      if (!isNonterminal(scope.operation.status)) {
+      if (!isNonterminalOperationStatus(scope.operation.status)) {
         throw new IncusError('Runtime operation is already terminal.', 'CONFLICT', {
           operationId: scope.operation.id,
           operationType: this.type,
@@ -332,10 +332,10 @@ export class RuntimeRepository<
     })
   }
 
-  public async classifyAbandoned(operationId: string): Promise<RuntimeTransition | null> {
+  public async classifyAbandoned(operationId: string): Promise<CapsuleOperationOutcome | null> {
     return await this.persistence.db.transaction(async tx => {
       const scope = await this.lock(tx, operationId)
-      if (!isNonterminal(scope.operation.status)) {
+      if (!isNonterminalOperationStatus(scope.operation.status)) {
         return null
       }
       return await this.persistFailure(
@@ -361,7 +361,7 @@ export class RuntimeRepository<
     scope: LockedRuntimeOperation,
     input: RuntimeFailureInput,
     origin: 'live' | 'abandoned',
-  ): Promise<RuntimeTransition> {
+  ): Promise<CapsuleOperationOutcome> {
     const { operation, capsule } = scope
     const { capsules, capsuleOperations } = this.persistence.tables
     const initial = definitions[this.type].initial
@@ -394,7 +394,12 @@ export class RuntimeRepository<
         failureDetails: details === undefined ? null : toJsonObject(details, 'runtime failure details'),
         updatedAt: now,
       })
-      .where(and(eq(capsuleOperations.id, operation.id), inArray(capsuleOperations.status, NONTERMINAL_STATUSES)))
+      .where(
+        and(
+          eq(capsuleOperations.id, operation.id),
+          inArray(capsuleOperations.status, CapsuleOperationNonterminalStatusValues),
+        ),
+      )
       .returning()
     if (!terminal) {
       throw new IncusError('Failed to classify the runtime operation.', 'CONFLICT', {
@@ -417,7 +422,7 @@ export class RuntimeRepository<
     if (!decision.cleanupRequired && initial === 'offline') {
       await releaseGpus(tx, this.persistence.tables, capsule.id)
     }
-    return transition(terminal, updated)
+    return toOperationOutcome(terminal, updated)
   }
 
   private lock(tx: CapsuleTransaction<TDatabase>, operationId: string): Promise<LockedRuntimeOperation> {
@@ -433,14 +438,12 @@ export class RuntimeRepository<
   ): Promise<LockedRuntimeOperation> {
     const scope = await this.lock(tx, operationId)
     const { operation, capsule } = scope
-    const reasons = inspectOperation(operation)
+    const reasons = inspectOperationLedger(operation, { status, intent })
     if (
-      operation.status !== status ||
-      (operation.providerMutationStartedAt !== null) !== (intent === 'recorded') ||
+      reasons.length > 0 ||
       !isActive(capsule) ||
       capsule.runtimeStatus === null ||
-      !runtimeStatuses.includes(capsule.runtimeStatus) ||
-      reasons.length > 0
+      !runtimeStatuses.includes(capsule.runtimeStatus)
     ) {
       throw new IncusError('Runtime operation is not eligible for this execution boundary.', 'CONFLICT', {
         operationId,
@@ -472,36 +475,12 @@ export class RuntimeRepository<
     return operation && this.result(operation, capsule, false)
   }
 
-  private async lookup(tx: CapsuleTransaction<TDatabase>, input: AcceptRuntimeInput): Promise<RuntimeOperationRow | null> {
-    const operations = this.persistence.tables.capsuleOperations
-    const [operation] = await tx
-      .select()
-      .from(operations)
-      .where(and(eq(operations.ownerId, input.ownerId), eq(operations.idempotencyKey, input.idempotencyKey)))
-      .limit(1)
-    if (!operation) {
-      return null
-    }
-    assertOperationReplayIdentity(
-      {
-        id: operation.id,
-        type: operation.type,
-        requestHash: operation.requestHash,
-        actor: { type: operation.actorType, id: operation.actorId },
-      },
-      {
-        operationType: this.type,
-        actor: input.actor,
-        requestHash: input.requestHash,
-        requestDescription: `capsule ${this.type}`,
-      },
-    )
-    if (operation.capsuleId !== input.capsuleId) {
-      throw new IncusError('Runtime operation replay belongs to another capsule.', 'CONFLICT', {
-        operationId: operation.id,
-      })
-    }
-    return operation
+  private lookup(tx: CapsuleTransaction<TDatabase>, input: AcceptRuntimeInput) {
+    return loadReplay<TDatabase>(tx, this.persistence.tables, {
+      ...input,
+      operationType: this.type,
+      requestDescription: `capsule ${this.type}`,
+    })
   }
 
   private result(
@@ -512,7 +491,7 @@ export class RuntimeRepository<
     return {
       newlyAccepted,
       receipt: receipt(this.type, operation, !newlyAccepted),
-      ...transition(operation, capsule),
+      ...toOperationOutcome(operation, capsule),
     }
   }
 }

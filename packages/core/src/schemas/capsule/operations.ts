@@ -58,6 +58,18 @@ export const CapsuleOperationStatusValues = [
 export const CapsuleOperationStatusSchema = z.enum(CapsuleOperationStatusValues)
 
 /**
+ * The statuses that hold the capsule-wide mutation fence.
+ */
+export const CapsuleOperationNonterminalStatusValues = [
+  CapsuleOperationStatus.ACCEPTED,
+  CapsuleOperationStatus.RUNNING,
+] as const
+
+export function isNonterminalOperationStatus(status: CapsuleOperationStatusValue): boolean {
+  return status === CapsuleOperationStatus.ACCEPTED || status === CapsuleOperationStatus.RUNNING
+}
+
+/**
  * Durable inspection state for one inline capsule operation step.
  *
  * Step rows are accounting records. They are not a queue, checkpoint, retry

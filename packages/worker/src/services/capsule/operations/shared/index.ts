@@ -1,5 +1,6 @@
 export * from './types'
 export * from './requestHash'
+export * from './ledger'
 export * from './operationReader'
 export * from './operationStepStore'
 export * from './operationStepRunner'

@@ -10,13 +10,18 @@ export const SEED_RECIPE_SCHEMA_VERSION = 1 as const
  * installation.
  */
 export const SeedRecipeFileNames = ['recipe.yaml', 'install.sh', 'pyproject.toml', 'uv.lock'] as const
+export const SeedRecipeArchitectureSchema = z.literal('amd64')
 export const SeedRecipeRevisionSchema = z.number().int().positive()
 export const SeedRecipeDigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/, {
   message: "Seed recipe digests must use the format 'sha256:<64 lowercase hex characters>'.",
 })
 
-
 export type SeedRecipeFileName = (typeof SeedRecipeFileNames)[number]
+
+const RepositorySchema = z.url({ protocol: /^https$/ }).refine(value => {
+  const url = new URL(value)
+  return url.username === '' && url.password === '' && url.search === '' && url.hash === ''
+}, 'Recipe repositories must be HTTPS URLs without credentials, query strings, or fragments.')
 
 /**
  * Reviewed recipe manifest.
@@ -32,13 +37,13 @@ export const SeedRecipeManifestSchema = z
     revision: SeedRecipeRevisionSchema,
     platform: z
       .object({
-        architecture: z.literal('amd64'),
+        architecture: SeedRecipeArchitectureSchema,
         image_fingerprint: CapsuleRootfsImageFingerprintSchema,
       })
       .strict(),
     source: z
       .object({
-        repository: z.url({ protocol: /^https$/ }),
+        repository: RepositorySchema,
         commit: z.string().regex(/^[a-f0-9]{40}$/, 'Recipe source commits must be full lowercase Git SHA-1 hashes.'),
       })
       .strict(),
@@ -56,7 +61,10 @@ export const SeedRecipeManifestSchema = z
  * Recipe files are text, digested and persisted verbatim. An enum-keyed record
  * requires every file to be present.
  */
-export const SeedRecipeFilesSchema = z.record(z.enum(SeedRecipeFileNames), z.string())
+export const SeedRecipeFilesSchema = z.record(
+  z.enum(SeedRecipeFileNames),
+  z.string().min(1).refine(value => !value.includes('\0'), 'Recipe files cannot contain NUL characters.'),
+)
 
 export const SeedRecipeReferenceSchema = z
   .object({
@@ -74,6 +82,7 @@ export const SeedRecipeRequirementSchema = SeedRecipeReferenceSchema.extend({
   volume: CapsuleBlueprintIdentifierSchema,
 }).strict()
 
+export type SeedRecipeArchitecture = z.infer<typeof SeedRecipeArchitectureSchema>
 export type SeedRecipeDigest = z.infer<typeof SeedRecipeDigestSchema>
 export type SeedRecipeManifest = z.infer<typeof SeedRecipeManifestSchema>
 export type SeedRecipeFiles = z.infer<typeof SeedRecipeFilesSchema>

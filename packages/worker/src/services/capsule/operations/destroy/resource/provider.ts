@@ -1,6 +1,6 @@
 import type { CapsuleDestroyObservation, CapsuleDestroyTarget } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
-import { isObservedTerminalProviderFailure } from '../../../../../incus/client/transport/response'
+import { isProviderNotFound } from '../../../../../incus/client/transport/response'
 import type { IncusClient } from '../../../../../incus/client'
 import type { ProjectService } from '../../../../project'
 import type { DestroyTargets } from '../persistence/targets'
@@ -58,7 +58,7 @@ export class DestroyCapsuleProvider {
     await this.dependencies.targets.intent(execution.operationId, resource.id)
     let mutationError: unknown
     try {
-      await this.delete(target)
+      await this.delete(target, execution.force)
     } catch (error: unknown) {
       mutationError = error
     }
@@ -71,10 +71,12 @@ export class DestroyCapsuleProvider {
     }
     await this.dependencies.targets.settle(execution.operationId, resource.id, after)
     if (after.state !== 'absent') {
-      throw new IncusError('Managed resource remains present after the deletion attempt.', 'CONFLICT', {
-        resourceId: resource.id,
-        mutationFailed: mutationError !== undefined,
-      })
+      throw (
+        mutationError ??
+        new IncusError('Managed resource remains present after the deletion attempt.', 'CONFLICT', {
+          resourceId: resource.id,
+        })
+      )
     }
   }
 
@@ -111,12 +113,11 @@ export class DestroyCapsuleProvider {
           break
       }
     } catch (error: unknown) {
-      if (!isObservedTerminalProviderFailure(error) || error.code !== 'NOT_FOUND') {
+      if (!isProviderNotFound(error)) {
         throw error
       }
       present = false
     }
-    // A resource read must not conceal an earlier operation still completing.
     await project.operations.assertIdle()
     return {
       target,
@@ -126,12 +127,21 @@ export class DestroyCapsuleProvider {
     }
   }
 
-  private async delete(target: IncusTarget): Promise<void> {
+  /**
+   * Normal destroy was accepted for an offline capsule. Only an accepted force
+   * destroy authorizes stopping a running instance.
+   */
+  private async delete(target: IncusTarget, force: boolean): Promise<void> {
     const project = this.dependencies.incus.project(target.project)
     switch (target.kind) {
       case 'instance': {
         const { data } = await project.instances.state(target.instanceName)
         if (data.status === 'Running') {
+          if (!force) {
+            throw new IncusError('Normal destroy found a running instance; only force destroy may stop it.', 'CONFLICT', {
+              instanceName: target.instanceName,
+            })
+          }
           await project.instances.stop(target.instanceName)
         } else if (data.status !== 'Stopped') {
           throw new IncusError('Instance is not in a supported state for deletion.', 'CONFLICT', {

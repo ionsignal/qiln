@@ -1,18 +1,23 @@
 import { z } from 'zod'
-import type { CapsuleVolumeSourcePin } from '@qiln/core/server'
-import { IncusError } from '../../../errors'
+import { IncusStorageFilesClient } from './files'
+import { assertStorageIdentity, volumeIdentity } from './identity'
+import { IncusStorageSnapshotsClient } from './snapshots'
 import {
   IncusVolumeCreatePayloadSchema,
-  IncusVolumeClonePayloadSchema,
+  IncusVolumeCopyPayloadSchema,
   IncusCustomVolumeSchema,
-  type IncusVolumeCreatePayload,
-  type IncusVolumeClonePayload,
   type IncusCustomVolume,
 } from '../schemas/storage'
-import { IncusStorageFilesClient } from './files'
-import { snapshotIdentity, volumeIdentity } from './identity'
-import { IncusStorageSnapshotsClient } from './snapshots'
+import { IncusError } from '../../../errors'
 import type { IIncusTransport } from '../types'
+import type { CapsuleVolumeIdentity, CapsuleVolumeSourcePin } from '@qiln/core/server'
+
+const READ_TIMEOUT_MS = 15_000
+const COPY_TIMEOUT_MS = 15 * 60_000
+
+export interface IncusVolumeCopySource extends CapsuleVolumeIdentity {
+  snapshot?: string
+}
 
 /**
  * Interfaces with the Incus Storage API to handle ZFS volume orchestration.
@@ -31,50 +36,73 @@ export class IncusStorageClient {
 
   public async create(pool: string, name: string, config?: Record<string, string>): Promise<void> {
     const identity = volumeIdentity(pool, name)
-    const rawPayload: IncusVolumeCreatePayload = {
+    const parsed = IncusVolumeCreatePayloadSchema.safeParse({
       name: identity.volume,
       type: 'custom',
       content_type: 'filesystem',
       config,
-    }
-    const parsed = IncusVolumeCreatePayloadSchema.safeParse(rawPayload)
+    })
     if (!parsed.success) {
       throw new IncusError('Invalid Incus Volume Create Payload', 'VALIDATION_ERROR', z.treeifyError(parsed.error))
     }
-    await this.transport.operation(`/storage-pools/${encodeURIComponent(identity.pool)}/volumes/custom`, 'POST', {
+    await this.transport.operation(this.collection(identity.pool), 'POST', {
       body: parsed.data,
     })
   }
 
   /**
-   * Copies a pinned snapshot into a new volume of the same pool.
+   * Copies a stopped installation volume or an exact provider snapshot into
+   * this client's project. Both endpoints must belong to the same host pool.
+   *
+   * An explicit destination configuration prevents blindly inheriting source
+   * ownership markers or unrelated volume policy.
    */
+  public async copy(
+    pool: string,
+    name: string,
+    source: IncusVolumeCopySource,
+    config: Record<string, string>,
+  ): Promise<void> {
+    const target = volumeIdentity(pool, name)
+    const origin = volumeIdentity(source.pool, source.volume)
+    assertStorageIdentity(source.project, 'source project')
+    if (origin.pool !== target.pool) {
+      throw new IncusError('Local volume copies require the same source and destination pool.', 'CONFLICT')
+    }
+    let sourceName = origin.volume
+    if (source.snapshot !== undefined) {
+      assertStorageIdentity(source.snapshot, 'source snapshot')
+      sourceName = `${sourceName}/${source.snapshot}`
+    }
+    const parsed = IncusVolumeCopyPayloadSchema.safeParse({
+      name: target.volume,
+      type: 'custom',
+      content_type: 'filesystem',
+      source: {
+        name: sourceName,
+        type: 'copy',
+        pool: origin.pool,
+        project: source.project,
+        volume_only: true,
+      },
+      config,
+    })
+    if (!parsed.success) {
+      throw new IncusError('Invalid Incus Volume Copy Payload', 'VALIDATION_ERROR', z.treeifyError(parsed.error))
+    }
+    await this.transport.operation(this.collection(target.pool), 'POST', {
+      body: parsed.data,
+      timeoutMs: COPY_TIMEOUT_MS,
+    })
+  }
+
   public async clone(
     pool: string,
     name: string,
     source: CapsuleVolumeSourcePin,
-    config?: Record<string, string>,
+    config: Record<string, string> = {},
   ): Promise<void> {
-    const target = volumeIdentity(pool, name)
-    const origin = snapshotIdentity(source.pool, source.volume, source.snapshot)
-    const rawPayload: IncusVolumeClonePayload = {
-      name: target.volume,
-      type: 'custom',
-      source: {
-        name: `${origin.sourceVolume}/${origin.snapshotName}`,
-        type: 'copy',
-        pool: origin.pool,
-        project: source.project,
-      },
-      config,
-    }
-    const parsed = IncusVolumeClonePayloadSchema.safeParse(rawPayload)
-    if (!parsed.success) {
-      throw new IncusError('Invalid Incus Volume Clone Payload', 'VALIDATION_ERROR', z.treeifyError(parsed.error))
-    }
-    await this.transport.operation(`/storage-pools/${encodeURIComponent(target.pool)}/volumes/custom`, 'POST', {
-      body: parsed.data,
-    })
+    await this.copy(pool, name, source, config)
   }
 
   /**
@@ -85,8 +113,9 @@ export class IncusStorageClient {
   public async get(pool: string, name: string): Promise<IncusCustomVolume> {
     const identity = volumeIdentity(pool, name)
     const { data } = await this.transport.read(
-      `/storage-pools/${encodeURIComponent(identity.pool)}/volumes/custom/${encodeURIComponent(identity.volume)}`,
+      `${this.collection(identity.pool)}/${encodeURIComponent(identity.volume)}`,
       'GET',
+      { signal: AbortSignal.timeout(READ_TIMEOUT_MS) },
     )
     const parsed = IncusCustomVolumeSchema.safeParse(data)
     if (!parsed.success || parsed.data.name !== identity.volume) {
@@ -100,9 +129,10 @@ export class IncusStorageClient {
 
   public async delete(pool: string, name: string): Promise<void> {
     const identity = volumeIdentity(pool, name)
-    await this.transport.operation(
-      `/storage-pools/${encodeURIComponent(identity.pool)}/volumes/custom/${encodeURIComponent(identity.volume)}`,
-      'DELETE',
-    )
+    await this.transport.operation(`${this.collection(identity.pool)}/${encodeURIComponent(identity.volume)}`, 'DELETE')
+  }
+
+  private collection(pool: string): string {
+    return `/storage-pools/${encodeURIComponent(pool)}/volumes/custom`
   }
 }

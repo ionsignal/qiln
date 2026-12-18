@@ -1,4 +1,12 @@
-import type { CapsuleActorReference, CapsuleOperationRequestHash, CapsuleOperationTypeValue } from '@qiln/core/server'
+import { and, eq } from 'drizzle-orm'
+import type {
+  CapsuleActorReference,
+  CapsuleOperationRequestHash,
+  CapsuleOperationTypeValue,
+  CapsuleTables,
+  CapsuleTransaction,
+} from '@qiln/core/server'
+import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError } from '../../../../errors'
 
 export interface PersistedOperationReplayIdentity {
@@ -13,6 +21,12 @@ export interface ExpectedOperationReplayIdentity {
   requestHash: CapsuleOperationRequestHash
   requestDescription: string
   actor: CapsuleActorReference
+}
+
+export interface OperationReplayRequest extends ExpectedOperationReplayIdentity {
+  ownerId: string
+  capsuleId: string
+  idempotencyKey: string
 }
 
 /**
@@ -52,4 +66,40 @@ export function assertOperationReplayIdentity(
       },
     )
   }
+}
+
+/**
+ * Finds the operation an owner's idempotency key already accepted and proves it
+ * is the same request against the same capsule. Returns null when the key is
+ * unused.
+ */
+export async function loadReplay<TDatabase extends PostgresJsDatabase>(
+  tx: CapsuleTransaction<TDatabase>,
+  tables: CapsuleTables,
+  request: OperationReplayRequest,
+) {
+  const operations = tables.capsuleOperations
+  const [operation] = await tx
+    .select()
+    .from(operations)
+    .where(and(eq(operations.ownerId, request.ownerId), eq(operations.idempotencyKey, request.idempotencyKey)))
+    .limit(1)
+  if (!operation) {
+    return null
+  }
+  assertOperationReplayIdentity(
+    {
+      id: operation.id,
+      type: operation.type,
+      requestHash: operation.requestHash,
+      actor: { type: operation.actorType, id: operation.actorId },
+    },
+    request,
+  )
+  if (operation.capsuleId !== request.capsuleId) {
+    throw new IncusError('Idempotency key was already used for another capsule.', 'CONFLICT', {
+      operationId: operation.id,
+    })
+  }
+  return operation
 }

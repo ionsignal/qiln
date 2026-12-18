@@ -1,3 +1,4 @@
+import { detailsFromUnknown } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
 import { IncusEvents } from './events'
 import { IncusHttp, resolveIncusEndpoints } from './http'
@@ -9,7 +10,6 @@ import {
   parseIncusResponse,
   readError,
 } from './response'
-import { detailsFromUnknown } from './error'
 import type { WorkerIncusConfig } from '../../../types'
 import type {
   IIncusTransport,
@@ -54,19 +54,10 @@ export class IncusTransport implements IIncusTransport {
     this.http = new IncusHttp(config, endpoints)
     this.operations = new IncusOperations({
       probe: async (operationId, project, signal) => {
-        const { data } = await this.readInternal(
-          `/operations/${encodeURIComponent(operationId)}`,
-          'GET',
-          project === undefined
-            ? {
-                signal,
-              }
-            : {
-                project,
-                signal,
-              },
-        )
-
+        const { data } = await this.readInternal(`/operations/${encodeURIComponent(operationId)}`, 'GET', {
+          project,
+          signal,
+        })
         return data
       },
     })
@@ -128,9 +119,7 @@ export class IncusTransport implements IIncusTransport {
    */
   public async mutate(path: string, method: string, options?: IncusMutationOptions): Promise<void> {
     this.assertOpen()
-    await this.mutateInternal(path, method, async () => {
-      return await this.http.json(path, method, options)
-    })
+    await this.mutateInternal(path, method, () => this.http.json(path, method, options))
   }
 
   /**
@@ -155,9 +144,7 @@ export class IncusTransport implements IIncusTransport {
    */
   public async mutateRaw(path: string, method: string, options?: IncusRawMutationOptions): Promise<void> {
     this.assertOpen()
-    await this.mutateInternal(path, method, async () => {
-      return await this.http.raw(path, method, options)
-    })
+    await this.mutateInternal(path, method, () => this.http.raw(path, method, options))
   }
 
   /**
@@ -182,19 +169,12 @@ export class IncusTransport implements IIncusTransport {
     const { timeoutMs, ...request } = options
     const attempt = this.operations.begin(path, timeoutMs)
     try {
-      let submission: ReturnType<typeof responseOperation>
-      try {
-        const response = await this.http.json(path, method, {
-          ...request,
-          signal: attempt.controller.signal,
-        })
-        submission = responseOperation(await parseIncusResponse(response, { path, method, mutation: true }), {
-          path,
-          method,
-        })
-      } catch (error: unknown) {
-        throw this.mutationError(path, method, error, attempt)
-      }
+      const response = await this.http.json(path, method, {
+        ...request,
+        signal: attempt.controller.signal,
+      })
+      const parsed = await parseIncusResponse(response, { path, method, mutation: true })
+      const submission = responseOperation(parsed, { path, method, project: request.project })
       this.operations.assert(attempt)
       if (submission.kind === 'sync') {
         return submission
@@ -203,6 +183,8 @@ export class IncusTransport implements IIncusTransport {
         kind: 'async',
         operation: await this.operations.add(attempt, submission.operation.id, request.project),
       }
+    } catch (error: unknown) {
+      throw this.mutationError(path, method, error, attempt)
     } finally {
       this.operations.end(attempt)
     }
@@ -252,16 +234,15 @@ export class IncusTransport implements IIncusTransport {
   }
 
   /**
-   * Preserves only positively observed terminal provider failures.
-   *
-   * An interrupted async attempt reports its shutdown or deadline error. Every
-   * other mutation error is normalized to transport uncertainty, including
-   * malformed envelopes, unreadable responses, unexpected HTTP statuses,
-   * unsupported asynchronous synchronous-mutation responses, and request
-   * transport failures.
+   * Preserve terminal failures and the tracker's original deadline diagnostics.
+   * Settlement aborts its own controller, so recomputing interruption after
+   * settlement would discard the operation ID or the last probe failure.
    */
   private mutationError(path: string, method: string, error: unknown, attempt?: OperationAttempt): IncusError {
     if (isObservedTerminalProviderFailure(error)) {
+      return error
+    }
+    if (attempt?.operationId && error instanceof IncusError && error.code === 'TRANSPORT_ERROR') {
       return error
     }
     const interruption = attempt && this.operations.interruption(attempt)
@@ -274,7 +255,7 @@ export class IncusTransport implements IIncusTransport {
       operationId: attempt?.operationId ?? null,
       uncertainProviderOutcome: true,
       terminalProviderStateObserved: false,
-      error: this.errorDetails(error),
+      error: detailsFromUnknown(error),
     }
     if (error instanceof IncusError && error.details !== undefined) {
       details.responseDetails = error.details
@@ -286,21 +267,6 @@ export class IncusTransport implements IIncusTransport {
       'TRANSPORT_ERROR',
       details,
     )
-  }
-
-  private errorDetails(error: unknown): Record<string, unknown> {
-    if (error instanceof IncusError) {
-      const details: Record<string, unknown> = {
-        name: error.name,
-        message: error.message,
-        code: error.code,
-      }
-      if (error.details !== undefined) {
-        details.details = error.details
-      }
-      return details
-    }
-    return detailsFromUnknown(error)
   }
 
   private assertOpen(): void {

@@ -1,7 +1,5 @@
+import { CapsuleVolumeIdentityComponentSchema } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
-
-const MAX_STORAGE_IDENTITY_LENGTH = 255
-const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/
 
 export interface IncusCustomVolumeIdentity {
   pool: string
@@ -14,19 +12,9 @@ export interface IncusStorageSnapshotIdentity {
   snapshotName: string
 }
 
-function assertIdentity(value: string, field: string): void {
-  if (
-    value.length === 0 ||
-    value.trim() !== value ||
-    value.length > MAX_STORAGE_IDENTITY_LENGTH ||
-    value.includes('/') ||
-    CONTROL_CHARACTER_PATTERN.test(value)
-  ) {
-    throw new IncusError(`Incus storage ${field} is invalid.`, 'VALIDATION_ERROR', {
-      field,
-      value,
-      maxLength: MAX_STORAGE_IDENTITY_LENGTH,
-    })
+export function assertStorageIdentity(value: string, field: string): void {
+  if (!CapsuleVolumeIdentityComponentSchema.safeParse(value).success) {
+    throw new IncusError(`Incus storage ${field} is invalid.`, 'VALIDATION_ERROR', { field })
   }
 }
 
@@ -37,9 +25,8 @@ function assertIdentity(value: string, field: string): void {
  * components.
  */
 export function volumeIdentity(pool: string, volume: string): IncusCustomVolumeIdentity {
-  assertIdentity(pool, 'pool')
-  assertIdentity(volume, 'volume')
-
+  assertStorageIdentity(pool, 'pool')
+  assertStorageIdentity(volume, 'volume')
   return {
     pool,
     volume,
@@ -56,9 +43,7 @@ export function snapshotIdentity(
   snapshotName: string,
 ): IncusStorageSnapshotIdentity {
   const source = volumeIdentity(pool, sourceVolume)
-
-  assertIdentity(snapshotName, 'snapshot name')
-
+  assertStorageIdentity(snapshotName, 'snapshot name')
   return {
     pool: source.pool,
     sourceVolume: source.volume,

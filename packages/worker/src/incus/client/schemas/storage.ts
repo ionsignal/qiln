@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+export const INCUS_NO_EXPIRY = '0001-01-01T00:00:00Z'
+
 export const IncusVolumeConfigSchema = z.record(z.string(), z.string())
 
 /**
@@ -10,8 +12,10 @@ export const IncusVolumeConfigSchema = z.record(z.string(), z.string())
 export const IncusCustomVolumeSchema = z
   .object({
     name: z.string().min(1),
+    project: z.string().min(1),
     type: z.literal('custom'),
     content_type: z.literal('filesystem'),
+    created_at: z.string().datetime({ offset: true }),
     config: IncusVolumeConfigSchema,
   })
   .loose()
@@ -20,54 +24,53 @@ export const IncusCustomVolumeSchema = z
  * Metadata for one explicitly addressed custom-volume snapshot.
  *
  * `created_at` is the identity evidence a volume source pin records.
+ * Publication additionally requires explicit non-expiring retention evidence.
  */
 export const IncusCustomVolumeSnapshotSchema = z
   .object({
     name: z.string().min(1),
-    created_at: z.string().min(1),
+    created_at: z.string().datetime({ offset: true }),
+    content_type: z.literal('filesystem'),
+    expires_at: z.string().datetime({ offset: true }).nullable().optional(),
     config: IncusVolumeConfigSchema,
   })
   .loose()
 
 /**
- * Copy source for a snapshot clone. `name` is `<volume>/<snapshot>`.
+ * A local, volume-only copy. The source can be a complete volume or one exact
+ * snapshot. Neither operation imports unrelated source snapshot history.
  */
 export const IncusVolumeSourceSchema = z
   .object({
-    name: z.string(),
+    name: z.string().min(1),
     type: z.literal('copy'),
-    pool: z.string(),
-    project: z.string(),
+    pool: z.string().min(1),
+    project: z.string().min(1),
+    volume_only: z.literal(true),
   })
   .strict()
 
 export const IncusVolumeCreatePayloadSchema = z
   .object({
-    name: z.string(),
+    name: z.string().min(1),
     type: z.literal('custom'),
-    content_type: z.literal('filesystem').optional(),
+    content_type: z.literal('filesystem'),
     config: IncusVolumeConfigSchema.optional(),
   })
   .strict()
 
-export const IncusVolumeClonePayloadSchema = z
-  .object({
-    name: z.string(),
-    type: z.literal('custom'),
-    source: IncusVolumeSourceSchema,
-    config: IncusVolumeConfigSchema.optional(),
-  })
-  .strict()
+export const IncusVolumeCopyPayloadSchema = IncusVolumeCreatePayloadSchema.extend({
+  source: IncusVolumeSourceSchema,
+}).strict()
 
 /**
- * Narrow payload used by experimental Snapshot Capture.
- *
- * Expiry is deliberately omitted. Retention and snapshot deletion will be
- * operation-specific policy rather than implicit provider expiration.
+ * Ordinary capsule snapshots retain their existing provider policy. Shared
+ * seed publication explicitly overrides inherited snapshot expiration.
  */
 export const IncusCustomVolumeSnapshotCreatePayloadSchema = z
   .object({
     name: z.string().trim().min(1).max(255),
+    expires_at: z.literal(INCUS_NO_EXPIRY).optional(),
   })
   .strict()
 
@@ -88,6 +91,6 @@ export const IncusFileDirectoryResponseSchema = z.object({
 export type IncusVolumeCreatePayload = z.infer<typeof IncusVolumeCreatePayloadSchema>
 export type IncusCustomVolume = z.infer<typeof IncusCustomVolumeSchema>
 export type IncusCustomVolumeSnapshot = z.infer<typeof IncusCustomVolumeSnapshotSchema>
-export type IncusVolumeClonePayload = z.infer<typeof IncusVolumeClonePayloadSchema>
+export type IncusVolumeCopyPayload = z.infer<typeof IncusVolumeCopyPayloadSchema>
 export type IncusCustomVolumeSnapshotCreatePayload = z.infer<typeof IncusCustomVolumeSnapshotCreatePayloadSchema>
 export type IncusFileDirectoryResponse = z.infer<typeof IncusFileDirectoryResponseSchema>

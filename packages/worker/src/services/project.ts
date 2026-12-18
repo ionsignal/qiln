@@ -1,5 +1,5 @@
 import { IncusError } from '../errors'
-import { isObservedTerminalProviderFailure } from '../incus/client/transport/response'
+import { isObservedTerminalProviderFailure, isProviderNotFound } from '../incus/client/transport/response'
 import type { IncusClient, IncusProject } from '../incus/client'
 
 const REQUIRED_OWNER_PROJECT_CONFIG: Record<string, string> = {
@@ -85,7 +85,7 @@ export class ProjectService {
       const { data } = await this.incus.projects.get(namespace)
       return data
     } catch (error: unknown) {
-      if (isObservedTerminalProviderFailure(error) && error.code === 'NOT_FOUND') {
+      if (isProviderNotFound(error)) {
         return null
       }
       throw error

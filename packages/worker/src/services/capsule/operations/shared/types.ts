@@ -3,6 +3,7 @@ import type {
   CapsuleOperationStatusValue,
   CapsuleOperationStepStatusValue,
   CapsuleOperationTypeValue,
+  CapsuleState,
 } from '@qiln/core/server'
 
 /**
@@ -56,6 +57,15 @@ export interface CapsuleOperationTransitionOutput {
   operationType: CapsuleOperationTypeValue
   operationStatus: CapsuleOperationStatusValue
   capsuleId: string
+}
+
+/**
+ * Committed result of one operation transition: the operation identity and the
+ * resulting client-safe capsule state, ready for invalidation publication.
+ */
+export interface CapsuleOperationOutcome {
+  operation: CapsuleOperationTransitionOutput
+  capsule: CapsuleState
 }
 
 /**

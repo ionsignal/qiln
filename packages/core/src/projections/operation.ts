@@ -1,7 +1,9 @@
 import { GlobalError, GlobalErrorCode } from '../errors'
+import { inspectOperationLedger } from '../ledger'
 import {
   CapsuleOperationStatus,
   CapsuleOperationSummarySchema,
+  isNonterminalOperationStatus,
   type CapsuleOperationFailure,
   type CapsuleOperationSummary,
 } from '../schemas/capsule/operations'
@@ -70,20 +72,7 @@ function toFailure(operation: CapsuleOperationRow): CapsuleOperationFailure | nu
 }
 
 function assertConsistent(operation: CapsuleOperationRow): void {
-  const nonterminal =
-    operation.status === CapsuleOperationStatus.ACCEPTED || operation.status === CapsuleOperationStatus.RUNNING
-  if (!nonterminal) {
-    return
-  }
-  const contradictory =
-    operation.completedAt !== null ||
-    operation.failedAt !== null ||
-    operation.failureCode !== null ||
-    operation.failureMessage !== null ||
-    (operation.status === CapsuleOperationStatus.ACCEPTED &&
-      (operation.executionStartedAt !== null || operation.providerMutationStartedAt !== null)) ||
-    (operation.status === CapsuleOperationStatus.RUNNING && operation.executionStartedAt === null)
-  if (contradictory) {
+  if (isNonterminalOperationStatus(operation.status) && inspectOperationLedger(operation).length > 0) {
     throw integrityError('Nonterminal capsule operation contains contradictory execution evidence.', operation.id)
   }
 }

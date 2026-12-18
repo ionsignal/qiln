@@ -27,6 +27,7 @@ export const IncusDeviceSchema = z
   .catchall(z.string())
 
 export const IncusDeviceMapSchema = z.record(z.string(), IncusDeviceSchema)
+export const IncusInstanceConfigSchema = z.record(z.string(), z.string())
 
 export const IncusInstanceImageAliasSourceSchema = z
   .object({
@@ -35,11 +36,6 @@ export const IncusInstanceImageAliasSourceSchema = z
   })
   .strict()
 
-/**
- * Exact rootfs source used when reconstructing a branch from durable capsule
- * history. Fingerprint and source project are both required so Incus cannot
- * resolve a mutable alias during reconstruction.
- */
 export const IncusInstanceImageFingerprintSourceSchema = z
   .object({
     type: z.literal('image'),
@@ -55,17 +51,25 @@ export const IncusInstanceSourceSchema = z.union([
 
 export const IncusInstanceCreatePayloadSchema = z
   .object({
-    name: z.string(),
+    name: z.string().min(1),
     source: IncusInstanceSourceSchema,
-    config: z.record(z.string(), z.string()).optional(),
+    profiles: z.tuple([]).default([]),
+    config: IncusInstanceConfigSchema.optional(),
     devices: IncusDeviceMapSchema.optional(),
+  })
+  .strict()
+
+export const IncusInstanceConfigurationSchema = z
+  .object({
+    config: IncusInstanceConfigSchema,
+    devices: IncusDeviceMapSchema,
   })
   .strict()
 
 export const IncusInstanceFullSchema = z
   .object({
     architecture: z.string().optional(),
-    config: z.record(z.string(), z.string()).optional(),
+    config: IncusInstanceConfigSchema.optional(),
     devices: IncusDeviceMapSchema.optional(),
     ephemeral: z.boolean().optional(),
     profiles: z.array(z.string()).optional(),
@@ -74,20 +78,13 @@ export const IncusInstanceFullSchema = z
     description: z.string().optional(),
     name: z.string(),
     status: z.string(),
-    status_code: z.number(),
+    status_code: z.int(),
   })
   .loose()
 
 const ExecArgumentSchema = z.string().refine(isNulFree, 'Command arguments cannot contain NUL characters.')
 const GuestIdSchema = z.int().min(1, 'Guest commands must run as an explicit non-root identity.').max(MAX_GUEST_ID)
 
-/**
- * Non-interactive guest command execution request.
- *
- * Incus runs the argument vector directly, without shell interpretation, and
- * records only the exit status. Instance-configured environment variables are
- * merged beneath `environment`, so the result is not an isolated environment.
- */
 export const IncusExecPayloadSchema = z
   .object({
     command: z.tuple([ExecArgumentSchema.min(1)], ExecArgumentSchema),
@@ -104,9 +101,6 @@ export const IncusExecPayloadSchema = z
   })
   .strict()
 
-/**
- * Exit status Incus records in the metadata of a completed execution.
- */
 export const IncusExecMetadataSchema = z
   .object({
     return: z.int().min(0).max(255),
@@ -131,6 +125,7 @@ export type IncusDeviceMap = z.infer<typeof IncusDeviceMapSchema>
 export type IncusInstanceImageAliasSource = z.infer<typeof IncusInstanceImageAliasSourceSchema>
 export type IncusInstanceImageFingerprintSource = z.infer<typeof IncusInstanceImageFingerprintSourceSchema>
 export type IncusInstanceSource = z.infer<typeof IncusInstanceSourceSchema>
-export type IncusInstanceCreatePayload = z.infer<typeof IncusInstanceCreatePayloadSchema>
+export type IncusInstanceCreatePayload = z.input<typeof IncusInstanceCreatePayloadSchema>
+export type IncusInstanceConfiguration = z.infer<typeof IncusInstanceConfigurationSchema>
 export type IncusInstanceFull = z.infer<typeof IncusInstanceFullSchema>
 export type IncusExecPayload = z.infer<typeof IncusExecPayloadSchema>

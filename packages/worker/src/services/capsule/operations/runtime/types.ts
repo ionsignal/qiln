@@ -3,7 +3,6 @@ import type {
   CapsuleChannel,
   CapsuleOperationRequestHash,
   CapsuleStartReceipt,
-  CapsuleState,
   CapsuleStopReceipt,
   CapsuleTables,
 } from '@qiln/core/server'
@@ -13,7 +12,7 @@ import type { ProjectService } from '../../../project'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../../events'
 import type { PreviewService } from '../../routing/preview'
 import type { CapsuleRuntimeObserver } from '../../runtime'
-import type { CapsuleOperationStepStore, CapsuleOperationTransitionOutput } from '../shared'
+import type { CapsuleOperationOutcome, CapsuleOperationStepStore } from '../shared'
 import type { RuntimeRepository } from './persistence'
 
 export type RuntimeOperationType = 'start' | 'stop'
@@ -37,12 +36,7 @@ export interface AcceptRuntimeInput extends SubmitRuntimeInput {
   gpus?: readonly IncusGpu[]
 }
 
-export interface RuntimeTransition {
-  operation: CapsuleOperationTransitionOutput
-  capsule: CapsuleState
-}
-
-export interface RuntimeAcceptance<TOperation extends RuntimeOperationType> extends RuntimeTransition {
+export interface RuntimeAcceptance<TOperation extends RuntimeOperationType> extends CapsuleOperationOutcome {
   newlyAccepted: boolean
   receipt: RuntimeReceipt<TOperation>
 }

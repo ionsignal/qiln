@@ -1,10 +1,9 @@
 import { CapsuleOperationType, CapsuleSshAccessCommandName, TargetType } from '@qiln/core/server'
-import { IncusError } from '../../../../errors'
-import { normalizeFailureDetails } from '../../failures'
-import { gpuDevices } from '../../placement'
+import { observeMutation } from './policy'
+import { CapsuleOperationStepRunner, type CapsuleOperationOutcome } from '../shared'
 import { capsuleInstanceName } from '../../resource/identity'
-import { CapsuleOperationStepRunner } from '../shared'
-import type { RuntimeExecutor, RuntimeExecutorDependencies, RuntimeFailureDisposition, RuntimeTransition } from './types'
+import { gpuDevices } from '../../placement'
+import type { RuntimeExecutor, RuntimeExecutorDependencies, RuntimeFailureDisposition } from './types'
 
 const StartStep = {
   START_RUNTIME: 'start_runtime',
@@ -56,44 +55,28 @@ export class StartExecutor implements RuntimeExecutor {
       disposition = 'cleanup_required'
 
       await runStep(StartStep.START_RUNTIME, async () => {
-        let providerError: unknown
-        try {
-          const instances = incus.project(project.getNamespace(input.ownerId)).instances
-          const instanceName = capsuleInstanceName(input.capsuleId)
-          // The assigned cards replace whatever a previous start attached.
-          if (input.gpus.length > 0) {
-            await instances.patchDevices(instanceName, gpuDevices(input.gpus))
-          }
-          await instances.start(instanceName)
-        } catch (error: unknown) {
-          providerError = error
-        }
-        const observation = await observer.observe(input.ownerId, input.capsuleId)
-        if (observation.kind === 'confirmed' && observation.status === 'online') {
-          stateEvents.publishChanged(input.ownerId, await repository.online(operationId, observation.runtimeIp))
-          return
-        }
-        if (observation.kind === 'confirmed') {
-          disposition = 'previous_confirmed'
-          throw (
-            providerError ??
-            new IncusError('Incus did not confirm the capsule online after the start request.', 'CONFLICT', {
-              operationId,
-              capsuleId: input.capsuleId,
-              providerStatus: observation.providerStatus,
-            })
+        const instances = incus.project(project.getNamespace(input.ownerId)).instances
+        const instanceName = capsuleInstanceName(input.capsuleId)
+        const observe = () => observer.observe(input.ownerId, input.capsuleId)
+        if (input.gpus.length > 0) {
+          phase = 'patch_devices'
+          const patched = await observeMutation(
+            'patch_devices',
+            () => instances.patchDevices(instanceName, gpuDevices(input.gpus)),
+            observe,
           )
+          if (!patched.ok) {
+            disposition = 'previous_confirmed'
+            throw patched.error
+          }
         }
-        throw new IncusError(
-          'The capsule runtime state could not be positively confirmed after the start request.',
-          'API_ERROR',
-          {
-            operationId,
-            capsuleId: input.capsuleId,
-            observationKind: observation.kind,
-            providerError: normalizeFailureDetails(providerError) ?? null,
-          },
-        )
+        phase = StartStep.START_RUNTIME
+        const started = await observeMutation('start', () => instances.start(instanceName), observe)
+        if (!started.ok) {
+          disposition = 'previous_confirmed'
+          throw started.error
+        }
+        stateEvents.publishChanged(input.ownerId, await repository.online(operationId, started.runtimeIp))
       })
 
       await runStep(StartStep.ENABLE_SSH, async () => {
@@ -106,8 +89,6 @@ export class StartExecutor implements RuntimeExecutor {
             capsuleId: input.capsuleId,
           })
         } catch (error: unknown) {
-          // The access fence defaults to blocked, so a failed enablement must
-          // not classify a runtime that is confirmed online as uncertain.
           console.warn(
             `[StartExecutor] Capsule '${input.capsuleId}' started, but SSH access could not be enabled and may remain blocked.`,
             error,
@@ -131,7 +112,7 @@ export class StartExecutor implements RuntimeExecutor {
     }
   }
 
-  private publishFailure(result: RuntimeTransition): void {
+  private publishFailure(result: CapsuleOperationOutcome): void {
     this.dependencies.operationEvents.publishChanged(result.operation)
     this.dependencies.stateEvents.publishChanged(result.operation.ownerId, result.capsule)
   }

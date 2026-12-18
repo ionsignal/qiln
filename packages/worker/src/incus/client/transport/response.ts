@@ -1,8 +1,9 @@
-import { isRecord } from '@qiln/core/server'
-import { detailsFromUnknown } from './error'
+import { detailsFromUnknown, isRecord } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
 import { IncusResponseSchema, type IncusOperation, type IncusResponse } from '../schemas/response'
 import type { Response } from 'undici'
+
+const REQUEST_REJECTIONS = new Set([400, 401, 403, 404, 405, 409, 412, 422])
 
 export interface IncusParsedResponse {
   envelope: IncusResponse
@@ -12,15 +13,6 @@ export interface IncusParsedResponse {
 export interface IncusResponseParseOptions {
   path: string
   method: string
-
-  /**
-   * Marks malformed or unsupported response evidence as an uncertain provider
-   * mutation outcome.
-   *
-   * Only a valid Incus error envelope agreeing with its HTTP error status is
-   * positively observed terminal provider failure evidence. HTTP status alone
-   * does not prove a mutation was rejected before it took effect.
-   */
   mutation?: boolean
 }
 
@@ -37,31 +29,11 @@ function providerErrorCode(code: number): IncusError['code'] {
   return 'API_ERROR'
 }
 
-function parseFailureDetails(
-  response: Response,
-  options: IncusResponseParseOptions,
-  error: unknown,
-): Record<string, unknown> {
+function unconfirmed(options: IncusResponseParseOptions, status: number): Record<string, unknown> {
   return {
     path: options.path,
     method: options.method,
-    status: response.status,
-    uncertainProviderOutcome: options.mutation === true,
-    terminalProviderStateObserved: false,
-    error: detailsFromUnknown(error),
-  }
-}
-
-function unexpectedStatusDetails(
-  response: Response,
-  options: IncusResponseParseOptions,
-  envelopeType?: IncusResponse['type'],
-): Record<string, unknown> {
-  return {
-    path: options.path,
-    method: options.method,
-    status: response.status,
-    envelopeType: envelopeType ?? null,
+    status,
     uncertainProviderOutcome: options.mutation === true,
     terminalProviderStateObserved: false,
   }
@@ -71,15 +43,16 @@ function assertHttpAgreement(response: Response, envelope: IncusResponse, option
   const status = response.status
   const agrees =
     envelope.type === 'sync'
-      ? response.ok && status !== 202
+      ? status === 200 || status === 201
       : envelope.type === 'async'
         ? status === 202
-        : status >= 400 && status <= 599 && envelope.error_code === status
+        : envelope.error_code === status
   if (agrees) {
     return
   }
   throw new IncusError('Incus response envelope does not agree with its HTTP status.', 'VALIDATION_ERROR', {
-    ...unexpectedStatusDetails(response, options, envelope.type),
+    ...unconfirmed(options, status),
+    envelopeType: envelope.type,
     ...(envelope.type === 'error' ? { errorCode: envelope.error_code } : {}),
   })
 }
@@ -90,7 +63,8 @@ function assertHttpAgreement(response: Response, envelope: IncusResponse, option
  *
  * Mutation callers must not infer certainty from the error class or code. A
  * validation, conflict, authorization, or API error may still originate from a
- * malformed or otherwise ambiguous mutation response.
+ * malformed or otherwise ambiguous mutation response. Every other mutation
+ * failure leaves the provider outcome uncertain.
  */
 export function isObservedTerminalProviderFailure(error: unknown): error is IncusError {
   if (!(error instanceof IncusError) || !isRecord(error.details)) {
@@ -100,15 +74,16 @@ export function isObservedTerminalProviderFailure(error: unknown): error is Incu
 }
 
 /**
- * Parses and validates one Incus universal response envelope.
- *
- * A sync envelope requires successful HTTP status other than 202. An async
- * envelope requires HTTP 202. An error envelope requires HTTP 4xx or 5xx with
- * an identical error_code before it can establish provider failure evidence.
- *
- * A malformed or non-Incus mutation response never becomes definite provider
- * failure evidence. It is marked uncertain and normalized by the transport
- * mutation boundary.
+ * Returns true only for a positively observed Incus resource-not-found. Absence
+ * must never be inferred from a missing operation record or any other failure.
+ */
+export function isProviderNotFound(error: unknown): boolean {
+  return isObservedTerminalProviderFailure(error) && error.code === 'NOT_FOUND'
+}
+
+/**
+ * Envelope validation and HTTP agreement precede outcome classification.
+ * Failure to read the response never proves that a write had no effect.
  */
 export async function parseIncusResponse(
   response: Response,
@@ -119,18 +94,15 @@ export async function parseIncusResponse(
     raw = await response.json()
   } catch (error: unknown) {
     throw new IncusError('Failed to parse Incus response JSON.', 'VALIDATION_ERROR', {
-      ...parseFailureDetails(response, options, error),
+      ...unconfirmed(options, response.status),
+      error: detailsFromUnknown(error),
     })
   }
   const envelope = IncusResponseSchema.safeParse(raw)
   if (!envelope.success) {
-    throw new IncusError('Malformed Incus Response Envelope', 'VALIDATION_ERROR', {
-      path: options.path,
-      method: options.method,
-      status: response.status,
+    throw new IncusError('Malformed Incus response envelope.', 'VALIDATION_ERROR', {
+      ...unconfirmed(options, response.status),
       validation: envelope.error.format(),
-      uncertainProviderOutcome: options.mutation === true,
-      terminalProviderStateObserved: false,
     })
   }
   assertHttpAgreement(response, envelope.data, options)
@@ -142,19 +114,11 @@ export async function parseIncusResponse(
 
 /**
  * Returns synchronous Incus response metadata or throws a classified provider
- * error.
- *
- * An Incus error envelope whose HTTP agreement was validated by the parser is
- * positively observed terminal provider failure evidence. An async envelope is
- * not accepted by a synchronous request boundary.
+ * error. An async envelope is not accepted by a synchronous request boundary.
  */
 export function data(
   parsed: IncusParsedResponse,
-  options: {
-    path: string
-    method: string
-    mutation?: boolean
-  },
+  options: IncusResponseParseOptions,
 ): {
   data: unknown
   etag?: string
@@ -165,11 +129,8 @@ export function data(
   }
   if (envelope.type === 'async') {
     throw new IncusError('Expected sync response, got async operation', 'API_ERROR', {
-      path: options.path,
-      method: options.method,
+      ...unconfirmed(options, 202),
       operationId: envelope.metadata.id,
-      terminalProviderStateObserved: false,
-      uncertainProviderOutcome: options.mutation === true,
     })
   }
   return {
@@ -190,6 +151,7 @@ export function operation(
   options: {
     path: string
     method: string
+    project?: string
   },
 ):
   | {
@@ -212,13 +174,12 @@ export function operation(
     }
   }
   const operationId = envelope.metadata.id
-  if (new URL(envelope.operation, 'http://localhost').pathname !== `/1.0/operations/${encodeURIComponent(operationId)}`) {
+  const expected = `/1.0/operations/${operationId}`
+  const scoped = options.project === undefined ? null : `${expected}?project=${encodeURIComponent(options.project)}`
+  if (envelope.operation !== expected && envelope.operation !== scoped) {
     throw new IncusError('Incus async operation reference does not match its operation metadata.', 'VALIDATION_ERROR', {
-      path: options.path,
-      method: options.method,
+      ...unconfirmed({ ...options, mutation: true }, 202),
       operationId,
-      uncertainProviderOutcome: true,
-      terminalProviderStateObserved: false,
     })
   }
   return {
@@ -236,10 +197,7 @@ export function operation(
  * otherwise ambiguous responses fail closed.
  */
 export async function readError(response: Response, path: string, method: string): Promise<IncusError> {
-  const options = {
-    path,
-    method,
-  }
+  const options = { path, method }
   let parsed: IncusParsedResponse
   try {
     parsed = await parseIncusResponse(response, options)
@@ -248,31 +206,26 @@ export async function readError(response: Response, path: string, method: string
       return error
     }
     return new IncusError('Failed to validate Incus raw read error response.', 'VALIDATION_ERROR', {
-      ...parseFailureDetails(response, options, error),
+      ...unconfirmed(options, response.status),
+      error: detailsFromUnknown(error),
     })
   }
   if (parsed.envelope.type === 'error') {
     return providerError(parsed.envelope.error, parsed.envelope.error_code, options)
   }
   return new IncusError('Expected an Incus error envelope for a failed raw read.', 'VALIDATION_ERROR', {
-    ...unexpectedStatusDetails(response, options, parsed.envelope.type),
+    ...unconfirmed(options, response.status),
+    envelopeType: parsed.envelope.type,
   })
 }
 
-function providerError(
-  message: string,
-  code: number,
-  options: {
-    path: string
-    method: string
-    mutation?: boolean
-  },
-): IncusError {
-  return new IncusError(message, providerErrorCode(code), {
+function providerError(message: string, code: number, options: IncusResponseParseOptions): IncusError {
+  const uncertain = options.mutation === true && !REQUEST_REJECTIONS.has(code)
+  return new IncusError(message, uncertain ? 'TRANSPORT_ERROR' : providerErrorCode(code), {
     path: options.path,
     method: options.method,
     code,
-    terminalProviderStateObserved: true,
-    uncertainProviderOutcome: false,
+    terminalProviderStateObserved: !uncertain,
+    uncertainProviderOutcome: uncertain,
   })
 }

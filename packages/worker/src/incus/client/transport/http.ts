@@ -1,8 +1,9 @@
 import fs from 'node:fs'
 import { Agent, fetch, Headers, type Response } from 'undici'
+import { detailsFromUnknown } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
 import { parseIncusEndpoint } from '../../../endpoint'
-import { detailsFromUnknown, messageFromUnknown } from './error'
+import { messageFromUnknown } from './error'
 import { resolveTls } from './tls'
 import type { WorkerIncusConfig } from '../../../types'
 import type { IncusMutationOptions, IncusRawMutationOptions, IncusRequestOptions } from '../types'
@@ -54,6 +55,9 @@ export function resolveIncusEndpoints(config: WorkerIncusConfig): IncusEndpoints
  *
  * Response-envelope interpretation belongs to `response.ts`. Async operation
  * tracking and WebSocket lifecycle belong to their dedicated components.
+ *
+ * Redirects are never followed, so a mutation cannot be re-dispatched to
+ * another destination or method; a redirect fails envelope validation.
  */
 export class IncusHttp {
   private readonly agent: Agent
@@ -106,37 +110,15 @@ export class IncusHttp {
   /**
    * Sends a request whose body, when present, is encoded as JSON.
    *
-   * Redirects are never followed, so a mutation cannot be re-dispatched to
-   * another destination or method; a redirect fails envelope validation.
-   *
    * This method deliberately returns the raw response. Incus envelope parsing
    * and provider-outcome classification remain centralized in `response.ts`.
    */
   public async json(path: string, method: string, options?: IncusMutationOptions): Promise<Response> {
-    this.assertOpen()
-
     const headers = this.headers(options)
     if (options?.body !== undefined && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json')
     }
-    const finalPath = this.query(path, options)
-    try {
-      return await fetch(`${this.endpoints.baseUrl}${finalPath}`, {
-        method,
-        dispatcher: this.agent,
-        body: options?.body === undefined ? undefined : JSON.stringify(options.body),
-        headers,
-        signal: options?.signal,
-        redirect: 'manual',
-      })
-    } catch (error: unknown) {
-      throw new IncusError(`Incus transport request failed: ${messageFromUnknown(error)}`, 'TRANSPORT_ERROR', {
-        path: finalPath,
-        method,
-        aborted: options?.signal?.aborted ?? false,
-        error: detailsFromUnknown(error),
-      })
-    }
+    return await this.send(path, method, headers, options?.body === undefined ? undefined : JSON.stringify(options.body), options)
   }
 
   /**
@@ -147,29 +129,11 @@ export class IncusHttp {
    * type.
    */
   public async raw(path: string, method: string, options?: IncusRawMutationOptions): Promise<Response> {
-    this.assertOpen()
-
     const headers = this.headers(options)
     if (options?.body !== undefined && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/octet-stream')
     }
-    const finalPath = this.query(path, options)
-    try {
-      return await fetch(`${this.endpoints.baseUrl}${finalPath}`, {
-        method,
-        dispatcher: this.agent,
-        body: options?.body,
-        headers,
-        signal: options?.signal,
-      })
-    } catch (error: unknown) {
-      throw new IncusError(`Incus transport request failed: ${messageFromUnknown(error)}`, 'TRANSPORT_ERROR', {
-        path: finalPath,
-        method,
-        aborted: options?.signal?.aborted ?? false,
-        error: detailsFromUnknown(error),
-      })
-    }
+    return await this.send(path, method, headers, options?.body, options)
   }
 
   /**
@@ -189,6 +153,35 @@ export class IncusHttp {
       })
     } catch (error: unknown) {
       console.warn('[IncusHttp] Failed to begin Incus HTTP agent shutdown.', error)
+    }
+  }
+
+  private async send(
+    path: string,
+    method: string,
+    headers: Headers,
+    body: string | Uint8Array | undefined,
+    options?: IncusRequestOptions,
+  ): Promise<Response> {
+    this.assertOpen()
+
+    const finalPath = this.query(path, options)
+    try {
+      return await fetch(`${this.endpoints.baseUrl}${finalPath}`, {
+        method,
+        dispatcher: this.agent,
+        body,
+        headers,
+        signal: options?.signal,
+        redirect: 'manual',
+      })
+    } catch (error: unknown) {
+      throw new IncusError(`Incus transport request failed: ${messageFromUnknown(error)}`, 'TRANSPORT_ERROR', {
+        path: finalPath,
+        method,
+        aborted: options?.signal?.aborted ?? false,
+        error: detailsFromUnknown(error),
+      })
     }
   }
 

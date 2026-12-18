@@ -1,14 +1,12 @@
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import {
   CapsuleActorReferenceSchema,
-  CapsuleOperationStatus,
+  CapsuleOperationNonterminalStatusValues,
   type CapsulePersistence,
   type CapsuleTables,
 } from '@qiln/core/server'
 import type { PersistedCapsuleOperation } from './types'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
-
-const NONTERMINAL_OPERATION_STATUSES = [CapsuleOperationStatus.ACCEPTED, CapsuleOperationStatus.RUNNING] as const
 
 /**
  * Generic read-only access to durable capsule operations.
@@ -53,7 +51,7 @@ export class CapsuleOperationReader<
     const operations = await db
       .select()
       .from(persistence)
-      .where(inArray(persistence.status, NONTERMINAL_OPERATION_STATUSES))
+      .where(inArray(persistence.status, CapsuleOperationNonterminalStatusValues))
       .orderBy(asc(persistence.acceptedAt), asc(persistence.id))
     return operations.map(operation => this.toPersistedOperation(operation))
   }

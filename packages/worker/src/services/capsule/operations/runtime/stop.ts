@@ -5,10 +5,10 @@ import {
   TargetType,
 } from '@qiln/core/server'
 import { IncusError } from '../../../../errors'
-import { normalizeFailureDetails } from '../../failures'
 import { capsuleInstanceName } from '../../resource/identity'
-import { CapsuleOperationStepRunner } from '../shared'
-import type { RuntimeExecutor, RuntimeExecutorDependencies, RuntimeFailureDisposition, RuntimeTransition } from './types'
+import { CapsuleOperationStepRunner, type CapsuleOperationOutcome } from '../shared'
+import { observeMutation } from './policy'
+import type { RuntimeExecutor, RuntimeExecutorDependencies, RuntimeFailureDisposition } from './types'
 
 const StopStep = {
   REVOKE_SSH: 'revoke_ssh',
@@ -65,8 +65,13 @@ export class StopExecutor implements RuntimeExecutor {
           capsuleId: input.capsuleId,
           reason: SshAccessBlockReason.CAPSULE_STOP,
         })
-        if (!result.revocation?.relayClosureConfirmed) {
-          throw new IncusError('Host SSH policy did not confirm capsule relay closure.', 'CONFLICT', {
+        if (
+          result.access.capsuleId !== input.capsuleId ||
+          result.access.state !== 'blocked' ||
+          result.access.blockReason !== SshAccessBlockReason.CAPSULE_STOP ||
+          result.revocation?.relayClosureConfirmed !== true
+        ) {
+          throw new IncusError('SSH policy did not confirm blocked capsule access and relay closure.', 'CONFLICT', {
             operationId,
             capsuleId: input.capsuleId,
           })
@@ -80,38 +85,17 @@ export class StopExecutor implements RuntimeExecutor {
       disposition = 'cleanup_required'
 
       await runStep(StopStep.STOP_RUNTIME, async () => {
-        let providerError: unknown
-        try {
-          await incus.project(project.getNamespace(input.ownerId)).instances.stop(capsuleInstanceName(input.capsuleId))
-        } catch (error: unknown) {
-          providerError = error
-        }
-        const observation = await observer.observe(input.ownerId, input.capsuleId)
-        if (observation.kind === 'confirmed' && observation.status === 'offline') {
-          return
-        }
-        if (observation.kind === 'confirmed') {
-          disposition = 'previous_confirmed'
-          confirmedRuntimeIp = observation.runtimeIp
-          throw (
-            providerError ??
-            new IncusError('Incus did not confirm the capsule offline after the stop request.', 'CONFLICT', {
-              operationId,
-              capsuleId: input.capsuleId,
-              providerStatus: observation.providerStatus,
-            })
-          )
-        }
-        throw new IncusError(
-          'The capsule runtime state could not be positively confirmed after the stop request.',
-          'API_ERROR',
-          {
-            operationId,
-            capsuleId: input.capsuleId,
-            observationKind: observation.kind,
-            providerError: normalizeFailureDetails(providerError) ?? null,
-          },
+        const instances = incus.project(project.getNamespace(input.ownerId)).instances
+        const stopped = await observeMutation(
+          'stop',
+          () => instances.stop(capsuleInstanceName(input.capsuleId)),
+          () => observer.observe(input.ownerId, input.capsuleId),
         )
+        if (!stopped.ok) {
+          disposition = 'previous_confirmed'
+          confirmedRuntimeIp = stopped.runtimeIp
+          throw stopped.error
+        }
       })
 
       phase = 'complete_operation'
@@ -136,7 +120,7 @@ export class StopExecutor implements RuntimeExecutor {
     }
   }
 
-  private publish(result: RuntimeTransition): void {
+  private publish(result: CapsuleOperationOutcome): void {
     this.dependencies.operationEvents.publishChanged(result.operation)
     this.dependencies.stateEvents.publishChanged(result.operation.ownerId, result.capsule)
   }

@@ -18,11 +18,18 @@ const IncusNetworkSchema = z.preprocess(
   z.record(z.string(), IncusNetworkInterfaceSchema).optional(),
 )
 
-export const IncusStateSchema = z.object({
-  status: z.string(),
-  status_code: z.number(),
-  network: IncusNetworkSchema,
-})
+export const IncusStateSchema = z
+  .object({
+    status: z.string(),
+    status_code: z.int(),
+    network: IncusNetworkSchema,
+  })
+  .refine(
+    state =>
+      (state.status === 'Stopped') === (state.status_code === 102) &&
+      (state.status === 'Running') === (state.status_code === 103),
+    'Incus runtime status and status code disagree.',
+  )
 
 export type IncusAddress = z.infer<typeof IncusAddressSchema>
 export type IncusNetworkInterface = z.infer<typeof IncusNetworkInterfaceSchema>

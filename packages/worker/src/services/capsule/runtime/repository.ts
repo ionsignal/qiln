@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, notExists } from 'drizzle-orm'
 import {
-  CapsuleOperationStatus,
+  CapsuleOperationNonterminalStatusValues,
   type CapsulePersistence,
   type CapsuleTables,
   type CapsuleTransaction,
@@ -20,7 +20,6 @@ import type {
 } from './types'
 
 const RECONCILIATION_STATUSES = ['offline', 'starting', 'online', 'stopping', 'error'] as const
-const NONTERMINAL_OPERATION_STATUSES = [CapsuleOperationStatus.ACCEPTED, CapsuleOperationStatus.RUNNING] as const
 
 /**
  * Persistence for observation-only runtime reconciliation.
@@ -60,7 +59,7 @@ export class CapsuleRuntimeRepository<
               .where(
                 and(
                   eq(capsuleOperations.capsuleId, capsules.id),
-                  inArray(capsuleOperations.status, NONTERMINAL_OPERATION_STATUSES),
+                  inArray(capsuleOperations.status, CapsuleOperationNonterminalStatusValues),
                 ),
               ),
           ),
@@ -160,7 +159,7 @@ export class CapsuleRuntimeRepository<
     const [operation] = await tx
       .select({ id: operations.id })
       .from(operations)
-      .where(and(eq(operations.capsuleId, capsule.id), inArray(operations.status, NONTERMINAL_OPERATION_STATUSES)))
+      .where(and(eq(operations.capsuleId, capsule.id), inArray(operations.status, CapsuleOperationNonterminalStatusValues)))
       .limit(1)
     if (operation) {
       throw new IncusError('Runtime reconciliation cannot write while a capsule operation owns the aggregate.', 'CONFLICT', {

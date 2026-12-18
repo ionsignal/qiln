@@ -1,4 +1,5 @@
 import { IncusError } from '../../../../errors'
+import { isProviderNotFound } from '../../../../incus/client/transport/response'
 import { failureCodeFromUnknown } from '../../failures'
 import type { IncusClient } from '../../../../incus/client'
 import type { SnapshotRepository } from './persistence'
@@ -45,8 +46,6 @@ export class SnapshotProvider {
         await this.recordError(resource, error)
         throw error
       }
-      // A failed outcome write must not erase a possibly committed `created`
-      // record or authorize compensation from process-local knowledge alone.
       await this.dependencies.repository.created(input.operationId, resource.id)
     }
   }
@@ -88,15 +87,13 @@ export class SnapshotProvider {
         .project(deleting.project)
         .storage.snapshots.delete(deleting.pool, deleting.sourceVolume, deleting.snapshotName)
     } catch (error: unknown) {
-      if (error instanceof IncusError && error.code === 'NOT_FOUND') {
+      if (isProviderNotFound(error)) {
         outcome = 'missing'
       } else {
         await this.recordError(deleting, error)
         throw error
       }
     }
-    // Provider errors and persistence errors are separate so a failed outcome
-    // write cannot be mistaken for a provider-confirmed missing snapshot.
     await this.dependencies.repository.deleted(resource.operationId, resource.id, outcome)
   }
 

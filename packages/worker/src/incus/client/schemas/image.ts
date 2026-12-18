@@ -6,10 +6,13 @@ import { CapsuleRootfsImageFingerprintSchema } from '@qiln/core/server'
  *
  * Qiln resolves a mutable Blueprint alias only at create acceptance. Later
  * branch reconstruction verifies and uses this full fingerprint directly.
+ * Architecture is checked independently when selecting a seed environment.
  */
 export const IncusImageSchema = z
   .object({
     fingerprint: CapsuleRootfsImageFingerprintSchema,
+    architecture: z.string().min(1),
+    type: z.enum(['container', 'virtual-machine']),
   })
   .loose()
 

@@ -1,5 +1,5 @@
 import { extractIpv4 } from '../../../incus/utils'
-import { isObservedTerminalProviderFailure } from '../../../incus/client/transport/response'
+import { isProviderNotFound } from '../../../incus/client/transport/response'
 import { capsuleInstanceName } from '../resource/identity'
 import type { IncusClient } from '../../../incus/client/index'
 import type { ProjectService } from '../../project'
@@ -44,7 +44,7 @@ export class CapsuleRuntimeObserver {
         providerStatus: data.status,
       }
     } catch (error: unknown) {
-      if (isObservedTerminalProviderFailure(error) && error.code === 'NOT_FOUND') {
+      if (isProviderNotFound(error)) {
         return {
           kind: 'missing',
         }

@@ -3,6 +3,7 @@ import {
   CapsuleDestroyDigestSchema,
   CapsuleDestroyObservationSchema,
   CapsuleDestroyPlanSchema,
+  SshAccessMutationOutputSchema,
   compareStrings,
   digestCanonicalJsonValue,
   toCanonicalJsonValue,
@@ -15,9 +16,10 @@ import {
   type CapsuleTransaction,
   type SshAccessMutationOutput,
 } from '@qiln/core/server'
-import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError } from '../../../../../errors'
 import { lockOperation } from '../../../locks'
+import { assertOperationLedger } from '../../shared'
+import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { DestroyCapsule, DestroyOperation } from '../types'
 
 type DestroyPlanRow = CapsuleTables['capsuleDestroyOperations']['$inferSelect']
@@ -54,6 +56,20 @@ function planDigest(plan: CapsuleDestroyPlan): string {
   return digestCanonicalJsonValue(plan, {
     context: 'destroy immutable plan',
   })
+}
+
+/**
+ * Shape validation is not SSH authorization. Evidence must prove blocked
+ * access and confirmed relay closure for this exact capsule.
+ */
+function provesRevocation(value: unknown, capsuleId: string): boolean {
+  const parsed = SshAccessMutationOutputSchema.safeParse(value)
+  return (
+    parsed.success &&
+    parsed.data.access.capsuleId === capsuleId &&
+    parsed.data.access.state === 'blocked' &&
+    parsed.data.revocation?.relayClosureConfirmed === true
+  )
 }
 
 /**
@@ -119,10 +135,8 @@ export class DestroyTargets<
   }
 
   /**
-   * Records the SSH authority's response for this exact capsule.
-   *
-   * Shape validation is not SSH authorization. The executor must obtain this
-   * response directly from the authenticated authority command.
+   * Records the SSH authority's response for this exact capsule. The executor
+   * must obtain it directly from the authority command.
    */
   public async recordRevocation(operationId: string, value: SshAccessMutationOutput): Promise<void> {
     await this.persistence.db.transaction(async tx => {
@@ -132,10 +146,14 @@ export class DestroyTargets<
           operationId,
         })
       }
-      if (value.access.capsuleId !== state.operation.capsuleId || value.access.state !== 'blocked') {
-        throw new IncusError('SSH revocation does not prove blocked access for the destroyed capsule.', 'CONFLICT', {
-          operationId,
-        })
+      if (!provesRevocation(value, state.operation.capsuleId)) {
+        throw new IncusError(
+          'SSH revocation does not prove blocked access and relay closure for the destroyed capsule.',
+          'CONFLICT',
+          {
+            operationId,
+          },
+        )
       }
       const operations = this.persistence.tables.capsuleDestroyOperations
       const [updated] = await tx
@@ -197,6 +215,10 @@ export class DestroyTargets<
     })
   }
 
+  /**
+   * The gate for every destroy provider mutation. Persisted SSH evidence is
+   * revalidated rather than trusted for its mere presence.
+   */
   public async intent(operationId: string, resourceId: string): Promise<DestroyTargetRow> {
     return await this.persistence.db.transaction(async tx => {
       const state = await this.lock(tx, operationId)
@@ -204,7 +226,7 @@ export class DestroyTargets<
       if (
         state.operation.providerMutationStartedAt === null ||
         state.plan.sshRevokedAt === null ||
-        state.plan.sshRevocation === null ||
+        !provesRevocation(state.plan.sshRevocation, state.operation.capsuleId) ||
         resource.status !== 'planned' ||
         resource.before === null ||
         resource.after !== null ||
@@ -339,21 +361,10 @@ export class DestroyTargets<
   }
 
   private assertRunning(operation: DestroyOperation, capsule: DestroyCapsule): void {
-    if (
-      operation.type !== 'destroy' ||
-      operation.status !== 'running' ||
-      operation.executionStartedAt === null ||
-      operation.completedAt !== null ||
-      operation.failedAt !== null ||
-      operation.failureCode !== null ||
-      operation.failureMessage !== null ||
-      operation.failureDetails !== null ||
-      capsule.lifecycleStatus !== 'destroying' ||
-      capsule.destroyedAt !== null
-    ) {
-      throw new IncusError('Target accounting requires a fenced running destroy operation.', 'CONFLICT', {
-        operationId: operation.id,
-      })
+    const message = 'Target accounting requires a fenced running destroy operation.'
+    assertOperationLedger(operation, { status: 'running' }, message)
+    if (capsule.lifecycleStatus !== 'destroying' || capsule.destroyedAt !== null) {
+      throw new IncusError(message, 'CONFLICT', { operationId: operation.id })
     }
   }
 

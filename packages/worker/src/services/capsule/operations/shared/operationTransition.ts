@@ -1,5 +1,6 @@
+import { toCapsuleState, type CapsuleStateSource } from './capsuleState'
 import type { CapsuleOperationStatusValue, CapsuleOperationTypeValue } from '@qiln/core/server'
-import type { CapsuleOperationTransitionOutput } from './types'
+import type { CapsuleOperationOutcome, CapsuleOperationTransitionOutput } from './types'
 
 export interface CapsuleOperationTransitionInput {
   ownerId: string
@@ -7,6 +8,17 @@ export interface CapsuleOperationTransitionInput {
   operationType: CapsuleOperationTypeValue
   operationStatus: CapsuleOperationStatusValue
   capsuleId: string
+}
+
+/**
+ * Base-ledger fields identifying a committed operation transition.
+ */
+export interface CapsuleOperationOutcomeSource {
+  id: string
+  ownerId: string
+  capsuleId: string
+  type: CapsuleOperationTypeValue
+  status: CapsuleOperationStatusValue
 }
 
 /**
@@ -27,5 +39,25 @@ export function toCapsuleOperationTransition(input: CapsuleOperationTransitionIn
     operationType: input.operationType,
     operationStatus: input.operationStatus,
     capsuleId: input.capsuleId,
+  }
+}
+
+/**
+ * Pairs a committed operation row with the committed capsule row it fenced or
+ * changed. Callers select both from the same committed transaction.
+ */
+export function toOperationOutcome(
+  operation: CapsuleOperationOutcomeSource,
+  capsule: CapsuleStateSource,
+): CapsuleOperationOutcome {
+  return {
+    operation: toCapsuleOperationTransition({
+      ownerId: operation.ownerId,
+      operationId: operation.id,
+      operationType: operation.type,
+      operationStatus: operation.status,
+      capsuleId: operation.capsuleId,
+    }),
+    capsule: toCapsuleState(capsule),
   }
 }
