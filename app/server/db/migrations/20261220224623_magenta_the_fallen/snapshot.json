@@ -2,7 +2,7 @@
   "type": "base",
   "version": "9",
   "dialect": "postgres",
-  "id": "4a29086d-5a85-4957-acca-0d41f9e6298b",
+  "id": "ea727e9c-383e-413c-856f-5d3ec348f688",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -318,6 +318,23 @@
       "statementTarget": [
         "enum",
         "public",
+        "capsule_seed_role"
+      ],
+      "writes": [
+        "s|enum|public.capsule_seed_role",
+        "n|enum|public.capsule_seed_role",
+        "e|enum|public.capsule_seed_role",
+        "n|type|public.capsule_seed_role"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
         "capsule_snapshot_create_resource_status"
       ],
       "writes": [
@@ -359,6 +376,23 @@
         "n|enum|public.capsule_snapshot_resource_provider",
         "e|enum|public.capsule_snapshot_resource_provider",
         "n|type|public.capsule_snapshot_resource_provider"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "seed_build_status"
+      ],
+      "writes": [
+        "s|enum|public.seed_build_status",
+        "n|enum|public.seed_build_status",
+        "e|enum|public.seed_build_status",
+        "n|type|public.seed_build_status"
       ],
       "reads": [
         "n|sch|public"
@@ -672,6 +706,26 @@
       "statementTarget": [
         "table",
         "public",
+        "capsule_seed_bindings"
+      ],
+      "writes": [
+        "s|tbl|public.capsule_seed_bindings",
+        "n|tbl|public.capsule_seed_bindings",
+        "e|tbl|public.capsule_seed_bindings",
+        "n|rel|public.capsule_seed_bindings",
+        "n|type|public.capsule_seed_bindings",
+        "n|rel|public.capsule_seed_bindings_pkey"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.capsule_seed_role"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
         "capsule_snapshot_create_resources"
       ],
       "writes": [
@@ -748,6 +802,26 @@
         "n|sch|public",
         "n|enum|public.capsule_lifecycle_status",
         "n|enum|public.capsule_runtime_status"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "seed_builds"
+      ],
+      "writes": [
+        "s|tbl|public.seed_builds",
+        "n|tbl|public.seed_builds",
+        "e|tbl|public.seed_builds",
+        "n|rel|public.seed_builds",
+        "n|type|public.seed_builds",
+        "n|rel|public.seed_builds_pkey"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.seed_build_status"
       ]
     },
     {
@@ -1891,6 +1965,46 @@
       "statementTarget": [
         "index",
         "public",
+        "capsule_seed_bindings",
+        "capsule_seed_bindings_build_idx"
+      ],
+      "writes": [
+        "s|idx|public.capsule_seed_bindings_build_idx",
+        "n|idx|public.capsule_seed_bindings_build_idx",
+        "e|idx|public.capsule_seed_bindings_build_idx",
+        "n|rel|public.capsule_seed_bindings_build_idx"
+      ],
+      "reads": [
+        "n|tbl|public.capsule_seed_bindings",
+        "n|sch|public",
+        "n|col|public.capsule_seed_bindings.build_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "capsule_seed_bindings",
+        "capsule_seed_bindings_builder_unique_idx"
+      ],
+      "writes": [
+        "s|idx|public.capsule_seed_bindings_builder_unique_idx",
+        "n|idx|public.capsule_seed_bindings_builder_unique_idx",
+        "e|idx|public.capsule_seed_bindings_builder_unique_idx",
+        "n|rel|public.capsule_seed_bindings_builder_unique_idx"
+      ],
+      "reads": [
+        "n|tbl|public.capsule_seed_bindings",
+        "n|sch|public",
+        "n|col|public.capsule_seed_bindings.build_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
         "capsule_snapshot_create_resources",
         "capsule_snap_create_resources_operation_idx"
       ],
@@ -2259,6 +2373,89 @@
         "n|sch|public",
         "n|col|public.capsules.owner_id",
         "n|col|public.capsules.name"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "seed_builds",
+        "seed_builds_builder_operation_unique_idx"
+      ],
+      "writes": [
+        "s|idx|public.seed_builds_builder_operation_unique_idx",
+        "n|idx|public.seed_builds_builder_operation_unique_idx",
+        "e|idx|public.seed_builds_builder_operation_unique_idx",
+        "n|rel|public.seed_builds_builder_operation_unique_idx"
+      ],
+      "reads": [
+        "n|tbl|public.seed_builds",
+        "n|sch|public",
+        "n|col|public.seed_builds.builder_operation_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "seed_builds",
+        "seed_builds_protected_digest_unique_idx"
+      ],
+      "writes": [
+        "s|idx|public.seed_builds_protected_digest_unique_idx",
+        "n|idx|public.seed_builds_protected_digest_unique_idx",
+        "e|idx|public.seed_builds_protected_digest_unique_idx",
+        "n|rel|public.seed_builds_protected_digest_unique_idx"
+      ],
+      "reads": [
+        "n|tbl|public.seed_builds",
+        "n|sch|public",
+        "n|col|public.seed_builds.digest"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "seed_builds",
+        "seed_builds_provider_volume_unique_idx"
+      ],
+      "writes": [
+        "s|idx|public.seed_builds_provider_volume_unique_idx",
+        "n|idx|public.seed_builds_provider_volume_unique_idx",
+        "e|idx|public.seed_builds_provider_volume_unique_idx",
+        "n|rel|public.seed_builds_provider_volume_unique_idx"
+      ],
+      "reads": [
+        "n|tbl|public.seed_builds",
+        "n|sch|public",
+        "n|col|public.seed_builds.project",
+        "n|col|public.seed_builds.pool",
+        "n|col|public.seed_builds.volume"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "seed_builds",
+        "seed_builds_pool_status_idx"
+      ],
+      "writes": [
+        "s|idx|public.seed_builds_pool_status_idx",
+        "n|idx|public.seed_builds_pool_status_idx",
+        "e|idx|public.seed_builds_pool_status_idx",
+        "n|rel|public.seed_builds_pool_status_idx"
+      ],
+      "reads": [
+        "n|tbl|public.seed_builds",
+        "n|sch|public",
+        "n|col|public.seed_builds.pool",
+        "n|col|public.seed_builds.status"
       ]
     },
     {
@@ -3048,6 +3245,52 @@
       "statementTarget": [
         "table",
         "public",
+        "capsule_seed_bindings"
+      ],
+      "writes": [
+        "s|fk|public.capsule_seed_bindings.capsule_seed_bindings_operation_id_capsule_operations_id_fkey",
+        "n|fk|public.capsule_seed_bindings.capsule_seed_bindings_operation_id_capsule_operations_id_fkey",
+        "e|fk|public.capsule_seed_bindings.capsule_seed_bindings_operation_id_capsule_operations_id_fkey",
+        "n|con|public.capsule_seed_bindings.capsule_seed_bindings_operation_id_capsule_operations_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.capsule_seed_bindings",
+        "n|sch|public",
+        "n|tbl|public.capsule_operations",
+        "n|sch|public",
+        "n|col|public.capsule_seed_bindings.operation_id",
+        "n|col|public.capsule_operations.id",
+        "e|uniqueness|public.capsule_operations.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "capsule_seed_bindings"
+      ],
+      "writes": [
+        "s|fk|public.capsule_seed_bindings.capsule_seed_bindings_build_id_seed_builds_id_fkey",
+        "n|fk|public.capsule_seed_bindings.capsule_seed_bindings_build_id_seed_builds_id_fkey",
+        "e|fk|public.capsule_seed_bindings.capsule_seed_bindings_build_id_seed_builds_id_fkey",
+        "n|con|public.capsule_seed_bindings.capsule_seed_bindings_build_id_seed_builds_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.capsule_seed_bindings",
+        "n|sch|public",
+        "n|tbl|public.seed_builds",
+        "n|sch|public",
+        "n|col|public.capsule_seed_bindings.build_id",
+        "n|col|public.seed_builds.id",
+        "e|uniqueness|public.seed_builds.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
         "capsule_snapshot_create_resources"
       ],
       "writes": [
@@ -3249,6 +3492,29 @@
         "n|col|public.users.id",
         "e|uniqueness|public.users.id"
       ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "seed_builds"
+      ],
+      "writes": [
+        "s|fk|public.seed_builds.seed_builds_builder_operation_id_capsule_operations_id_fkey",
+        "n|fk|public.seed_builds.seed_builds_builder_operation_id_capsule_operations_id_fkey",
+        "e|fk|public.seed_builds.seed_builds_builder_operation_id_capsule_operations_id_fkey",
+        "n|con|public.seed_builds.seed_builds_builder_operation_id_capsule_operations_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.seed_builds",
+        "n|sch|public",
+        "n|tbl|public.capsule_operations",
+        "n|sch|public",
+        "n|col|public.seed_builds.builder_operation_id",
+        "n|col|public.capsule_operations.id",
+        "e|uniqueness|public.capsule_operations.id"
+      ]
     }
   ],
   "ddl": [
@@ -3344,6 +3610,12 @@
     },
     {
       "schema": "public",
+      "name": "capsule_seed_bindings",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
       "name": "capsule_snapshot_create_resources",
       "isRlsEnabled": false,
       "entityType": "tables"
@@ -3363,6 +3635,12 @@
     {
       "schema": "public",
       "name": "capsules",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "seed_builds",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
@@ -3573,6 +3851,16 @@
     },
     {
       "schema": "public",
+      "name": "capsule_seed_role",
+      "values": [
+        "builder",
+        "waiter",
+        "hit"
+      ],
+      "entityType": "enums"
+    },
+    {
+      "schema": "public",
       "name": "capsule_snapshot_create_resource_status",
       "values": [
         "planned",
@@ -3598,6 +3886,18 @@
       "name": "capsule_snapshot_resource_provider",
       "values": [
         "incus"
+      ],
+      "entityType": "enums"
+    },
+    {
+      "schema": "public",
+      "name": "seed_build_status",
+      "values": [
+        "building",
+        "publishing",
+        "ready",
+        "failed",
+        "cleanup_required"
       ],
       "entityType": "enums"
     },
@@ -4827,7 +5127,7 @@
       "schema": "public",
       "table": "capsule_operation_steps",
       "name": "started_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -4840,7 +5140,7 @@
       "schema": "public",
       "table": "capsule_operation_steps",
       "name": "completed_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -4853,7 +5153,7 @@
       "schema": "public",
       "table": "capsule_operation_steps",
       "name": "failed_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -4905,7 +5205,7 @@
       "schema": "public",
       "table": "capsule_operation_steps",
       "name": "created_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -4918,7 +5218,7 @@
       "schema": "public",
       "table": "capsule_operation_steps",
       "name": "updated_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -5087,7 +5387,7 @@
       "schema": "public",
       "table": "capsule_operations",
       "name": "accepted_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -5100,7 +5400,7 @@
       "schema": "public",
       "table": "capsule_operations",
       "name": "execution_started_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -5113,7 +5413,7 @@
       "schema": "public",
       "table": "capsule_operations",
       "name": "provider_mutation_started_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -5126,7 +5426,7 @@
       "schema": "public",
       "table": "capsule_operations",
       "name": "completed_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -5139,7 +5439,7 @@
       "schema": "public",
       "table": "capsule_operations",
       "name": "failed_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -5191,7 +5491,7 @@
       "schema": "public",
       "table": "capsule_operations",
       "name": "created_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -5204,7 +5504,7 @@
       "schema": "public",
       "table": "capsule_operations",
       "name": "updated_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -5763,7 +6063,7 @@
       "schema": "public",
       "table": "capsule_resources",
       "name": "created_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -5776,11 +6076,128 @@
       "schema": "public",
       "table": "capsule_resources",
       "name": "updated_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "operation_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "build_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "volume_name",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "role",
+      "type": "capsule_seed_role",
+      "typeSchema": "public",
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "source_pin",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "accepted_at",
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "resolved_at",
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "personalization_intent_at",
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "personalized_at",
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -6335,7 +6752,7 @@
       "schema": "public",
       "table": "capsules",
       "name": "runtime_error_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -6439,7 +6856,7 @@
       "schema": "public",
       "table": "capsules",
       "name": "destroyed_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -6452,7 +6869,7 @@
       "schema": "public",
       "table": "capsules",
       "name": "created_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -6465,11 +6882,336 @@
       "schema": "public",
       "table": "capsules",
       "name": "updated_at",
-      "type": "timestamp with time zone",
+      "type": "timestamp(3) with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "builder_operation_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "digest",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "identity",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "files",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "project",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "pool",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "volume",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "snapshot",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "volume_quota_bytes",
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "status",
+      "type": "seed_build_status",
+      "typeSchema": "public",
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'building'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "accepted_at",
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "installation_operation_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "installed_at",
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "copy_source",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "copy_intent_at",
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "volume_created_at",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "copied_at",
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "snapshot_intent_at",
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "source_pin",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "published_at",
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "failed_at",
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "failure_code",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "failure_message",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "failure_details",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -7764,6 +8506,48 @@
     },
     {
       "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "capsule_seed_bindings_build_idx",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "build_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "capsule_seed_bindings_builder_unique_idx",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "build_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"role\" = 'builder'",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
       "table": "capsule_snapshot_create_resources",
       "name": "capsule_snap_create_resources_operation_idx",
       "nameExplicit": true,
@@ -8240,6 +9024,111 @@
       ],
       "isUnique": true,
       "where": "\"lifecycle_status\" NOT IN ('destroyed', 'creation_failed')",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_builder_operation_unique_idx",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "builder_operation_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_protected_digest_unique_idx",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "digest",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"status\" <> 'failed'",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_provider_volume_unique_idx",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "project",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "pool",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "volume",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_pool_status_idx",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "pool",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "status",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
       "with": "",
       "method": "btree",
       "concurrently": false,
@@ -8825,6 +9714,40 @@
     },
     {
       "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "capsule_seed_bindings_operation_id_capsule_operations_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "operation_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "capsule_operations",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "RESTRICT",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "capsule_seed_bindings_build_id_seed_builds_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "build_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "seed_builds",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "RESTRICT",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
       "table": "capsule_snapshot_create_resources",
       "name": "capsule_snapshot_create_resources_wa5M3b4rgORk_fkey",
       "nameExplicit": false,
@@ -8974,6 +9897,23 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_builder_operation_id_capsule_operations_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "builder_operation_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "capsule_operations",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "RESTRICT",
       "entityType": "fks"
     },
     {
@@ -9128,6 +10068,16 @@
     },
     {
       "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "capsule_seed_bindings_pkey",
+      "columns": [
+        "operation_id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
       "table": "capsule_snapshot_create_resources",
       "name": "capsule_snapshot_create_resources_pkey",
       "columns": [
@@ -9160,6 +10110,16 @@
       "schema": "public",
       "table": "capsules",
       "name": "capsules_pkey",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_pkey",
       "columns": [
         "id"
       ],
@@ -9470,6 +10430,27 @@
     },
     {
       "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "capsule_seed_bindings_volume_check",
+      "value": "length(btrim(\"volume_name\")) BETWEEN 1 AND 100",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "capsule_seed_bindings_resolution_check",
+      "value": "(\n          (\n            \"source_pin\" IS NULL\n            AND \"resolved_at\" IS NULL\n            AND \"role\" IN ('builder', 'waiter')\n          )\n          OR (\n            \"source_pin\" IS NOT NULL\n            AND jsonb_typeof(\"source_pin\") = 'object'\n            AND \"resolved_at\" IS NOT NULL\n            AND \"resolved_at\" >= \"accepted_at\"\n            AND \"role\" IN ('waiter', 'hit')\n          )\n        )",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "capsule_seed_bindings",
+      "name": "capsule_seed_bindings_personalization_check",
+      "value": "(\n          (\n            \"personalization_intent_at\" IS NULL\n            AND \"personalized_at\" IS NULL\n          )\n          OR (\n            \"personalization_intent_at\" IS NOT NULL\n            AND \"personalization_intent_at\" >= \"accepted_at\"\n            AND (\n              \"role\" = 'builder'\n              OR (\n                \"resolved_at\" IS NOT NULL\n                AND \"personalization_intent_at\" >= \"resolved_at\"\n              )\n            )\n            AND (\n              \"personalized_at\" IS NULL\n              OR \"personalized_at\" >= \"personalization_intent_at\"\n            )\n          )\n        )",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
       "table": "capsule_snapshot_create_resources",
       "name": "capsule_snap_create_resources_identity_check",
       "value": "(\n          length(btrim(\"project\")) BETWEEN 1 AND 255\n          AND length(btrim(\"pool\")) BETWEEN 1 AND 255\n          AND length(btrim(\"source_volume\")) BETWEEN 1 AND 255\n          AND length(btrim(\"snapshot_name\")) BETWEEN 1 AND 255\n        )",
@@ -9515,6 +10496,69 @@
       "table": "capsules",
       "name": "capsules_runtime_error_details_check",
       "value": "(\n          \"runtime_status\" IS DISTINCT FROM 'error'\n          OR (\n            \"runtime_error_code\" IS NOT NULL\n            AND \"runtime_error_message\" IS NOT NULL\n            AND \"runtime_error_details\" IS NOT NULL\n            AND \"runtime_error_at\" IS NOT NULL\n          )\n        )",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_digest_check",
+      "value": "\"digest\" ~ '^sha256:[a-f0-9]{64}$'",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_identity_check",
+      "value": "(\n          jsonb_typeof(\"identity\") = 'object'\n          AND jsonb_typeof(\"files\") = 'object'\n          AND \"project\" = 'default'\n          AND length(btrim(\"pool\")) BETWEEN 1 AND 255\n          AND \"volume\" = 'qiln-seed-' || \"id\"::text\n          AND \"snapshot\" = 'ready'\n          AND \"volume_quota_bytes\" BETWEEN 1 AND 9007199254740991\n        )",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_installation_check",
+      "value": "(\n          (\"installation_operation_id\" IS NULL) = (\"installed_at\" IS NULL)\n          AND (\"installed_at\" IS NULL OR \"installed_at\" >= \"accepted_at\")\n        )",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_copy_check",
+      "value": "(\n          (\n            \"copy_intent_at\" IS NULL\n            AND \"copy_source\" IS NULL\n          )\n          OR (\n            \"copy_intent_at\" IS NOT NULL\n            AND \"installed_at\" IS NOT NULL\n            AND \"copy_intent_at\" >= \"installed_at\"\n            AND \"copy_source\" IS NOT NULL\n            AND jsonb_typeof(\"copy_source\") = 'object'\n            AND (\"copy_source\"->>'pool') IS NOT DISTINCT FROM \"pool\"\n            AND (\"copy_source\"->>'project') IS NOT NULL\n            AND (\"copy_source\"->>'project') <> \"project\"\n          )\n        )",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_copy_completion_check",
+      "value": "(\n          (\n            \"copied_at\" IS NULL\n            AND \"volume_created_at\" IS NULL\n          )\n          OR (\n            \"copied_at\" IS NOT NULL\n            AND \"copy_intent_at\" IS NOT NULL\n            AND \"copied_at\" >= \"copy_intent_at\"\n            AND \"volume_created_at\" IS NOT NULL\n            AND length(\"volume_created_at\") > 0\n          )\n        )",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_snapshot_intent_check",
+      "value": "(\n          \"snapshot_intent_at\" IS NULL\n          OR (\n            \"copied_at\" IS NOT NULL\n            AND \"snapshot_intent_at\" >= \"copied_at\"\n          )\n        )",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_publication_check",
+      "value": "(\n          (\n            \"status\" <> 'ready'\n            AND \"published_at\" IS NULL\n            AND \"source_pin\" IS NULL\n          )\n          OR (\n            \"status\" = 'ready'\n            AND \"published_at\" IS NOT NULL\n            AND \"snapshot_intent_at\" IS NOT NULL\n            AND \"published_at\" >= \"snapshot_intent_at\"\n            AND \"source_pin\" IS NOT NULL\n            AND jsonb_typeof(\"source_pin\") = 'object'\n            AND (\"source_pin\"->>'project') IS NOT DISTINCT FROM \"project\"\n            AND (\"source_pin\"->>'pool') IS NOT DISTINCT FROM \"pool\"\n            AND (\"source_pin\"->>'volume') IS NOT DISTINCT FROM \"volume\"\n            AND (\"source_pin\"->>'snapshot') IS NOT DISTINCT FROM \"snapshot\"\n            AND (\"source_pin\"->>'createdAt') IS NOT NULL\n          )\n        )",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_status_check",
+      "value": "(\n          (\"status\" = 'building' AND \"copy_intent_at\" IS NULL)\n          OR (\"status\" = 'publishing' AND \"copy_intent_at\" IS NOT NULL)\n          OR \"status\" = 'ready'\n          OR (\"status\" = 'failed' AND \"copy_intent_at\" IS NULL)\n          OR \"status\" = 'cleanup_required'\n        )",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "seed_builds",
+      "name": "seed_builds_failure_check",
+      "value": "(\n          (\n            \"status\" IN ('failed', 'cleanup_required')\n            AND \"failed_at\" IS NOT NULL\n            AND \"failed_at\" >= \"accepted_at\"\n            AND \"failure_code\" IS NOT NULL\n            AND \"failure_message\" IS NOT NULL\n            AND \"failure_details\" IS NOT NULL\n            AND jsonb_typeof(\"failure_details\") = 'object'\n          )\n          OR (\n            \"status\" NOT IN ('failed', 'cleanup_required')\n            AND \"failed_at\" IS NULL\n            AND \"failure_code\" IS NULL\n            AND \"failure_message\" IS NULL\n            AND \"failure_details\" IS NULL\n          )\n        )",
       "entityType": "checks"
     }
   ]

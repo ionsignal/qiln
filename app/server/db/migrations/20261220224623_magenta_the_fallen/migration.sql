@@ -16,9 +16,11 @@ CREATE TYPE "capsule_resource_cleanup_policy" AS ENUM('delete_with_capsule', 're
 CREATE TYPE "capsule_resource_status" AS ENUM('planned', 'creating', 'created', 'deleting', 'deleted', 'adopted', 'missing', 'error');--> statement-breakpoint
 CREATE TYPE "capsule_resource_type" AS ENUM('incus_project', 'incus_instance', 'zfs_volume', 'bind_mount', 'provisioning_file');--> statement-breakpoint
 CREATE TYPE "capsule_runtime_status" AS ENUM('offline', 'starting', 'online', 'stopping', 'snapshotting', 'error');--> statement-breakpoint
+CREATE TYPE "capsule_seed_role" AS ENUM('builder', 'waiter', 'hit');--> statement-breakpoint
 CREATE TYPE "capsule_snapshot_create_resource_status" AS ENUM('planned', 'creating', 'created', 'deleting', 'deleted', 'missing', 'error');--> statement-breakpoint
 CREATE TYPE "capsule_snapshot_resource_kind" AS ENUM('custom_volume_snapshot');--> statement-breakpoint
 CREATE TYPE "capsule_snapshot_resource_provider" AS ENUM('incus');--> statement-breakpoint
+CREATE TYPE "seed_build_status" AS ENUM('building', 'publishing', 'ready', 'failed', 'cleanup_required');--> statement-breakpoint
 CREATE TABLE "sessions" (
 	"id" text PRIMARY KEY,
 	"user_id" uuid NOT NULL,
@@ -365,14 +367,14 @@ CREATE TABLE "capsule_operation_steps" (
 	"step_key" text NOT NULL,
 	"status" "capsule_operation_step_status" DEFAULT 'pending'::"capsule_operation_step_status" NOT NULL,
 	"metadata" jsonb,
-	"started_at" timestamp with time zone,
-	"completed_at" timestamp with time zone,
-	"failed_at" timestamp with time zone,
+	"started_at" timestamp(3) with time zone,
+	"completed_at" timestamp(3) with time zone,
+	"failed_at" timestamp(3) with time zone,
 	"failure_code" text,
 	"failure_message" text,
 	"failure_details" jsonb,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+	"created_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp(3) with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "capsule_operations" (
@@ -388,16 +390,16 @@ CREATE TABLE "capsule_operations" (
 	"destroy_force" boolean DEFAULT false NOT NULL,
 	"destroy_force_reason" text,
 	"destroy_force_acknowledged" boolean DEFAULT false NOT NULL,
-	"accepted_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"execution_started_at" timestamp with time zone,
-	"provider_mutation_started_at" timestamp with time zone,
-	"completed_at" timestamp with time zone,
-	"failed_at" timestamp with time zone,
+	"accepted_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
+	"execution_started_at" timestamp(3) with time zone,
+	"provider_mutation_started_at" timestamp(3) with time zone,
+	"completed_at" timestamp(3) with time zone,
+	"failed_at" timestamp(3) with time zone,
 	"failure_code" text,
 	"failure_message" text,
 	"failure_details" jsonb,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"created_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "capsule_operations_destroy_force_check" CHECK ((
           (
             "destroy_force" = false
@@ -634,8 +636,8 @@ CREATE TABLE "capsule_resources" (
 	"failure_code" text,
 	"failure_message" text,
 	"failure_details" jsonb,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"created_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "capsule_resources_blueprint_volume_check" CHECK ((
           (
             "resource_type" IN ('zfs_volume', 'bind_mount')
@@ -645,6 +647,54 @@ CREATE TABLE "capsule_resources" (
           (
             "resource_type" NOT IN ('zfs_volume', 'bind_mount')
             AND "blueprint_volume_name" IS NULL
+          )
+        ))
+);
+--> statement-breakpoint
+CREATE TABLE "capsule_seed_bindings" (
+	"operation_id" uuid PRIMARY KEY,
+	"build_id" uuid NOT NULL,
+	"volume_name" text NOT NULL,
+	"role" "capsule_seed_role" NOT NULL,
+	"source_pin" jsonb,
+	"accepted_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
+	"resolved_at" timestamp(3) with time zone,
+	"personalization_intent_at" timestamp(3) with time zone,
+	"personalized_at" timestamp(3) with time zone,
+	CONSTRAINT "capsule_seed_bindings_volume_check" CHECK (length(btrim("volume_name")) BETWEEN 1 AND 100),
+	CONSTRAINT "capsule_seed_bindings_resolution_check" CHECK ((
+          (
+            "source_pin" IS NULL
+            AND "resolved_at" IS NULL
+            AND "role" IN ('builder', 'waiter')
+          )
+          OR (
+            "source_pin" IS NOT NULL
+            AND jsonb_typeof("source_pin") = 'object'
+            AND "resolved_at" IS NOT NULL
+            AND "resolved_at" >= "accepted_at"
+            AND "role" IN ('waiter', 'hit')
+          )
+        )),
+	CONSTRAINT "capsule_seed_bindings_personalization_check" CHECK ((
+          (
+            "personalization_intent_at" IS NULL
+            AND "personalized_at" IS NULL
+          )
+          OR (
+            "personalization_intent_at" IS NOT NULL
+            AND "personalization_intent_at" >= "accepted_at"
+            AND (
+              "role" = 'builder'
+              OR (
+                "resolved_at" IS NOT NULL
+                AND "personalization_intent_at" >= "resolved_at"
+              )
+            )
+            AND (
+              "personalized_at" IS NULL
+              OR "personalized_at" >= "personalization_intent_at"
+            )
           )
         ))
 );
@@ -721,7 +771,7 @@ CREATE TABLE "capsules" (
 	"runtime_error_code" text,
 	"runtime_error_message" text,
 	"runtime_error_details" jsonb,
-	"runtime_error_at" timestamp with time zone,
+	"runtime_error_at" timestamp(3) with time zone,
 	"cpu" text NOT NULL,
 	"memory" text NOT NULL,
 	"blueprint_pin" jsonb NOT NULL,
@@ -729,9 +779,9 @@ CREATE TABLE "capsules" (
 	"placement_pin" jsonb NOT NULL,
 	"volume_sources" jsonb NOT NULL,
 	"resource_inventory_digest" text,
-	"destroyed_at" timestamp with time zone,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"destroyed_at" timestamp(3) with time zone,
+	"created_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "capsules_destroyed_timestamp_check" CHECK ((
           ("lifecycle_status" = 'destroyed' AND "destroyed_at" IS NOT NULL)
           OR
@@ -749,6 +799,129 @@ CREATE TABLE "capsules" (
             AND "runtime_error_message" IS NOT NULL
             AND "runtime_error_details" IS NOT NULL
             AND "runtime_error_at" IS NOT NULL
+          )
+        ))
+);
+--> statement-breakpoint
+CREATE TABLE "seed_builds" (
+	"id" uuid PRIMARY KEY,
+	"builder_operation_id" uuid NOT NULL,
+	"digest" text NOT NULL,
+	"identity" jsonb NOT NULL,
+	"files" jsonb NOT NULL,
+	"project" text NOT NULL,
+	"pool" text NOT NULL,
+	"volume" text NOT NULL,
+	"snapshot" text NOT NULL,
+	"volume_quota_bytes" bigint NOT NULL,
+	"status" "seed_build_status" DEFAULT 'building'::"seed_build_status" NOT NULL,
+	"accepted_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
+	"installation_operation_id" uuid,
+	"installed_at" timestamp(3) with time zone,
+	"copy_source" jsonb,
+	"copy_intent_at" timestamp(3) with time zone,
+	"volume_created_at" text,
+	"copied_at" timestamp(3) with time zone,
+	"snapshot_intent_at" timestamp(3) with time zone,
+	"source_pin" jsonb,
+	"published_at" timestamp(3) with time zone,
+	"failed_at" timestamp(3) with time zone,
+	"failure_code" text,
+	"failure_message" text,
+	"failure_details" jsonb,
+	CONSTRAINT "seed_builds_digest_check" CHECK ("digest" ~ '^sha256:[a-f0-9]{64}$'),
+	CONSTRAINT "seed_builds_identity_check" CHECK ((
+          jsonb_typeof("identity") = 'object'
+          AND jsonb_typeof("files") = 'object'
+          AND "project" = 'default'
+          AND length(btrim("pool")) BETWEEN 1 AND 255
+          AND "volume" = 'qiln-seed-' || "id"::text
+          AND "snapshot" = 'ready'
+          AND "volume_quota_bytes" BETWEEN 1 AND 9007199254740991
+        )),
+	CONSTRAINT "seed_builds_installation_check" CHECK ((
+          ("installation_operation_id" IS NULL) = ("installed_at" IS NULL)
+          AND ("installed_at" IS NULL OR "installed_at" >= "accepted_at")
+        )),
+	CONSTRAINT "seed_builds_copy_check" CHECK ((
+          (
+            "copy_intent_at" IS NULL
+            AND "copy_source" IS NULL
+          )
+          OR (
+            "copy_intent_at" IS NOT NULL
+            AND "installed_at" IS NOT NULL
+            AND "copy_intent_at" >= "installed_at"
+            AND "copy_source" IS NOT NULL
+            AND jsonb_typeof("copy_source") = 'object'
+            AND ("copy_source"->>'pool') IS NOT DISTINCT FROM "pool"
+            AND ("copy_source"->>'project') IS NOT NULL
+            AND ("copy_source"->>'project') <> "project"
+          )
+        )),
+	CONSTRAINT "seed_builds_copy_completion_check" CHECK ((
+          (
+            "copied_at" IS NULL
+            AND "volume_created_at" IS NULL
+          )
+          OR (
+            "copied_at" IS NOT NULL
+            AND "copy_intent_at" IS NOT NULL
+            AND "copied_at" >= "copy_intent_at"
+            AND "volume_created_at" IS NOT NULL
+            AND length("volume_created_at") > 0
+          )
+        )),
+	CONSTRAINT "seed_builds_snapshot_intent_check" CHECK ((
+          "snapshot_intent_at" IS NULL
+          OR (
+            "copied_at" IS NOT NULL
+            AND "snapshot_intent_at" >= "copied_at"
+          )
+        )),
+	CONSTRAINT "seed_builds_publication_check" CHECK ((
+          (
+            "status" <> 'ready'
+            AND "published_at" IS NULL
+            AND "source_pin" IS NULL
+          )
+          OR (
+            "status" = 'ready'
+            AND "published_at" IS NOT NULL
+            AND "snapshot_intent_at" IS NOT NULL
+            AND "published_at" >= "snapshot_intent_at"
+            AND "source_pin" IS NOT NULL
+            AND jsonb_typeof("source_pin") = 'object'
+            AND ("source_pin"->>'project') IS NOT DISTINCT FROM "project"
+            AND ("source_pin"->>'pool') IS NOT DISTINCT FROM "pool"
+            AND ("source_pin"->>'volume') IS NOT DISTINCT FROM "volume"
+            AND ("source_pin"->>'snapshot') IS NOT DISTINCT FROM "snapshot"
+            AND ("source_pin"->>'createdAt') IS NOT NULL
+          )
+        )),
+	CONSTRAINT "seed_builds_status_check" CHECK ((
+          ("status" = 'building' AND "copy_intent_at" IS NULL)
+          OR ("status" = 'publishing' AND "copy_intent_at" IS NOT NULL)
+          OR "status" = 'ready'
+          OR ("status" = 'failed' AND "copy_intent_at" IS NULL)
+          OR "status" = 'cleanup_required'
+        )),
+	CONSTRAINT "seed_builds_failure_check" CHECK ((
+          (
+            "status" IN ('failed', 'cleanup_required')
+            AND "failed_at" IS NOT NULL
+            AND "failed_at" >= "accepted_at"
+            AND "failure_code" IS NOT NULL
+            AND "failure_message" IS NOT NULL
+            AND "failure_details" IS NOT NULL
+            AND jsonb_typeof("failure_details") = 'object'
+          )
+          OR (
+            "status" NOT IN ('failed', 'cleanup_required')
+            AND "failed_at" IS NULL
+            AND "failure_code" IS NULL
+            AND "failure_message" IS NULL
+            AND "failure_details" IS NULL
           )
         ))
 );
@@ -809,6 +982,8 @@ CREATE INDEX "capsule_resources_blueprint_volume_idx" ON "capsule_resources" ("b
 CREATE UNIQUE INDEX "capsule_resources_operation_key_unique_idx" ON "capsule_resources" ("created_by_operation_id","resource_key");--> statement-breakpoint
 CREATE UNIQUE INDEX "capsule_resources_capsule_key_unique_idx" ON "capsule_resources" ("capsule_id","resource_key");--> statement-breakpoint
 CREATE UNIQUE INDEX "capsule_resources_capsule_blueprint_volume_unique_idx" ON "capsule_resources" ("capsule_id","blueprint_volume_name") WHERE "blueprint_volume_name" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "capsule_seed_bindings_build_idx" ON "capsule_seed_bindings" ("build_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "capsule_seed_bindings_builder_unique_idx" ON "capsule_seed_bindings" ("build_id") WHERE "role" = 'builder';--> statement-breakpoint
 CREATE INDEX "capsule_snap_create_resources_operation_idx" ON "capsule_snapshot_create_resources" ("operation_id");--> statement-breakpoint
 CREATE INDEX "capsule_snap_create_resources_source_resource_idx" ON "capsule_snapshot_create_resources" ("source_resource_id");--> statement-breakpoint
 CREATE INDEX "capsule_snap_create_resources_status_idx" ON "capsule_snapshot_create_resources" ("status");--> statement-breakpoint
@@ -827,6 +1002,10 @@ CREATE UNIQUE INDEX "capsule_snapshots_created_by_operation_unique_idx" ON "caps
 CREATE INDEX "capsules_owner_idx" ON "capsules" ("owner_id");--> statement-breakpoint
 CREATE INDEX "capsules_owner_lifecycle_status_idx" ON "capsules" ("owner_id","lifecycle_status");--> statement-breakpoint
 CREATE UNIQUE INDEX "capsules_owner_name_unique_idx" ON "capsules" ("owner_id","name") WHERE "lifecycle_status" NOT IN ('destroyed', 'creation_failed');--> statement-breakpoint
+CREATE UNIQUE INDEX "seed_builds_builder_operation_unique_idx" ON "seed_builds" ("builder_operation_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "seed_builds_protected_digest_unique_idx" ON "seed_builds" ("digest") WHERE "status" <> 'failed';--> statement-breakpoint
+CREATE UNIQUE INDEX "seed_builds_provider_volume_unique_idx" ON "seed_builds" ("project","pool","volume");--> statement-breakpoint
+CREATE INDEX "seed_builds_pool_status_idx" ON "seed_builds" ("pool","status");--> statement-breakpoint
 ALTER TABLE "sessions" ADD CONSTRAINT "sessions_user_id_users_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "ssh_capsule_access" ADD CONSTRAINT "ssh_capsule_access_capsule_id_capsules_id_fkey" FOREIGN KEY ("capsule_id") REFERENCES "capsules"("id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "ssh_capsule_grants" ADD CONSTRAINT "ssh_capsule_grants_public_key_id_ssh_public_keys_id_fkey" FOREIGN KEY ("public_key_id") REFERENCES "ssh_public_keys"("id") ON DELETE RESTRICT;--> statement-breakpoint
@@ -861,6 +1040,8 @@ ALTER TABLE "capsule_resources" ADD CONSTRAINT "capsule_resources_owner_id_users
 ALTER TABLE "capsule_resources" ADD CONSTRAINT "capsule_resources_capsule_id_capsules_id_fkey" FOREIGN KEY ("capsule_id") REFERENCES "capsules"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "capsule_resources" ADD CONSTRAINT "capsule_resources_BKfdI0Cips3z_fkey" FOREIGN KEY ("created_by_operation_id") REFERENCES "capsule_operations"("id") ON DELETE SET NULL;--> statement-breakpoint
 ALTER TABLE "capsule_resources" ADD CONSTRAINT "capsule_resources_last_operation_id_capsule_operations_id_fkey" FOREIGN KEY ("last_operation_id") REFERENCES "capsule_operations"("id") ON DELETE SET NULL;--> statement-breakpoint
+ALTER TABLE "capsule_seed_bindings" ADD CONSTRAINT "capsule_seed_bindings_operation_id_capsule_operations_id_fkey" FOREIGN KEY ("operation_id") REFERENCES "capsule_operations"("id") ON DELETE RESTRICT;--> statement-breakpoint
+ALTER TABLE "capsule_seed_bindings" ADD CONSTRAINT "capsule_seed_bindings_build_id_seed_builds_id_fkey" FOREIGN KEY ("build_id") REFERENCES "seed_builds"("id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "capsule_snapshot_create_resources" ADD CONSTRAINT "capsule_snapshot_create_resources_wa5M3b4rgORk_fkey" FOREIGN KEY ("operation_id") REFERENCES "capsule_operations"("id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "capsule_snapshot_create_resources" ADD CONSTRAINT "capsule_snapshot_create_resources_3qHB1JVdRqNO_fkey" FOREIGN KEY ("source_resource_id") REFERENCES "capsule_resources"("id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "capsule_snapshot_resource_references" ADD CONSTRAINT "capsule_snapshot_resource_references_7Dfg2YH3xUvN_fkey" FOREIGN KEY ("snapshot_id") REFERENCES "capsule_snapshots"("id") ON DELETE CASCADE;--> statement-breakpoint
@@ -869,4 +1050,5 @@ ALTER TABLE "capsule_snapshot_resource_references" ADD CONSTRAINT "capsule_snaps
 ALTER TABLE "capsule_snapshots" ADD CONSTRAINT "capsule_snapshots_capsule_id_capsules_id_fkey" FOREIGN KEY ("capsule_id") REFERENCES "capsules"("id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "capsule_snapshots" ADD CONSTRAINT "capsule_snapshots_vkZVX4LWIn8d_fkey" FOREIGN KEY ("created_by_operation_id") REFERENCES "capsule_operations"("id") ON DELETE RESTRICT;--> statement-breakpoint
 ALTER TABLE "capsule_snapshots" ADD CONSTRAINT "capsule_snapshots_XdcXfRJAHhSY_fkey" FOREIGN KEY ("retired_by_operation_id") REFERENCES "capsule_operations"("id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "capsules" ADD CONSTRAINT "capsules_owner_id_users_id_fkey" FOREIGN KEY ("owner_id") REFERENCES "users"("id") ON DELETE CASCADE;
+ALTER TABLE "capsules" ADD CONSTRAINT "capsules_owner_id_users_id_fkey" FOREIGN KEY ("owner_id") REFERENCES "users"("id") ON DELETE CASCADE;--> statement-breakpoint
+ALTER TABLE "seed_builds" ADD CONSTRAINT "seed_builds_builder_operation_id_capsule_operations_id_fkey" FOREIGN KEY ("builder_operation_id") REFERENCES "capsule_operations"("id") ON DELETE RESTRICT;
