@@ -17,8 +17,6 @@ packages:
   cleanup: true
   sets:
     - packages:
-        # Repository bootstrap dependencies must be present before APT reads
-        # NodeSource, Caddy, and PGDG repository metadata.
         - ca-certificates
         - curl
         - gnupg
@@ -31,18 +29,24 @@ packages:
         - systemd-sysv
         - netplan.io
         - iproute2
+        - util-linux
         - locales
+        - cloud-init
+        - openssh-server
+
+        # Interactive development and checkout management.
         - git
         - vim
         - sudo
-        - cloud-init
-        - openssh-server
         - bash-completion
         - eza
+
         # Qiln control-plane runtime primitives.
         - nodejs
         - caddy
         - nats-server
+
+        # Ubuntu Resolute supplies PostgreSQL 18 directly.
         - postgresql-18
         - postgresql-client-18
       action: install
@@ -65,42 +69,65 @@ packages:
       url: |-
         deb [signed-by=/etc/apt/keyrings/caddy-stable.gpg] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main
 
-    # Official PostgreSQL repository.
-    - name: pgdg
-      url: |-
-        deb [signed-by=/etc/apt/keyrings/postgresql.asc] https://apt.postgresql.org/pub/repos/apt {{ image.release }}-pgdg main
-
 actions:
-  # Bootstrap repository keyrings before package installation.
+  # Install repository keyrings and preferences before package selection.
   - trigger: post-unpack
     action: |-
       #!/bin/sh
       set -eux
 
-      install -d -m 0755 /etc/apt/keyrings
-      install -d -m 0755 /usr/share/postgresql-common/pgdg
+      install -d -o root -g root -m 0755 /etc/apt/keyrings
+      install -d -o root -g root -m 0755 /etc/apt/preferences.d
 
-      curl --fail --show-error --silent --location --proto '=https' --tlsv1.2 \
-        https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key |
-        gpg --dearmor --yes --output /etc/apt/keyrings/nodesource.gpg
-      chmod 0644 /etc/apt/keyrings/nodesource.gpg
+      work="$(mktemp -d /tmp/qiln-keyrings.XXXXXX)"
+      trap 'rm -rf -- "$work"' EXIT
 
-      curl --fail --show-error --silent --location --proto '=https' --tlsv1.2 \
-        https://dl.cloudsmith.io/public/caddy/stable/gpg.key |
-        gpg --dearmor --yes --output /etc/apt/keyrings/caddy-stable.gpg
-      chmod 0644 /etc/apt/keyrings/caddy-stable.gpg
+      export GNUPGHOME="${work}/gnupg"
+      install -d -o root -g root -m 0700 "${GNUPGHOME}"
 
-      curl --fail --show-error --silent --location --proto '=https' --tlsv1.2 \
-        https://www.postgresql.org/media/keys/ACCC4CF8.asc \
-        --output /etc/apt/keyrings/postgresql.asc
-      chmod 0644 /etc/apt/keyrings/postgresql.asc
+      install_keyring() {
+        name=$1
+        url=$2
 
-  # The PostgreSQL cluster lives on a persistent volume, so its owner must be the
-  # same numeric identity in every image build. Debian allocates system IDs
-  # dynamically, so the account is created with fixed IDs before the package
-  # installs. The PostgreSQL package then finds the account and creates nothing.
-  # The attributes match what that package requests, and every other system
-  # account stays dynamic.
+        curl --disable --fail --show-error --silent --location \
+          --proto '=https' --proto-redir '=https' --tlsv1.2 \
+          --connect-timeout 15 --max-time 60 --max-filesize 1048576 \
+          --output "${work}/${name}.asc" "${url}"
+
+        gpg --no-options --batch --no-tty \
+          --dearmor --output "${work}/${name}.gpg" \
+          "${work}/${name}.asc"
+
+        test -s "${work}/${name}.gpg"
+        install -o root -g root -m 0644 \
+          "${work}/${name}.gpg" "/etc/apt/keyrings/${name}.gpg"
+      }
+
+      install_keyring nodesource \
+        'https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key'
+
+      install_keyring caddy-stable \
+        'https://dl.cloudsmith.io/public/caddy/stable/gpg.key'
+
+      cat > /etc/apt/preferences.d/nodejs <<'EOF'
+      Package: nodejs
+      Pin: origin deb.nodesource.com
+      Pin-Priority: 600
+      EOF
+
+      chmod 0644 /etc/apt/preferences.d/nodejs
+
+      # A partial repository refresh must not silently produce an image
+      # from incomplete package indexes.
+      printf '%s\n' 'APT::Update::Error-Mode "any";' \
+        > /etc/apt/apt.conf.d/99-qiln-build
+
+      chmod 0644 /etc/apt/apt.conf.d/99-qiln-build
+
+  # PostgreSQL data survives orchestrator replacement. Its numeric filesystem
+  # identity must therefore remain stable across independent image builds.
+  # Create the account before PostgreSQL package installation, leaving all
+  # unrelated system account allocation to the distribution.
   - trigger: post-unpack
     action: |-
       #!/bin/sh
@@ -111,11 +138,13 @@ actions:
         --home-dir /var/lib/postgresql --no-create-home \
         --shell /bin/bash --comment 'PostgreSQL administrator' postgres
 
-  # Control-plane users, locale, SSH identity hygiene, and Qiln runtime paths.
+  # Establish application identities, runtime paths, and development tooling.
   - trigger: post-packages
     action: |-
       #!/bin/sh
       set -eux
+
+      rm -f /etc/apt/apt.conf.d/99-qiln-build
 
       locale-gen en_US.UTF-8
       update-locale LANG=en_US.UTF-8
@@ -136,59 +165,162 @@ actions:
       fi
       EOF
 
-      # The installer supplies the validated host checkout through a writable
-      # direct source device mounted over this target. This is an intentional
-      # development-only mutability boundary.
+      chown qiln:qiln /home/qiln/.bashrc
+
+      # The installer mounts the writable development checkout and supplies
+      # the Incus proxy socket through separate instance devices.
       install -d -o qiln -g qiln -m 0755 /opt/qiln
       install -d -o root -g root -m 0755 /etc/qiln
-
-      # The installer's Incus proxy device creates this root-owned directory.
       install -d -o root -g root -m 0755 /var/lib/incus
+      install -d -o root -g root -m 0755 /usr/local/share/qiln/postgres
 
-      # Host keys identify this orchestrator instance and must not be inherited
-      # by every container created from this image.
+      # Package installation may have generated build-specific SSH host keys.
       rm -f /etc/ssh/ssh_host_*
 
-      # The deployed instance must initialize and use only its attached PostgreSQL volume.
-      rm -rf /var/lib/postgresql/18/main
+      # Retain Ubuntu's generated cluster configuration and systemd integration,
+      # but never distribute the build-time database. Runtime initialization
+      # belongs exclusively to the attached PostgreSQL volume.
+      test "$(id -u postgres)" = 102
+      test "$(id -g postgres)" = 105
+      test -s /etc/postgresql/18/main/postgresql.conf
+      test -f /etc/postgresql/18/main/start.conf
+      test ! -L /var/lib/postgresql
+      test ! -L /var/lib/postgresql/18
+      test ! -L /var/lib/postgresql/18/main
+      test "$(cat /var/lib/postgresql/18/main/PG_VERSION)" = 18
+      test ! -e /var/lib/postgresql/18/main/postmaster.pid
 
-      # Update npm to an approved modern version
-      npm install --global npm@12.2.2
+      if mountpoint --quiet /var/lib/postgresql; then
+        echo 'Refusing to remove build-time PostgreSQL data from a mounted volume.' >&2
+        exit 1
+      fi
 
-  # Validate generated configuration while removing temporary validation host
-  # keys so deployed instances still generate their own SSH identities.
+      rm -rf -- /var/lib/postgresql/18/main
+
+      # Keep npm's installation cache and logs out of the reusable image.
+      node_version="$(/usr/bin/node -p 'process.versions.node')"
+
+      dpkg --compare-versions "${node_version}" ge 22.22.2
+      dpkg --compare-versions "${node_version}" lt 23.0.0
+
+      npm_home="$(mktemp -d /tmp/qiln-npm.XXXXXX)"
+      trap 'rm -rf -- "$npm_home"' EXIT
+
+      env -i \
+        HOME="${npm_home}" \
+        PATH=/usr/local/bin:/usr/bin:/bin \
+        LANG=C.UTF-8 \
+        npm_config_cache="${npm_home}/cache" \
+        npm_config_update_notifier=false \
+        /usr/bin/npm install --global --prefix /usr \
+          --no-audit --no-fund --ignore-scripts \
+          npm@12.2.2
+
+      test "$(env -i HOME="${npm_home}" PATH=/usr/bin:/bin /usr/bin/npm --version)" = '12.2.2'
+
+  # Validate the packaged environment without starting infrastructure services
+  # or initializing persistent application state.
   - trigger: post-files
     action: |-
       #!/bin/sh
       set -eux
 
+      . /etc/os-release
+
+      test "${ID}" = ubuntu
+      test "${VERSION_ID}" = '26.04'
+      test "${VERSION_CODENAME}" = resolute
+      test "$(dpkg --print-architecture)" = amd64
+      test "$(LC_ALL=en_US.UTF-8 locale charmap)" = UTF-8
+
+      test "$(id -u postgres):$(id -g postgres)" = '102:105'
+      test "$(id -u qiln):$(id -g qiln)" = '1000:1000'
+      test "$(id -u qiln-ssh):$(id -g qiln-ssh)" = '1001:1001'
+
+      /bin/bash -n /home/qiln/.bashrc
       visudo -cf /etc/sudoers.d/90-qiln-orchestrator-admin
 
-      chown root:postgres /etc/postgresql/18/main/pg_hba.conf
-      chmod 0640 /etc/postgresql/18/main/pg_hba.conf
-      runuser -u postgres -- test -r /etc/postgresql/18/main/pg_hba.conf
+      # The installer requires these executables at their exact paths.
+      for executable in \
+        /usr/bin/node \
+        /usr/bin/npm \
+        /usr/bin/curl \
+        /usr/bin/systemctl \
+        /usr/bin/systemd-run \
+        /usr/bin/systemd-notify \
+        /usr/bin/pg_isready \
+        /usr/bin/pg_ctlcluster \
+        /usr/bin/mountpoint \
+        /usr/sbin/runuser \
+        /usr/lib/postgresql/18/bin/initdb \
+        /usr/lib/postgresql/18/bin/postgres \
+        /usr/lib/postgresql/18/bin/psql; do
+        test -x "${executable}"
+      done
 
+      # Verify the distribution cluster configuration survived removal of
+      # build-time PGDATA and the postgres account can read Qiln's overrides.
+      test -f /usr/lib/systemd/system/postgresql@.service
+      test -s /etc/postgresql/18/main/postgresql.conf
+      test ! -e /var/lib/postgresql/18/main
+      test ! -L /var/lib/postgresql/18/main
+
+      test "$(stat --format='%u:%g:%a' /etc/postgresql/18/main/pg_hba.conf)" = '0:105:640'
+
+      for file in \
+        /etc/postgresql/18/main/postgresql.conf \
+        /etc/postgresql/18/main/pg_hba.conf \
+        /etc/postgresql/18/main/conf.d/60-qiln-local.conf \
+        /usr/local/share/qiln/postgres/bootstrap.sql; do
+        test -s "${file}"
+        runuser -u postgres -- /usr/bin/test -r "${file}"
+      done
+
+      for script in \
+        /usr/local/sbin/qiln-postgres-volume-init \
+        /usr/local/sbin/qiln-instance-bootstrap; do
+        test -x "${script}"
+        /bin/sh -n "${script}"
+      done
+
+      # Temporary host keys allow sshd validation inside the build chroot.
       install -d -o root -g root -m 0755 /run/sshd
-
       ssh-keygen -A
       /usr/sbin/sshd -t -f /etc/ssh/sshd_config
       rm -f /etc/ssh/ssh_host_*
       rmdir /run/sshd
 
-      /bin/sh -n /usr/local/sbin/qiln-instance-bootstrap
-      test -x /usr/bin/systemd-notify
-      test -x /usr/bin/node
+      # Infrastructure starts at boot. The installer explicitly starts the
+      # applications after dependency installation, builds, and database setup.
+      for service in \
+        ssh \
+        caddy \
+        postgresql \
+        qiln-postgres-bootstrap \
+        qiln-instance-bootstrap \
+        nats-server; do
+        systemctl enable "${service}.service"
+      done
 
-      systemctl enable ssh.service
-      systemctl enable caddy.service
-      systemctl enable postgresql.service
-      systemctl enable qiln-postgres-bootstrap.service
-      systemctl enable qiln-instance-bootstrap.service
-      systemctl enable nats-server.service
+      for service in qiln-dev qiln-worker-dev qiln-ssh-dev; do
+        systemctl disable "${service}.service"
+      done
 
-      systemctl disable qiln-dev.service
-      systemctl disable qiln-worker-dev.service
-      systemctl disable qiln-ssh-dev.service
+      # No reusable machine identity, random seed, or SSH host identity may
+      # survive image construction.
+      rm -f /var/lib/systemd/random-seed
+      truncate -s 0 /etc/machine-id
+
+      test ! -s /etc/machine-id
+      test ! -e /var/lib/dbus/machine-id
+      test ! -L /var/lib/dbus/machine-id
+
+      for key in /etc/ssh/ssh_host_*; do
+        if [ -e "${key}" ] || [ -L "${key}" ]; then
+          echo 'An SSH host identity remains in the reusable image.' >&2
+          exit 1
+        fi
+      done
 
 files:
   # Retain Ubuntu's welcome and operational notices, but omit generic help links.
@@ -226,6 +358,11 @@ files:
         Status         systemctl status qiln-dev qiln-worker-dev qiln-ssh-dev
         Logs           journalctl -u qiln-dev -u qiln-worker-dev -u qiln-ssh-dev -f
 
+      PostgreSQL
+        Status         systemctl status postgresql@18-main qiln-postgres-bootstrap
+        Console        psql -h /var/run/postgresql -d qiln
+        Data           /var/lib/postgresql/18/main
+
       Manual development (from /opt/qiln, in separate terminals)
         Web            npm run server:dev (stop the Web service first)
         Worker build   npm run worker:dev (build only, no automatic restart)
@@ -246,11 +383,8 @@ files:
   - name: vendor-data
     generator: cloud-init
 
-  # Prevent cloned containers from sharing machine identity.
-  - path: /etc/machine-id
-    generator: dump
-    content: ''
-
+  # Prevent cloned containers from sharing the build environment's D-Bus
+  # identity. /etc/machine-id is truncated during post-files.
   - path: /var/lib/dbus/machine-id
     generator: remove
 
@@ -275,6 +409,9 @@ files:
   # Basic DHCP networking for the control-plane container.
   - path: /etc/netplan/10-incus.yaml
     generator: dump
+    uid: 0
+    gid: 0
+    mode: '0600'
     content: |-
       network:
         version: 2
@@ -283,17 +420,9 @@ files:
             dhcp4: true
             dhcp-identifier: mac
 
-  # Pin NodeSource Node.js packages to avoid accidental repository pollution.
-  - path: /etc/apt/preferences.d/nodejs
-    generator: dump
-    mode: '0644'
-    content: |-
-      Package: nodejs
-      Pin: origin deb.nodesource.com
-      Pin-Priority: 600
-
-  # PostgreSQL accepts TCP only on loopback and always reads mutable cluster
-  # state from the attached persistent volume.
+  # PostgreSQL configuration belongs to the image. Database contents belong
+  # exclusively to the persistent Incus volume mounted at /var/lib/postgresql.
+  # Retain loopback TCP for development tools that explicitly use SCRAM.
   - path: /etc/postgresql/18/main/conf.d/60-qiln-local.conf
     generator: dump
     uid: 0
@@ -301,18 +430,19 @@ files:
     mode: '0644'
     content: |-
       data_directory = '/var/lib/postgresql/18/main'
+      hba_file = '/etc/postgresql/18/main/pg_hba.conf'
       listen_addresses = '127.0.0.1'
+      port = 5432
       unix_socket_directories = '/var/run/postgresql'
       password_encryption = 'scram-sha-256'
 
-  # PostgreSQL administration and Qiln application access use local peer
-  # authentication. Web and Worker share the qiln development identity. The
-  # SSH role's privileges are limited by app/server/db/grants.ts. TCP clients
-  # must use SCRAM credentials explicitly created outside this image.
+  # Local peer authentication binds each PostgreSQL role to the operating-
+  # system account of the same name. Web and Worker share the development
+  # identity. app/server/db/grants.ts owns the SSH role's table privileges.
   - path: /etc/postgresql/18/main/pg_hba.conf
     generator: dump
     uid: 0
-    gid: 0
+    gid: 105
     mode: '0640'
     content: |-
       local   all             postgres                                peer
@@ -321,8 +451,10 @@ files:
       host    all             all             127.0.0.1/32            scram-sha-256
       host    all             all             ::1/128                 scram-sha-256
 
-  # The PostgreSQL data directory must be an attached Incus volume. A new
-  # volume is initialized once, while existing volumes are validated and reused.
+  # Initialize only a genuinely empty dedicated volume. An existing volume
+  # must already contain a complete PostgreSQL 18 cluster at the expected
+  # location. Never initialize beside another cluster, repair ownership,
+  # remove partial data, or automatically upgrade an existing installation.
   - path: /usr/local/sbin/qiln-postgres-volume-init
     generator: dump
     uid: 0
@@ -332,109 +464,97 @@ files:
       #!/bin/sh
       set -eu
 
-      POSTGRES_VOLUME='/var/lib/postgresql'
-      POSTGRES_VERSION='18'
-      POSTGRES_PARENT="${POSTGRES_VOLUME}/${POSTGRES_VERSION}"
-      PGDATA="${POSTGRES_PARENT}/main"
-      INITDB="/usr/lib/postgresql/${POSTGRES_VERSION}/bin/initdb"
+      PATH=/usr/sbin:/usr/bin:/sbin:/bin
+      export PATH
+      umask 077
 
-      if [ -L "${POSTGRES_VOLUME}" ] || [ ! -d "${POSTGRES_VOLUME}" ]; then
-        echo 'PostgreSQL persistent storage path must be a directory and cannot be a symbolic link.' >&2
+      readonly volume='/var/lib/postgresql'
+      readonly version='18'
+      readonly parent="${volume}/${version}"
+      readonly data="${parent}/main"
+      readonly bootstrap_environment='/run/qiln-postgres-init.env'
+
+      fail() {
+        echo "PostgreSQL storage: $1" >&2
         exit 1
-      fi
+      }
 
-      if ! /usr/bin/mountpoint --quiet "${POSTGRES_VOLUME}"; then
-        echo 'PostgreSQL persistent storage volume is not mounted at /var/lib/postgresql.' >&2
-        exit 1
-      fi
-
-      if [ -L "${POSTGRES_PARENT}" ]; then
-        echo 'PostgreSQL version directory cannot be a symbolic link.' >&2
-        exit 1
-      fi
-
-      if [ -L "${PGDATA}" ]; then
-        echo 'PostgreSQL data directory cannot be a symbolic link.' >&2
-        exit 1
-      fi
-
-      chown postgres:postgres "${POSTGRES_VOLUME}"
-      chmod 0755 "${POSTGRES_VOLUME}"
-      install -d -o postgres -g postgres -m 0755 "${POSTGRES_PARENT}"
-
-      if [ ! -e "${PGDATA}" ]; then
-        install -d -o postgres -g postgres -m 0700 "${PGDATA}"
-      elif [ ! -d "${PGDATA}" ]; then
-        echo 'PostgreSQL data path exists but is not a directory.' >&2
-        exit 1
-      fi
-
-      if [ ! -e "${PGDATA}/PG_VERSION" ]; then
-        if [ -n "$(find "${PGDATA}" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
-          echo 'PostgreSQL data directory is non-empty but has no PG_VERSION file.' >&2
-          exit 1
+      require_directory() {
+        if [ -L "$1" ] || [ ! -d "$1" ]; then
+          fail "$1 must be a non-symlink directory."
         fi
+      }
 
-        chown postgres:postgres "${PGDATA}"
-        chmod 0700 "${PGDATA}"
+      require_directory "${volume}"
 
-        /usr/sbin/runuser -u postgres -- "${INITDB}" \
-          --pgdata="${PGDATA}" \
+      if ! mountpoint --quiet "${volume}"; then
+        fail "The persistent volume is not mounted at ${volume}."
+      fi
+
+      # Initialization authority is scoped to this PostgreSQL startup. Never
+      # carry it across a restart or retain it on the persistent volume.
+      rm -f -- "${bootstrap_environment}"
+
+      # Inspect the volume before creating directories or changing ownership.
+      # A failed inspection must not be mistaken for an empty volume.
+      populated="$(find "${volume}" -mindepth 1 -maxdepth 1 -printf x -quit)"
+      initialized=false
+
+      if [ -z "${populated}" ]; then
+        echo 'PostgreSQL storage: initializing a new PostgreSQL 18 cluster.'
+
+        install -d -o postgres -g postgres -m 0755 "${volume}" "${parent}"
+        install -d -o postgres -g postgres -m 0700 "${data}"
+
+        runuser -u postgres -- "/usr/lib/postgresql/${version}/bin/initdb" \
+          --pgdata="${data}" \
           --encoding=UTF8 \
           --locale=en_US.UTF-8 \
           --auth-local=peer \
           --auth-host=scram-sha-256
+
+        initialized=true
       fi
 
-      if [ ! -f "${PGDATA}/PG_VERSION" ] || [ -L "${PGDATA}/PG_VERSION" ]; then
-        echo 'PostgreSQL data directory has an invalid PG_VERSION file.' >&2
-        exit 1
+      require_directory "${parent}"
+      require_directory "${data}"
+
+      if [ -L "${data}/PG_VERSION" ] || [ ! -f "${data}/PG_VERSION" ]; then
+        fail 'The persistent volume does not contain a valid cluster version file.'
       fi
 
-      if [ "$(cat "${PGDATA}/PG_VERSION")" != "${POSTGRES_VERSION}" ]; then
-        echo 'PostgreSQL data volume belongs to an incompatible PostgreSQL major version.' >&2
-        exit 1
+      if [ "$(cat "${data}/PG_VERSION")" != "${version}" ]; then
+        fail 'The persistent cluster belongs to an incompatible PostgreSQL major version.'
       fi
 
-      if [ "$(stat --format='%U:%G' "${PGDATA}")" != 'postgres:postgres' ]; then
-        echo 'PostgreSQL data directory must be owned by postgres:postgres.' >&2
-        exit 1
+      if [ "$(stat --format='%u:%g' "${data}")" != '102:105' ]; then
+        fail 'The data directory must be owned by postgres:postgres.'
       fi
 
-      case "$(stat --format='%a' "${PGDATA}")" in
-        700|750)
-          ;;
-        *)
-          echo 'PostgreSQL data directory permissions must be 0700 or 0750.' >&2
-          exit 1
-          ;;
+      case "$(stat --format='%a' "${data}")" in
+        700|750) ;;
+        *) fail 'Data directory permissions must be 0700 or 0750.' ;;
       esac
 
-      for required_directory in base global pg_wal; do
-        if [ ! -d "${PGDATA}/${required_directory}" ] || [ -L "${PGDATA}/${required_directory}" ]; then
-          echo "PostgreSQL data directory is missing required directory ${required_directory}." >&2
-          exit 1
-        fi
+      for directory in base global pg_wal; do
+        require_directory "${data}/${directory}"
       done
 
-  - path: /etc/systemd/system/qiln-postgres-volume-init.service
-    generator: dump
-    uid: 0
-    gid: 0
-    mode: '0644'
-    content: |-
-      [Unit]
-      Description=Initialize or validate the persistent Qiln PostgreSQL volume
-      After=local-fs.target
-      Before=postgresql@18-main.service
+      if [ -L "${data}/global/pg_control" ] || [ ! -f "${data}/global/pg_control" ] || [ ! -s "${data}/global/pg_control" ]; then
+        fail 'The cluster control file is missing or invalid.'
+      fi
 
-      [Service]
-      Type=oneshot
-      ExecStart=/usr/local/sbin/qiln-postgres-volume-init
-      RemainAfterExit=yes
+      # Only a successful initdb during this startup permits the subsequent
+      # bootstrap service to create application roles and the database.
+      if [ "${initialized}" = true ]; then
+        printf '%s\n' 'QILN_POSTGRES_NEW_CLUSTER=true' > "${bootstrap_environment}"
+      else
+        echo 'PostgreSQL storage: validated the existing PostgreSQL 18 cluster.'
+      fi
 
-  # PostgreSQL cannot start unless the dedicated persistent volume has been
-  # initialized or validated successfully.
+  # Validate the persistent volume on every cluster start, including manual
+  # PostgreSQL restarts. A failed assertion or pre-start command prevents
+  # pg_ctlcluster from starting the database.
   - path: /etc/systemd/system/postgresql@18-main.service.d/qiln-volume.conf
     generator: dump
     uid: 0
@@ -442,70 +562,98 @@ files:
     mode: '0644'
     content: |-
       [Unit]
-      Requires=qiln-postgres-volume-init.service
-      After=qiln-postgres-volume-init.service
+      RequiresMountsFor=/var/lib/postgresql
+      AssertPathIsMountPoint=/var/lib/postgresql
+      AssertPathIsReadWrite=/var/lib/postgresql
+      AssertPathIsSymbolicLink=!/var/lib/postgresql
 
-  # The bootstrap script creates only the local application roles and database.
-  # It intentionally does not run Qiln migrations or grant table privileges,
-  # because both belong to the deployed application revision, not the reusable
-  # operating-system image.
-  - path: /usr/local/sbin/qiln-postgres-bootstrap
+      [Service]
+      ExecStartPre=/usr/local/sbin/qiln-postgres-volume-init
+
+  # The image owns only the local application roles and database. A freshly
+  # initialized cluster receives both. An existing cluster must already have
+  # them; silently recreating a missing database would conceal lost application
+  # state and contradict the installer's retained startup evidence.
+  #
+  # Schema migrations, SSH table grants, and first-administrator creation
+  # remain explicit installer actions belonging to the deployed application.
+  - path: /usr/local/share/qiln/postgres/bootstrap.sql
     generator: dump
     uid: 0
     gid: 0
-    mode: '0755'
+    mode: '0644'
     content: |-
-      #!/bin/sh
-      set -eu
+      SET search_path = pg_catalog;
 
-      POSTGRES_RUNUSER='/usr/sbin/runuser -u postgres --'
-      PSQL='/usr/bin/psql --dbname=postgres --no-align --tuples-only --set=ON_ERROR_STOP=1'
+      DO $$
+      BEGIN
+        IF current_setting('server_version_num')::integer / 10000 <> 18
+          OR current_setting('data_directory') <> '/var/lib/postgresql/18/main'
+          OR current_setting('hba_file') <> '/etc/postgresql/18/main/pg_hba.conf'
+        THEN
+          RAISE EXCEPTION 'Unexpected PostgreSQL cluster configuration';
+        END IF;
+      END
+      $$;
 
-      if ! ${POSTGRES_RUNUSER} /usr/bin/pg_isready --quiet --host=/var/run/postgresql --port=5432 --dbname=postgres; then
-        echo 'PostgreSQL is not ready for Qiln bootstrap.' >&2
-        exit 1
-      fi
+      \if :new_cluster
+        BEGIN;
+        CREATE ROLE qiln LOGIN NOINHERIT PASSWORD NULL;
+        CREATE ROLE "qiln-ssh" LOGIN NOINHERIT PASSWORD NULL;
+        COMMIT;
 
-      # Both application roles are unprivileged and have no password. Local peer
-      # authentication binds each one to the operating-system user of the same name.
-      ensure_role() {
-        role_name=$1
-        role_attributes="$(${POSTGRES_RUNUSER} ${PSQL} --command "SELECT rolsuper::text || '|' || rolcreatedb::text || '|' || rolcreaterole::text || '|' || rolreplication::text || '|' || rolbypassrls::text || '|' || rolcanlogin::text || '|' || rolinherit::text FROM pg_roles WHERE rolname = '${role_name}'")"
+        -- CREATE DATABASE cannot run inside a transaction block.
+        CREATE DATABASE qiln OWNER qiln ENCODING 'UTF8' TEMPLATE template0;
+      \endif
 
-        case "${role_attributes}" in
-          '')
-            ${POSTGRES_RUNUSER} ${PSQL} --command "CREATE ROLE \"${role_name}\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
-            ;;
-          'false|false|false|false|false|true|false')
-            ;;
-          *)
-            echo "Existing PostgreSQL role ${role_name} has unexpected privileges or login attributes" >&2
-            exit 1
-            ;;
-        esac
-      }
+      DO $$
+      DECLARE
+        application_role text;
+      BEGIN
+        FOREACH application_role IN ARRAY ARRAY['qiln', 'qiln-ssh']
+        LOOP
+          IF NOT EXISTS (
+            SELECT 1
+            FROM pg_authid AS role
+            WHERE role.rolname = application_role
+              AND role.rolcanlogin
+              AND NOT role.rolsuper
+              AND NOT role.rolcreatedb
+              AND NOT role.rolcreaterole
+              AND NOT role.rolreplication
+              AND NOT role.rolbypassrls
+              AND NOT role.rolinherit
+              AND role.rolpassword IS NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM pg_auth_members
+                WHERE member = role.oid
+              )
+          ) THEN
+            RAISE EXCEPTION 'PostgreSQL role % is missing or has unexpected privileges', application_role;
+          END IF;
+        END LOOP;
 
-      ensure_role qiln
-      ensure_role qiln-ssh
+        IF NOT EXISTS (
+          SELECT 1
+          FROM pg_database
+          WHERE datname = 'qiln'
+            AND datdba = 'qiln'::regrole
+            AND encoding = pg_char_to_encoding('UTF8')
+            AND datallowconn
+            AND NOT datistemplate
+        ) THEN
+          RAISE EXCEPTION 'Qiln database is missing or has unexpected ownership or configuration';
+        END IF;
+      END
+      $$;
 
-      database_owner="$(${POSTGRES_RUNUSER} ${PSQL} --command "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'qiln'")"
+      -- Preserve explicit grants, including the SSH role's application-owned
+      -- CONNECT privilege, while removing implicit public database access.
+      REVOKE ALL ON DATABASE qiln FROM PUBLIC;
 
-      case "${database_owner}" in
-        '')
-          ${POSTGRES_RUNUSER} /usr/bin/createdb --owner=qiln --encoding=UTF8 --template=template0 qiln
-          ;;
-        'qiln')
-          ;;
-        *)
-          echo 'Existing PostgreSQL database qiln has an unexpected owner.' >&2
-          exit 1
-          ;;
-      esac
-
-      ${POSTGRES_RUNUSER} ${PSQL} --command "REVOKE ALL ON DATABASE qiln FROM PUBLIC"
-
-  # PostgreSQL role and database creation remains separate from cluster volume
-  # initialization because it requires a running PostgreSQL server.
+  # The installer waits for this unit to remain active before running npm,
+  # migrations, grants, or administrator creation. PostgreSQL peer authentication
+  # supplies the administrative identity without a password or credential file.
   - path: /etc/systemd/system/qiln-postgres-bootstrap.service
     generator: dump
     uid: 0
@@ -513,14 +661,29 @@ files:
     mode: '0644'
     content: |-
       [Unit]
-      Description=Initialize the local Qiln PostgreSQL roles and database
+      Description=Initialize or validate the local Qiln PostgreSQL database
       Requires=postgresql@18-main.service
       After=postgresql@18-main.service
 
       [Service]
       Type=oneshot
-      ExecStart=/usr/local/sbin/qiln-postgres-bootstrap
+      User=postgres
+      Group=postgres
+      Environment=QILN_POSTGRES_NEW_CLUSTER=false
+      EnvironmentFile=-/run/qiln-postgres-init.env
+      ExecStart=/usr/lib/postgresql/18/bin/psql \
+        --no-psqlrc \
+        --no-password \
+        --host=/var/run/postgresql \
+        --port=5432 \
+        --username=postgres \
+        --dbname=postgres \
+        --set=ON_ERROR_STOP=1 \
+        --set=new_cluster=${QILN_POSTGRES_NEW_CLUSTER} \
+        --file=/usr/local/share/qiln/postgres/bootstrap.sql
+      ExecStartPost=+/usr/bin/rm -f /run/qiln-postgres-init.env
       RemainAfterExit=yes
+      TimeoutStartSec=90s
 
       [Install]
       WantedBy=multi-user.target
@@ -538,6 +701,8 @@ files:
       #!/bin/sh
       set -eu
 
+      PATH=/usr/sbin:/usr/bin:/sbin:/bin
+      export PATH
       umask 077
 
       readonly runtime_directory='/run/qiln'
@@ -725,20 +890,11 @@ files:
       }
 
       ensure_runtime_directory() {
-        if [ -L "${runtime_directory}" ]; then
-          fail 'Qiln runtime credential directory must not be a symbolic link.'
-        fi
-
-        if [ ! -e "${runtime_directory}" ]; then
-          install -d -o root -g qiln -m 0710 -- "${runtime_directory}"
-        fi
-
-        if [ -L "${runtime_directory}" ] || [ ! -d "${runtime_directory}" ]; then
+        if [ -L "${runtime_directory}" ] || { [ -e "${runtime_directory}" ] && [ ! -d "${runtime_directory}" ]; }; then
           fail 'Qiln runtime credential directory must be a non-symlink directory.'
         fi
 
-        chown root:qiln "${runtime_directory}"
-        chmod 0710 "${runtime_directory}"
+        install -d -o root -g qiln -m 0710 -- "${runtime_directory}"
 
         if [ "$(stat --format='%u:%g:%a' "${runtime_directory}")" != '0:1000:710' ]; then
           fail 'Qiln runtime credential directory must be owned by root:qiln with mode 0710.'
@@ -748,20 +904,11 @@ files:
       ensure_ssh_directory() {
         validate_owned_directory "${home_directory}" '1000:1000' 'Qiln home directory'
 
-        if [ -L "${ssh_directory}" ]; then
-          fail 'Qiln SSH directory must not be a symbolic link.'
-        fi
-
-        if [ ! -e "${ssh_directory}" ]; then
-          install -d -o qiln -g qiln -m 0700 -- "${ssh_directory}"
-        fi
-
-        if [ -L "${ssh_directory}" ] || [ ! -d "${ssh_directory}" ]; then
+        if [ -L "${ssh_directory}" ] || { [ -e "${ssh_directory}" ] && [ ! -d "${ssh_directory}" ]; }; then
           fail 'Qiln SSH directory must be a non-symlink directory.'
         fi
 
-        chown qiln:qiln "${ssh_directory}"
-        chmod 0700 "${ssh_directory}"
+        install -d -o qiln -g qiln -m 0700 -- "${ssh_directory}"
 
         if [ "$(stat --format='%u:%g:%a' "${ssh_directory}")" != '1000:1000:700' ]; then
           fail 'Qiln SSH directory must be owned by qiln:qiln with mode 0700.'
@@ -790,7 +937,7 @@ files:
       }
 
       # Never publish the unfiltered installer file. Only the Web projection
-      # must also be readable from the development shell and transient DB units.
+      # must also be readable from the development shell and transient units.
       write_service_credential() {
         credential_destination=$1
         validate_materialized_destination "${credential_destination}" 'Service credential'
@@ -911,9 +1058,6 @@ files:
     gid: 0
     mode: '0644'
     content: |-
-      #[Unit]
-      #AssertCredential=nats-server.conf
-
       [Service]
       ImportCredential=nats-server.conf
       ExecStartPre=/usr/bin/test -r %d/nats-server.conf
@@ -987,7 +1131,7 @@ files:
       Requires=qiln-instance-bootstrap.service
       After=qiln-instance-bootstrap.service
 
-  # Password authentication disabled.
+  # Passwordless administration is intentional for the development account.
   - path: /etc/sudoers.d/90-qiln-orchestrator-admin
     generator: dump
     uid: 0
