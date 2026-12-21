@@ -4,7 +4,6 @@ revision: 1
 
 platform:
   architecture: amd64
-  image_fingerprint: 34f9455637105957f69859351ad6e9fccbd137b55f06f32b829f74310184c1c0
 
 source:
   repository: https://github.com/Comfy-Org/ComfyUI.git

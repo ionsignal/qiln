@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { CapsuleBlueprintIdentifierSchema } from '../blueprint/provision'
-import { CapsuleRootfsImageFingerprintSchema } from '../capsule/rootfs'
 
 export const SEED_RECIPE_SCHEMA_VERSION = 1 as const
 
@@ -26,8 +25,9 @@ const RepositorySchema = z.url({ protocol: /^https$/ }).refine(value => {
 /**
  * Reviewed recipe manifest.
  *
- * The image fingerprint is an exact compatibility pin: the environment is built
- * against, and only runs on, the system libraries of that image. Source and
+ * A recipe declares only its architecture. The Worker resolves the Blueprint
+ * image alias at acceptance, and the resolved fingerprint enters the seed build
+ * identity, so every image builds and caches its own installation. Source and
  * installer versions are pinned so a revision always installs the same inputs.
  */
 export const SeedRecipeManifestSchema = z
@@ -38,7 +38,6 @@ export const SeedRecipeManifestSchema = z
     platform: z
       .object({
         architecture: SeedRecipeArchitectureSchema,
-        image_fingerprint: CapsuleRootfsImageFingerprintSchema,
       })
       .strict(),
     source: z

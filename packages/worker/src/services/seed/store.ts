@@ -49,10 +49,6 @@ type BuildUpdate = Partial<
   >
 >
 
-/**
- * Avoid loading the installation bundle during consumer reads, publication
- * accounting and capsule failure classification.
- */
 function buildColumns(table: CapsuleTables['seedBuilds']) {
   const { files: _files, ...columns } = getColumns(table)
   return columns
@@ -117,8 +113,8 @@ export class SeedStore<
 
   /**
    * Selects or reserves a build in the same transaction that accepts creation.
-   * The advisory lock serializes selection of an absent identity. The partial
-   * unique index remains the database-enforced exclusivity guarantee.
+   * The advisory lock serializes selection of an absent identity. The build identity, 
+   * not the recipe, binds the resolved image fingerprint.
    */
   public async bind(
     tx: CapsuleTransaction<TDatabase>,
@@ -134,11 +130,8 @@ export class SeedStore<
       conflict('A seed reservation requires a reviewed recipe.', operationId)
     }
     const reviewed = verifySeedRecipeBundle(bundle.files, requirement.recipe)
-    if (
-      reviewed.manifest.platform.image_fingerprint !== requirement.identity.imageFingerprint ||
-      reviewed.manifest.platform.architecture !== requirement.identity.architecture
-    ) {
-      conflict('The reviewed recipe is incompatible with the installation image.', operationId)
+    if (reviewed.manifest.platform.architecture !== requirement.identity.architecture) {
+      conflict('The reviewed recipe is incompatible with the installation architecture.', operationId)
     }
     const digest = digestSeedBuild(requirement.identity)
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`qiln:seed:${digest}`}, 0))`)
@@ -312,11 +305,8 @@ export class SeedStore<
         conflict('The accepted installation bundle is missing.', operationId, buildId)
       }
       const bundle = verifySeedRecipeBundle(record.files, recipe)
-      if (
-        bundle.manifest.platform.image_fingerprint !== build.identity.imageFingerprint ||
-        bundle.manifest.platform.architecture !== build.identity.architecture
-      ) {
-        conflict('The accepted installation bundle contradicts its platform pin.', operationId, buildId)
+      if (bundle.manifest.platform.architecture !== build.identity.architecture) {
+        conflict('The accepted installation bundle contradicts its architecture pin.', operationId, buildId)
       }
       return { build, bundle }
     })

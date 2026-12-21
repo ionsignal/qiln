@@ -55,6 +55,11 @@ export class CapsuleCreateSubmissionService<
 > {
   constructor(private readonly dependencies: CapsuleCreateSubmissionDependencies<TDatabase, TTables>) {}
 
+  /**
+   * The Blueprint alias resolves to an immutable rootfs pin here. A recipe
+   * constrains only its architecture; the resolved fingerprint selects the
+   * image-specific seed build at acceptance.
+   */
   public async submit(input: CapsuleCreateSubmissionInput): Promise<CapsuleCreateReceipt> {
     const { acceptance, blueprints, images, placement } = this.dependencies
     const hash = requestHash(input)
@@ -70,14 +75,6 @@ export class CapsuleCreateSubmissionService<
       'default',
       recipe?.manifest.platform.architecture,
     )
-    if (recipe && recipe.manifest.platform.image_fingerprint !== rootfsImagePin.fingerprint) {
-      throw new IncusError('The reviewed seed recipe is incompatible with the resolved base image.', 'CONFLICT', {
-        recipe: recipe.manifest.name,
-        revision: recipe.manifest.revision,
-        expectedFingerprint: recipe.manifest.platform.image_fingerprint,
-        actualFingerprint: rootfsImagePin.fingerprint,
-      })
-    }
     const volumeSources = await this.pinSources(blueprintSources(blueprintPin, placementPin.pool))
     return this.admit(
       await acceptance.accept({
