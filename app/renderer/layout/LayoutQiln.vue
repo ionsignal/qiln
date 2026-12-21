@@ -5,7 +5,7 @@
       <n-message-provider :duration="6000">
         <n-dialog-provider>
           <n-loading-bar-provider :to="false">
-            <TransitionDispatcher />
+            <transition-dispatcher />
             <n-layout position="absolute" class="qiln-admin-root">
               <n-layout-header class="admin-header-grid">
                 <div class="header-left">
@@ -18,7 +18,7 @@
                   <n-auto-complete
                     ref="searchRef"
                     class="command-palette"
-                    placeholder="Search capsules..."
+                    placeholder="Go to page..."
                     size="small"
                     v-model:value="searchValue"
                     :options="searchOptions"
@@ -37,25 +37,12 @@
                 </div>
 
                 <div class="header-right">
-                  <n-flex align="center" :size="10">
-                    <n-badge :value="3" :max="99">
-                      <n-button quaternary circle size="tiny">
-                        <template #icon>
-                          <icon :path="mdiBellOutline" />
-                        </template>
-                      </n-button>
-                    </n-badge>
-                    <n-dropdown placement="bottom-end" :options="userMenuOptions" @select="handleUserMenuSelect">
-                      <div class="user-profile-trigger">
-                        <n-avatar
-                          round
-                          size="small"
-                          src="https://i.pravatar.cc/150?img=32"
-                          fallback-src="https://i.pravatar.cc/150?img=3" />
-                        <icon :path="mdiChevronDown" :size="16" style="opacity: 0.5" />
-                      </div>
-                    </n-dropdown>
-                  </n-flex>
+                  <n-dropdown placement="bottom-end" :options="userMenuOptions" @select="handleUserMenuSelect">
+                    <div class="user-profile-trigger" aria-label="Account menu">
+                      <n-avatar round size="small">{{ initials }}</n-avatar>
+                      <icon :path="mdiChevronDown" :size="16" style="opacity: 0.5" />
+                    </div>
+                  </n-dropdown>
                 </div>
               </n-layout-header>
 
@@ -82,15 +69,7 @@
   import 'vfonts/FiraCode.css'
   import { h, computed, ref, onMounted, onUnmounted, defineComponent } from 'vue'
   import { navigate } from 'vike/client/router'
-  import {
-    mdiBellOutline,
-    mdiChevronDown,
-    mdiCog,
-    mdiConsoleLine,
-    mdiCubeOutline,
-    mdiLogout,
-    mdiMagnify,
-  } from '@mdi/js'
+  import { mdiChevronDown, mdiConsoleLine, mdiCubeOutline, mdiLogout, mdiMagnify } from '@mdi/js'
   import {
     NConfigProvider,
     NGlobalStyle,
@@ -105,8 +84,6 @@
     NLayoutContent,
     NFlex,
     NText,
-    NButton,
-    NBadge,
     NDropdown,
     NAvatar,
     darkTheme,
@@ -155,6 +132,8 @@
   const searchShortcut = ref('Ctrl+K')
   const searchValue = ref('')
   const isSearchFocused = ref(false)
+  const username = computed(() => pageContext.value.user?.username ?? '')
+  const initials = computed(() => username.value.slice(0, 2).toUpperCase() || '?')
 
   const handleKeydown = (event: KeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -230,24 +209,22 @@
     }
   }
 
-  const renderIcon = (path: string) => () => h(Icon, { path, size: 14 })
-
-  const userMenuOptions: DropdownOption[] = [
+  const userMenuOptions = computed<DropdownOption[]>(() => [
     {
-      label: 'Settings',
-      key: 'settings',
-      icon: renderIcon(mdiCog),
+      label: username.value || 'Signed out',
+      key: 'user',
+      disabled: true,
     },
     {
       type: 'divider',
-      key: 'd1',
+      key: 'divider',
     },
     {
       label: 'Log out',
       key: 'logout',
-      icon: renderIcon(mdiLogout),
+      icon: () => h(Icon, { path: mdiLogout, size: 14 }),
     },
-  ]
+  ])
 
   async function logout(): Promise<void> {
     try {
@@ -259,13 +236,8 @@
   }
 
   function handleUserMenuSelect(key: string | number): void {
-    switch (key) {
-      case 'settings':
-        console.log('Settings clicked (stub)')
-        break
-      case 'logout':
-        void logout()
-        break
+    if (key === 'logout') {
+      void logout()
     }
   }
 </script>
@@ -331,11 +303,6 @@
 
   .user-profile-trigger:hover {
     background-color: rgba(255, 255, 255, 0.08);
-  }
-
-  :deep(.n-badge-sup) {
-    height: 14px;
-    padding: 0 4px;
   }
 </style>
 
