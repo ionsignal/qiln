@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, notInArray } from 'drizzle-orm'
 import {
-  CapsuleOperationNonterminalStatusValues,
+  CapsuleOperationNonterminalStatusValues as nonterminalStatuses,
   type CapsulePersistence,
   type CapsuleTables,
   type CapsuleTransaction,
@@ -37,9 +37,12 @@ export class CapsuleReadStore<
       return []
     }
     const ids = rows.map(capsule => capsule.id)
-    const operations = Map.groupBy(await this.operations(tx, ids), operation => operation.capsuleId)
+    const current = Map.groupBy(await this.current(tx, ids), operation => operation.capsuleId)
+    const outcomes = new Map((await this.outcomes(tx, ids)).map(operation => [operation.capsuleId, operation]))
     const previews = Map.groupBy(await this.previews(tx, ids), preview => preview.capsuleId)
-    return rows.map(capsule => this.scope(capsule, operations.get(capsule.id) ?? [], previews.get(capsule.id) ?? []))
+    return rows.map(capsule =>
+      this.scope(capsule, current.get(capsule.id) ?? [], outcomes.get(capsule.id) ?? null, previews.get(capsule.id) ?? []),
+    )
   }
 
   public async detail(tx: CapsuleTransaction<TDatabase>, ownerId: string, capsuleId: string): Promise<CapsuleReadScope> {
@@ -54,16 +57,29 @@ export class CapsuleReadStore<
         capsuleId,
       })
     }
-    return this.scope(capsule, await this.operations(tx, [capsule.id]), await this.previews(tx, [capsule.id]))
+    const current = await this.current(tx, [capsule.id])
+    const [outcome = null] = await this.outcomes(tx, [capsule.id])
+    return this.scope(capsule, current, outcome, await this.previews(tx, [capsule.id]))
   }
 
-  private async operations(tx: CapsuleTransaction<TDatabase>, capsuleIds: string[]): Promise<OperationRow[]> {
+  private async current(tx: CapsuleTransaction<TDatabase>, capsuleIds: string[]): Promise<OperationRow[]> {
     const operations = this.persistence.tables.capsuleOperations
     return await tx
       .select()
       .from(operations)
-      .where(and(inArray(operations.capsuleId, capsuleIds), inArray(operations.status, CapsuleOperationNonterminalStatusValues)))
+      .where(and(inArray(operations.capsuleId, capsuleIds), inArray(operations.status, nonterminalStatuses)))
       .orderBy(asc(operations.acceptedAt), asc(operations.id))
+  }
+
+  private async outcomes(tx: CapsuleTransaction<TDatabase>, capsuleIds: string[]): Promise<OperationRow[]> {
+    const operations = this.persistence.tables.capsuleOperations
+    return await tx
+      .selectDistinctOn([operations.capsuleId])
+      .from(operations)
+      .where(
+        and(inArray(operations.capsuleId, capsuleIds), notInArray(operations.status, [...nonterminalStatuses])),
+      )
+      .orderBy(asc(operations.capsuleId), desc(operations.acceptedAt), desc(operations.id))
   }
 
   private async previews(tx: CapsuleTransaction<TDatabase>, capsuleIds: string[]): Promise<PreviewRow[]> {
@@ -75,30 +91,30 @@ export class CapsuleReadStore<
       .orderBy(asc(previews.applicationName), asc(previews.id))
   }
 
-  private scope(capsule: CapsuleRow, operations: OperationRow[], previews: PreviewRow[]): CapsuleReadScope {
-    if (operations.length > 1) {
+  private scope(
+    capsule: CapsuleRow,
+    current: OperationRow[],
+    outcome: OperationRow | null,
+    previews: PreviewRow[],
+  ): CapsuleReadScope {
+    if (current.length > 1) {
       throw new IncusError('Capsule has multiple nonterminal operations.', 'CONFLICT', {
         capsuleId: capsule.id,
       })
     }
-    const operation = operations[0] ?? null
-    if (operation && operation.ownerId !== capsule.ownerId) {
-      throw new IncusError('Current operation does not match capsule ownership.', 'CONFLICT', {
-        capsuleId: capsule.id,
-        operationId: operation.id,
-      })
-    }
-    const foreign = previews.find(preview => preview.ownerId !== capsule.ownerId)
+    const operation = current[0] ?? null
+    const foreign = [operation, outcome, ...previews].find(record => record !== null && record.ownerId !== capsule.ownerId)
     if (foreign) {
-      throw new IncusError('Preview does not match capsule ownership.', 'CONFLICT', {
+      throw new IncusError('Capsule evidence does not match capsule ownership.', 'CONFLICT', {
         capsuleId: capsule.id,
-        previewId: foreign.id,
+        recordId: foreign.id,
       })
     }
     return {
       capsule,
-      operation,
+      outcome,
       previews,
+      current: operation,
     }
   }
 }

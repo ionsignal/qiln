@@ -1,11 +1,12 @@
 import superjson from 'superjson'
 import { initTRPC, TRPCError } from '@trpc/server'
+import { createUserMutationIdentity } from './identity'
 import type { EngineContext } from '../types'
 
 /**
  * Initialize tRPC with the Library's specific context requirement.
  */
-export const t = initTRPC.context<EngineContext>().create({
+const t = initTRPC.context<EngineContext>().create({
   transformer: superjson,
 })
 
@@ -24,5 +25,16 @@ export const protectedProcedure = t.procedure.use(({ ctx, next }) => {
   })
 })
 
+/**
+ * Mutations receive owner, actor, and administrator authority derived from the
+ * authenticated user. Browser input never supplies any of them.
+ */
+export const mutationProcedure = protectedProcedure.use(({ ctx, next }) =>
+  next({
+    ctx: {
+      identity: createUserMutationIdentity(ctx.user),
+    },
+  }),
+)
+
 export const router = t.router
-export const publicProcedure = t.procedure

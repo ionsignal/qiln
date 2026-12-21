@@ -4,8 +4,8 @@ import autoload from '@fastify/autoload'
 import serve from '@fastify/static'
 import superjson from 'superjson'
 import { renderPage } from 'vike/server'
-import { createTRPCClient, unstable_localLink } from '@trpc/client'
-import { appRouter } from '@server/trpc'
+import { appRouter, type AppRouter } from '@server/trpc'
+import { createTRPCClient, localLink, routerType } from '@trpc/client'
 import { createContextInner } from '@server/trpc/context'
 import { UpgradeRouter } from '@server/websocket/router'
 import { logger } from '@server/utils/logger'
@@ -68,24 +68,22 @@ async function createFastifyServer(config: EnvironmentConfig) {
   }
 
   server.get('*', async (request: FastifyRequest, reply: FastifyReply) => {
-    const db = server.db
-    const engine = server.engine
-    const ssh = server.ssh
     const user = request.session?.user ?? null
-    const trpc = createTRPCClient<typeof appRouter>({
+    const trpc = createTRPCClient({
+      router: routerType<AppRouter>(),
       links: [
-        unstable_localLink({
+        localLink({
           router: appRouter,
-          createContext: async () =>
+          transformer: superjson,
+          createContext: () =>
             createContextInner({
+              user,
               req: request,
               res: reply,
-              db,
-              engine,
-              ssh,
-              user,
+              db: server.db,
+              engine: server.engine,
+              ssh: server.ssh,
             }),
-          transformer: superjson,
         }),
       ],
     })

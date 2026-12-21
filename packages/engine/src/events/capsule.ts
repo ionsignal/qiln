@@ -1,157 +1,147 @@
-import { TargetType, type CapsuleChannel, type CapsuleEvent, type CapsuleEventEnvelope } from '@qiln/core/server'
+import {
+  CapsuleChannelError,
+  CapsuleChannelErrorCode,
+  TargetType,
+  type CapsuleChannel,
+  type CapsuleStreamMessage,
+} from '@qiln/core/server'
 
-const DEFAULT_MAX_QUEUE_SIZE = 500
+const LOGGER_PREFIX = '[QilnEngine CapsuleEvents]'
+const MAX_QUEUE_SIZE = 500
+const RESYNC: CapsuleStreamMessage = { type: 'resync' }
+const INTERRUPTED: CapsuleStreamMessage = { type: 'interrupted' }
 
-interface CapsuleEventSubscriber {
-  id: number
+interface Subscriber {
   ownerId: string
-  active: boolean
-  queue: CapsuleEvent[]
-  resolveNext: (() => void) | null
-}
-
-export interface CapsuleEventHubOptions {
-  maxQueueSize?: number
-  loggerPrefix?: string
+  queue: CapsuleStreamMessage[]
+  open: boolean
+  failure: Error | null
+  wake: (() => void) | null
 }
 
 /**
- * Engine-local fanout layer for validated Capsule Channel events.
+ * Owner-scoped fanout of validated Capsule Channel events as invalidation hints.
  *
- * This replaces the engine Fastify dispatcher bridge. NATS payload validation
- * and subject/target validation happen in `CapsuleNatsChannel`; this hub only
- * handles owner-scoped subscription lifecycle and bounded per-client queues.
+ * One channel subscription serves every client and starts with the first
+ * client. Each client first receives `resync`, then invalidations for its
+ * owner. Because Core NATS delivery is at most once, channel disconnection and
+ * reconnection reach every client as `interrupted` and `resync`, and a full
+ * queue collapses into one `resync`.
+ *
+ * If the channel subscription ends unexpectedly, every client stream fails
+ * explicitly. The next client subscription restarts it.
  */
 export class CapsuleEventHub {
-  private readonly subscribers = new Set<CapsuleEventSubscriber>()
-  private readonly maxQueueSize: number
-  private readonly loggerPrefix: string
+  private readonly subscribers = new Set<Subscriber>()
+  private controller: AbortController | null = null
+  private loop: Promise<void> = Promise.resolve()
+  private stopped = false
 
-  private nextSubscriberId = 1
-  private abortController: AbortController | null = null
-  private loopPromise: Promise<void> | null = null
+  constructor(private readonly channel: CapsuleChannel) {}
 
-  constructor(
-    private readonly channel: CapsuleChannel,
-    options: CapsuleEventHubOptions = {},
-  ) {
-    this.maxQueueSize = options.maxQueueSize ?? DEFAULT_MAX_QUEUE_SIZE
-    this.loggerPrefix = options.loggerPrefix ?? '[QilnEngine CapsuleEvents]'
-  }
-
-  public start(): void {
-    if (this.loopPromise) {
+  /**
+   * Streams messages for one owner until `signal` aborts or the hub stops.
+   */
+  public async *subscribe(ownerId: string, signal: AbortSignal): AsyncGenerator<CapsuleStreamMessage> {
+    this.start()
+    if (this.stopped || signal.aborted) {
       return
     }
-    this.abortController = new AbortController()
-    this.loopPromise = this.run(this.abortController.signal)
-  }
-
-  public stop(): void {
-    this.abortController?.abort()
-    this.abortController = null
-    for (const subscriber of this.subscribers) {
-      this.closeSubscriber(subscriber)
-    }
-  }
-
-  public async waitForStop(): Promise<void> {
-    const loop = this.loopPromise
-    if (!loop) {
-      return
-    }
-    try {
-      await loop
-    } finally {
-      this.loopPromise = null
-    }
-  }
-
-  public async *subscribeForOwner(ownerId: string, signal: AbortSignal): AsyncIterable<CapsuleEvent> {
-    if (signal.aborted) {
-      return
-    }
-    const subscriber: CapsuleEventSubscriber = {
-      id: this.nextSubscriberId++,
-      ownerId,
-      active: true,
-      queue: [],
-      resolveNext: null,
-    }
-    const onAbort = () => {
-      this.closeSubscriber(subscriber)
-    }
+    const subscriber: Subscriber = { ownerId, queue: [RESYNC], open: true, failure: null, wake: null }
+    const close = () => this.close(subscriber)
     this.subscribers.add(subscriber)
-    signal.addEventListener('abort', onAbort)
+    signal.addEventListener('abort', close)
     try {
-      while (subscriber.active && !signal.aborted) {
-        const event = subscriber.queue.shift()
-        if (event) {
-          yield event
-          continue
+      while (true) {
+        const message = subscriber.queue.shift()
+        if (message) {
+          yield message
+        } else if (subscriber.failure) {
+          throw subscriber.failure
+        } else if (!subscriber.open) {
+          return
+        } else {
+          await new Promise<void>(resolve => {
+            subscriber.wake = resolve
+          })
         }
-        await new Promise<void>(resolve => {
-          subscriber.resolveNext = resolve
-
-          if (!subscriber.active || signal.aborted) {
-            this.wakeSubscriber(subscriber)
-          }
-        })
-        subscriber.resolveNext = null
       }
     } finally {
-      signal.removeEventListener('abort', onAbort)
-      this.closeSubscriber(subscriber)
+      signal.removeEventListener('abort', close)
       this.subscribers.delete(subscriber)
     }
   }
 
+  public async stop(): Promise<void> {
+    this.stopped = true
+    this.controller?.abort()
+    for (const subscriber of this.subscribers) {
+      this.close(subscriber)
+    }
+    await this.loop
+  }
+
+  private start(): void {
+    if (this.stopped || this.controller) {
+      return
+    }
+    this.controller = new AbortController()
+    this.loop = this.run(this.controller.signal)
+  }
+
   private async run(signal: AbortSignal): Promise<void> {
+    const detach = this.channel.onConnection(change => this.push(change === 'reconnected' ? RESYNC : INTERRUPTED))
+    let cause: unknown
     try {
-      for await (const envelope of this.channel.subscribe()) {
-        if (signal.aborted) {
-          break
+      for await (const { target, event } of this.channel.subscribe(undefined, signal)) {
+        if (target.type === TargetType.OWNER) {
+          this.push({ type: 'invalidate', capsuleId: event.capsuleId }, target.id)
         }
-        this.dispatch(envelope)
       }
     } catch (error: unknown) {
-      if (!signal.aborted) {
-        console.error(`${this.loggerPrefix} Event subscription loop terminated unexpectedly.`, error)
-      }
+      cause = error
+    }
+    detach()
+    this.controller = null
+    if (signal.aborted) {
+      return
+    }
+    console.error(`${LOGGER_PREFIX} Event subscription ended unexpectedly.`, cause)
+    const failure = new CapsuleChannelError('The capsule event stream terminated.', {
+      code: CapsuleChannelErrorCode.TRANSPORT_ERROR,
+    })
+    for (const subscriber of this.subscribers) {
+      this.close(subscriber, failure)
     }
   }
 
-  private dispatch(envelope: CapsuleEventEnvelope): void {
-    if (envelope.target.type !== TargetType.OWNER) {
-      return
-    }
+  /**
+   * Delivers to every open subscriber, or only to one owner's subscribers.
+   */
+  private push(message: CapsuleStreamMessage, ownerId?: string): void {
     for (const subscriber of this.subscribers) {
-      if (!subscriber.active || subscriber.ownerId !== envelope.target.id) {
+      if (!subscriber.open || (ownerId !== undefined && subscriber.ownerId !== ownerId)) {
         continue
       }
-      if (subscriber.queue.length >= this.maxQueueSize) {
-        subscriber.queue.shift()
-        console.warn(
-          `${this.loggerPrefix} Queue for owner ${subscriber.ownerId} exceeded ${this.maxQueueSize}. Dropping oldest event.`,
-        )
+      if (subscriber.queue.length < MAX_QUEUE_SIZE) {
+        subscriber.queue.push(message)
+      } else {
+        subscriber.queue = [RESYNC]
       }
-      subscriber.queue.push(envelope.event)
-      this.wakeSubscriber(subscriber)
+      this.wake(subscriber)
     }
   }
 
-  private closeSubscriber(subscriber: CapsuleEventSubscriber): void {
-    subscriber.active = false
+  private close(subscriber: Subscriber, failure: Error | null = null): void {
+    subscriber.open = false
+    subscriber.failure = failure
     subscriber.queue = []
-    this.wakeSubscriber(subscriber)
+    this.wake(subscriber)
   }
 
-  private wakeSubscriber(subscriber: CapsuleEventSubscriber): void {
-    const resolve = subscriber.resolveNext
-    if (!resolve) {
-      return
-    }
-    subscriber.resolveNext = null
-    resolve()
+  private wake(subscriber: Subscriber): void {
+    const wake = subscriber.wake
+    subscriber.wake = null
+    wake?.()
   }
 }

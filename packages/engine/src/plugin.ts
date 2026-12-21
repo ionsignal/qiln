@@ -2,26 +2,17 @@ import fp from 'fastify-plugin'
 import { QilnEngineController } from './controller'
 import type { EnginePluginOptions } from './types'
 
+/**
+ * Decorates Fastify with Engine services over the injected Capsule Channel.
+ * Closing stops only Engine's event fanout; the channel belongs to the caller.
+ */
 export const enginePlugin = fp(
   async (fastify, options: EnginePluginOptions) => {
-    fastify.log.debug('[QilnEngine] Initializing capsule engine module...')
-    const controller = new QilnEngineController(options.persistence, options.config)
-    fastify.decorate('engine', controller)
-    try {
-      await controller.start()
-      fastify.log.info('[QilnEngine] Capsule Channel connected.')
-      fastify.addHook('onClose', async () => {
-        fastify.log.info('[QilnEngine] Shutting down Capsule Channel...')
-        try {
-          await controller.stop()
-        } catch (err: unknown) {
-          fastify.log.error({ err }, '[QilnEngine] Error during Capsule Channel shutdown')
-        }
-      })
-    } catch (err: unknown) {
-      fastify.log.error({ err }, '[QilnEngine] Failed to initialize capsule engine module.')
-      throw err
-    }
+    const engine = new QilnEngineController(options.channel)
+    fastify.decorate('engine', engine)
+    fastify.addHook('onClose', async () => {
+      await engine.events.stop()
+    })
   },
   {
     name: '@qiln/engine',

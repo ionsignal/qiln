@@ -6,26 +6,13 @@
         separator="&nbsp;"
         label-placement="left"
         size="small"
-        :label-style="{
-          display: 'inline-block',
-          boxSizing: 'border-box',
-          width: '112px',
-          marginRight: '12px',
-          textAlign: 'left',
-          verticalAlign: 'top',
-        }"
-        :content-style="{
-          display: 'inline-block',
-          boxSizing: 'border-box',
-          width: 'calc(100% - 124px)',
-          verticalAlign: 'top',
-          overflowWrap: 'anywhere',
-        }">
+        :label-style="labelStyle"
+        :content-style="contentStyle">
         <n-descriptions-item>
           <template #label>
             <n-tag size="small" bordered>Runtime</n-tag>
           </template>
-          <n-text>{{ runtimePresentation(summary.capsule).label }}</n-text>
+          <n-text>{{ runtimeState(summary.capsule).label }}</n-text>
         </n-descriptions-item>
         <n-descriptions-item>
           <template #label>
@@ -38,10 +25,11 @@
           <template #label>
             <n-tag size="small" bordered>Activity</n-tag>
           </template>
-          <n-text v-if="summary.currentOperation === null" depth="3">None</n-text>
+          <n-text v-if="current === null" depth="3">None</n-text>
           <n-flex v-else vertical :size="4">
-            <n-text>{{ operationLabels[summary.currentOperation.type] }}</n-text>
-            <n-text depth="3">{{ operationStates[summary.currentOperation.status].label }}</n-text>
+            <n-text>{{ current.label }}</n-text>
+            <n-text v-if="current.state.tone === 'error'" type="error">{{ current.state.label }}</n-text>
+            <n-text v-else depth="3">{{ current.state.label }}</n-text>
           </n-flex>
         </n-descriptions-item>
       </n-descriptions>
@@ -57,28 +45,12 @@
           :size="12"
           role="listitem">
           <n-flex vertical align="flex-start" :size="4">
-            <n-text>{{ applicationLabel(preview.applicationName) }}</n-text>
+            <n-text>{{ preview.applicationName }}</n-text>
             <n-tag size="small" :bordered="false" :type="previewStates[preview.status].tone">
               {{ previewStates[preview.status].label }}
             </n-tag>
           </n-flex>
-          <template v-if="preview.status === 'active'">
-            <n-button
-              v-if="preview.previewUrl !== null && refreshError === null"
-              tag="a"
-              :href="preview.previewUrl"
-              target="_blank"
-              rel="noopener noreferrer"
-              secondary
-              size="small"
-              :aria-label="`Open ${applicationLabel(preview.applicationName)} in a new tab`">
-              <template #icon>
-                <icon :path="mdiOpenInNew" :size="14" aria-hidden="true" />
-              </template>
-              Open
-            </n-button>
-            <n-text v-else depth="3">Link unavailable</n-text>
-          </template>
+          <preview-link :preview="preview" />
         </n-flex>
       </n-flex>
     </section>
@@ -89,19 +61,33 @@
 </template>
 
 <script setup lang="ts">
-  import { NButton, NDescriptions, NDescriptionsItem, NFlex, NTag, NText } from 'naive-ui'
-  import { mdiOpenInNew } from '@mdi/js'
+  import { computed, type CSSProperties } from 'vue'
+  import { NDescriptions, NDescriptionsItem, NFlex, NTag, NText } from 'naive-ui'
   import type { CapsuleSummary } from '@qiln/core/client'
-  import { useCapsuleContext } from '../../composables/useCapsuleContext'
-  import { Icon } from '../Icon'
+  import { activity, previewStates, runtimeState } from '../../presentation'
   import CapsuleControls from './CapsuleControls.vue'
-  import { applicationLabel, operationLabels, operationStates, previewStates, runtimePresentation } from './presentation'
+  import PreviewLink from './PreviewLink.vue'
 
-  defineProps<{
+  const props = defineProps<{
     summary: CapsuleSummary
   }>()
 
-  const { refreshError } = useCapsuleContext()
+  const current = computed(() => activity(props.summary))
+  const labelStyle: CSSProperties = {
+    display: 'inline-block',
+    boxSizing: 'border-box',
+    width: '112px',
+    marginRight: '12px',
+    textAlign: 'left',
+    verticalAlign: 'top',
+  }
+  const contentStyle: CSSProperties = {
+    display: 'inline-block',
+    boxSizing: 'border-box',
+    width: 'calc(100% - 124px)',
+    verticalAlign: 'top',
+    overflowWrap: 'anywhere',
+  }
 </script>
 
 <style scoped>

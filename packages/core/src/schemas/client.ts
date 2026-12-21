@@ -1,6 +1,7 @@
 export * from './capsule/actor'
 export * from './capsule/state'
 export * from './capsule/read'
+export * from './capsule/stream'
 export * from './capsule/operations'
 export * from './capsule/snapshot/record'
 export * from './capsule/preview'

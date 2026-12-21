@@ -4,9 +4,8 @@ import {
   CapsuleSnapshotListOutputSchema,
   CapsuleSnapshotsListInputSchema,
 } from '@qiln/core/server'
-import { protectedProcedure, router } from '../init'
-import { createUserMutationIdentity } from '../identity'
-import { handleEngineError } from '../utils'
+import { execute } from '../utils'
+import { mutationProcedure, protectedProcedure, router } from '../init'
 
 /**
  * Client boundary for committed snapshot history and Create Snapshot
@@ -20,22 +19,10 @@ export const snapshotRouter = router({
   list: protectedProcedure
     .input(CapsuleSnapshotsListInputSchema.omit({ target: true }))
     .output(CapsuleSnapshotListOutputSchema)
-    .query(async ({ ctx, input }) => {
-      try {
-        return await ctx.engine.snapshot.list(ctx.user.id, input.capsuleId)
-      } catch (error: unknown) {
-        handleEngineError(error)
-      }
-    }),
+    .query(({ ctx, input }) => execute(() => ctx.engine.snapshot.list(ctx.user.id, input.capsuleId))),
 
-  create: protectedProcedure
+  create: mutationProcedure
     .input(CapsuleSnapshotCreateInputSchema.omit({ target: true, actor: true }))
     .output(CapsuleSnapshotCreateOutputSchema)
-    .mutation(async ({ ctx, input }) => {
-      try {
-        return await ctx.engine.snapshot.create(createUserMutationIdentity(ctx.user), input)
-      } catch (error: unknown) {
-        handleEngineError(error)
-      }
-    }),
+    .mutation(({ ctx, input }) => execute(() => ctx.engine.snapshot.create(ctx.identity, input))),
 })

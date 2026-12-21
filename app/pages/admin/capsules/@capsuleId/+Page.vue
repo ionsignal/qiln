@@ -15,12 +15,11 @@
 </template>
 
 <script setup lang="ts">
-  import { onUnmounted, ref, watch } from 'vue'
+  import { ref, watch } from 'vue'
   import { NFlex } from 'naive-ui'
   import { mdiArrowLeft } from '@mdi/js'
   import { ALink } from '@/components/ALink'
   import { Icon } from '@/components/Icon'
-  import { useCapsuleEventStream } from '@/composables/useCapsuleEventStream'
   import { useData } from '@/composables/useData'
   import { usePageContext } from '@/composables/usePageContext'
   import { useTRPC } from '@/composables/useTRPC'
@@ -32,50 +31,25 @@
   const pageContext = usePageContext()
   const trpc = useTRPC(pageContext.value)
   const page = ref<Data>(data.value)
+  const capsuleId = () => page.value.detail.capsule.capsuleId
 
-  let disposed = false
+  watch(data, next => {
+    if (next?.detail) {
+      page.value = next
+    }
+  })
 
-  const { subscribe } = useCapsuleEventStream(refreshAfterConnection)
-  const capsuleContext = provideCapsules({
+  provideCapsules({
     client: trpc.engine,
-    refresh: refreshPage,
-    isEventRelevant: event => event.capsuleId === pageContext.value.routeParams?.capsuleId,
-    onError: error => {
-      console.error('[Qiln Admin] Capsule detail refresh failed:', error)
+    scope: () => pageContext.value,
+    read: () => readCapsule(trpc, capsuleId()),
+    apply: next => {
+      page.value = next
     },
-    subscribe,
-  })
-
-  watch(data, nextData => {
-    if (nextData !== undefined) {
-      page.value = nextData
-    }
-  })
-
-  async function refreshPage(): Promise<void> {
-    const scope = pageContext.value
-    const capsuleId = scope.routeParams?.capsuleId
-    if (!capsuleId) {
-      return
-    }
-    try {
-      const nextPage = await readCapsule(trpc, capsuleId)
-      if (!disposed && pageContext.value === scope) {
-        page.value = nextPage
-      }
-    } catch (error: unknown) {
-      if (!disposed && pageContext.value === scope) {
-        throw error
-      }
-    }
-  }
-
-  function refreshAfterConnection(): Promise<void> {
-    return capsuleContext.refresh()
-  }
-
-  onUnmounted(() => {
-    disposed = true
+    isEventRelevant: event => event.capsuleId === capsuleId(),
+    onError: error => {
+      console.error('[Qiln Admin] Capsule detail synchronization failed:', error)
+    },
   })
 </script>
 

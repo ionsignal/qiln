@@ -39,6 +39,7 @@ import {
   type CapsuleCommandInput,
   type CapsuleCommandOutput,
   type CapsuleCommandParsedInput,
+  type CapsuleConnectionListener,
   type CapsuleEventEnvelope,
   type CapsuleEventFilter,
   type CapsuleEventInput,
@@ -182,6 +183,10 @@ export class CapsuleNatsChannel implements CapsuleChannel {
 
   async stopSshAuthorizedKeysSync(): Promise<void> {
     await this.stopResponders('sshAuthorizedKeysSync')
+  }
+
+  onConnection(listener: CapsuleConnectionListener): () => void {
+    return this.connection.onConnection(listener)
   }
 
   handle<TName extends CapsuleCommandName>(
@@ -332,12 +337,24 @@ export class CapsuleNatsChannel implements CapsuleChannel {
     }
   }
 
-  async *subscribe(filter: CapsuleEventFilter = () => true): AsyncIterable<CapsuleEventEnvelope> {
+  /**
+   * Aborting `signal` unsubscribes, which also ends an iterator waiting for its
+   * next message. The shared connection stays open.
+   */
+  async *subscribe(
+    filter: CapsuleEventFilter = () => true,
+    signal?: AbortSignal,
+  ): AsyncIterable<CapsuleEventEnvelope> {
     const sub = this.connection.subscribe(buildCapsuleEventSubscriptionSubject())
     const shutdownSignal = this.connection.signal
+    const cancel = () => this.connection.unsubscribeSafely(sub)
+    signal?.addEventListener('abort', cancel)
+    if (signal?.aborted) {
+      cancel()
+    }
     try {
       for await (const msg of sub) {
-        if (shutdownSignal.aborted) {
+        if (shutdownSignal.aborted || signal?.aborted) {
           break
         }
         const envelope = this.decodeEventMessage(msg)
@@ -356,10 +373,11 @@ export class CapsuleNatsChannel implements CapsuleChannel {
         }
       }
     } catch (error: unknown) {
-      if (!(error instanceof Error && error.name === 'AbortError') && !shutdownSignal.aborted) {
+      if (!(error instanceof Error && error.name === 'AbortError') && !shutdownSignal.aborted && !signal?.aborted) {
         throw error
       }
     } finally {
+      signal?.removeEventListener('abort', cancel)
       this.connection.untrack(sub)
       this.connection.unsubscribeSafely(sub)
     }

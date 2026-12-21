@@ -66,7 +66,8 @@ export class CapsuleReadService<
     return {
       capsule: toCapsuleState(scope.capsule),
       previews: pins === null ? [] : this.previews(scope, pins),
-      currentOperation: scope.operation === null ? null : toOperationSummary(scope.operation),
+      currentOperation: scope.current === null ? null : toOperationSummary(scope.current),
+      lastOutcome: scope.outcome === null ? null : toOperationSummary(scope.outcome),
     }
   }
 
@@ -151,11 +152,6 @@ export class CapsuleReadService<
     })
   }
 
-  /**
-   * Lifecycle and runtime transitions can precede preview withdrawal. Withhold
-   * the URL during that interval without treating valid routing evidence as
-   * corruption or changing the persisted preview status.
-   */
   private canOpenPreview({ capsule }: CapsuleReadScope, preview: PreviewRow): boolean {
     return (
       capsule.lifecycleStatus === 'active' &&

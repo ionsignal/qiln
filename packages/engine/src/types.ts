@@ -1,14 +1,11 @@
-import type { CapsuleActorReference, CapsuleNatsChannelConfig } from '@qiln/core/server'
+import type { CapsuleActorReference, CapsuleChannel } from '@qiln/core/server'
 import type { QilnEngineController } from './controller'
-import type { EnginePersistence } from './persistence'
 
-export interface EngineConfig {
-  nats: CapsuleNatsChannelConfig
-}
-
+/**
+ * The application owns the channel's connection and shutdown.
+ */
 export interface EnginePluginOptions {
-  persistence: EnginePersistence
-  config: EngineConfig
+  channel: CapsuleChannel
 }
 
 /**

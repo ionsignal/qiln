@@ -6,10 +6,13 @@ export type PreviewRow = CapsuleTables['capsulePreviews']['$inferSelect']
 
 /**
  * Internal rows stay inside the Worker. Public projections explicitly select
- * safe fields rather than spreading persistence records.
+ * safe fields rather than spreading persistence records. `current` is the 
+ * nonterminal fence holder; `outcome` is the most recently accepted terminal
+ * operation.
  */
 export interface CapsuleReadScope {
   capsule: CapsuleRow
-  operation: OperationRow | null
+  current: OperationRow | null
+  outcome: OperationRow | null
   previews: PreviewRow[]
 }

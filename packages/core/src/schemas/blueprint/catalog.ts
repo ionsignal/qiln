@@ -17,7 +17,9 @@ export const CapsuleBlueprintReferenceSchema = z
 /**
  * Client-safe blueprint catalog item.
  *
- * Full provisioning and restoration configuration remains server-side.
+ * Requirements are declarations only. They do not prove physical GPU
+ * availability or that a recipe installation is already published. Full
+ * provisioning and restoration configuration remains server-side.
  */
 export const CapsuleBlueprintManifestItemSchema = z
   .object({
@@ -25,6 +27,14 @@ export const CapsuleBlueprintManifestItemSchema = z
     displayName: z.string(),
     description: z.string(),
     digest: CapsuleBlueprintDigestSchema,
+    gpuCount: z.number().int().nonnegative(),
+    recipe: z
+      .object({
+        name: z.string(),
+        revision: z.number().int().positive(),
+      })
+      .strict()
+      .nullable(),
   })
   .strict()
 

@@ -15,6 +15,18 @@ export const CapsuleCurrentOperationSchema = CapsuleOperationSummarySchema.exten
 }).strict()
 
 /**
+ * The capsule's most recent terminal operation. Its failure is the sanitized
+ * operation projection; raw provider diagnostics remain server-side.
+ */
+export const CapsuleTerminalOperationSchema = CapsuleOperationSummarySchema.extend({
+  status: z.enum([
+    CapsuleOperationStatus.COMPLETED,
+    CapsuleOperationStatus.FAILED,
+    CapsuleOperationStatus.CLEANUP_REQUIRED,
+  ]),
+}).strict()
+
+/**
  * Historical GPU requirement only.
  *
  * DeviceCount counts the GPUs the pinned Blueprint's accelerator requests. It
@@ -161,16 +173,17 @@ export const CapsulePreviewSchema = z
 /**
  * One owned capsule in the unpaginated demo index.
  *
- * Destroyed capsules remain visible. Lifecycle, runtime, preview, and current
- * operation state remain separate rather than implying a combined status. An
- * empty preview array means no preview records exist, not that verification
- * failed.
+ * Destroyed capsules remain visible. Lifecycle, runtime, preview, current
+ * operation, and last terminal outcome remain separate rather than implying a
+ * combined status. An empty preview array means no preview records exist, not
+ * that verification failed.
  */
 export const CapsuleSummarySchema = z
   .object({
     capsule: CapsuleStateSchema,
     previews: z.array(CapsulePreviewSchema),
     currentOperation: CapsuleCurrentOperationSchema.nullable(),
+    lastOutcome: CapsuleTerminalOperationSchema.nullable(),
   })
   .strict()
 
@@ -181,6 +194,7 @@ export const CapsuleDetailSchema = CapsuleSummarySchema.extend({
 }).strict()
 
 export type CapsuleCurrentOperation = z.infer<typeof CapsuleCurrentOperationSchema>
+export type CapsuleTerminalOperation = z.infer<typeof CapsuleTerminalOperationSchema>
 export type CapsuleGpuDeclaration = z.infer<typeof CapsuleGpuDeclarationSchema>
 export type CapsuleStorageBoundary = z.infer<typeof CapsuleStorageBoundarySchema>
 export type CapsulePinnedManifest = z.infer<typeof CapsulePinnedManifestSchema>

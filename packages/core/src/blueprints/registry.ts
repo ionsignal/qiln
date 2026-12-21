@@ -172,7 +172,7 @@ export class CapsuleBlueprintRegistry {
 
   /**
    * Returns an immutable client-safe manifest of provisionable capsule
-   * blueprints.
+   * blueprints, including their declared GPU and recipe requirements.
    */
   public manifest(): CapsuleBlueprintManifest {
     const blueprints = Array.from(this.cache.values())
@@ -182,6 +182,8 @@ export class CapsuleBlueprintRegistry {
         displayName: blueprint.display_name,
         description: blueprint.description,
         digest: digestCapsuleBlueprint(blueprint),
+        gpuCount: blueprint.runtime.accelerator?.count ?? 0,
+        recipe: blueprint.recipe ? { name: blueprint.recipe.name, revision: blueprint.recipe.revision } : null,
       }))
     const catalogDigest = digestCanonicalValue({
       schemaVersion: 1,

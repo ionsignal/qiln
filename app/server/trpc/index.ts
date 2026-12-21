@@ -1,21 +1,17 @@
-import { router, createCallerFactory, mergeRouters } from '@server/trpc/procedures'
+import { engineRouter } from '@qiln/engine/server'
 import { apiRouter } from '@server/trpc/routers/api'
+import { sshRouter } from '@server/trpc/routers/ssh'
 import { authRouter } from '@server/trpc/routers/auth'
 import { userRouter } from '@server/trpc/routers/user'
 import { discordRouter } from '@server/trpc/routers/discord'
-import { subscriptionRouter } from '@server/trpc/routers/subscription'
-import { sshRouter } from '@server/trpc/routers/ssh'
-import { engineRouter } from '@qiln/engine/server'
+import { router, createCallerFactory, mergeRouters } from '@server/trpc/procedures'
 
-// We merge the Host routers with the Library router.
-// The Context types must align for this to work.
 export const appRouter = mergeRouters(
   router({
     api: apiRouter,
     auth: authRouter,
     user: userRouter,
     discord: discordRouter,
-    stream: subscriptionRouter,
     ssh: sshRouter,
     engine: engineRouter,
   }),

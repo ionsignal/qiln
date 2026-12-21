@@ -4,29 +4,38 @@
       <n-text depth="3">
         Snapshots capture versioned volumes while the capsule is offline. A fork starts a new capsule from a snapshot.
       </n-text>
-      <n-button size="small" secondary :disabled="!canCreate" :loading="submitting === 'snapshot'" @click="createSnapshot">
+      <n-button
+        size="small"
+        secondary
+        :disabled="!canSnapshot"
+        :loading="submitting === 'snapshot'"
+        @click="context.snapshot(capsule.capsuleId)">
         Create snapshot
       </n-button>
     </n-flex>
-    <n-flex v-if="forkSnapshotId !== null" align="center" :size="8">
-      <n-text depth="3">
-        Fork of <code>{{ forkSnapshotId }}</code>
-      </n-text>
-      <n-input
-        v-model:value="forkName"
-        size="small"
-        placeholder="Fork name"
-        :disabled="submitting === 'fork'"
-        @keyup.enter="createFork" />
-      <n-button
-        size="small"
-        type="primary"
-        :disabled="!canFork || forkName.trim() === ''"
-        :loading="submitting === 'fork'"
-        @click="createFork">
-        Create fork
-      </n-button>
-      <n-button size="small" quaternary :disabled="submitting === 'fork'" @click="closeFork">Cancel</n-button>
+    <n-flex v-if="forkSnapshotId !== null" vertical :size="4">
+      <n-flex align="center" :size="8">
+        <n-text depth="3">
+          Fork of <code>{{ forkSnapshotId }}</code>
+        </n-text>
+        <n-input
+          v-model:value="forkName"
+          size="small"
+          placeholder="Fork name"
+          :status="forkNameError === null ? undefined : 'error'"
+          :disabled="submitting === 'fork'"
+          @keyup.enter="fork" />
+        <n-button
+          size="small"
+          type="primary"
+          :disabled="!canFork || forkName.trim() === '' || forkNameError !== null"
+          :loading="submitting === 'fork'"
+          @click="fork">
+          Create fork
+        </n-button>
+        <n-button size="small" quaternary :disabled="submitting === 'fork'" @click="closeFork">Cancel</n-button>
+      </n-flex>
+      <n-text v-if="forkNameError !== null" type="error">{{ forkNameError }}</n-text>
     </n-flex>
     <n-data-table size="small" :bordered="false" :columns="columns" :data="snapshots" :row-key="snapshotKey">
       <template #empty>
@@ -38,20 +47,10 @@
 
 <script setup lang="ts">
   import { computed, h, ref } from 'vue'
-  import { NButton, NDataTable, NEmpty, NFlex, NInput, NText, useMessage, type DataTableColumns } from 'naive-ui'
-  import { isTRPCClientError } from '@trpc/client'
-  import type {
-    CapsuleCurrentOperation,
-    CapsuleOperationIdempotencyKey,
-    CapsuleOperationReceipt,
-    CapsuleSnapshotSummary,
-    CapsuleState,
-  } from '@qiln/core/client'
+  import { NButton, NDataTable, NEmpty, NFlex, NInput, NText, type DataTableColumns } from 'naive-ui'
+  import type { CapsuleCurrentOperation, CapsuleSnapshotSummary, CapsuleState } from '@qiln/core/client'
   import { useCapsuleContext } from '../../composables/useCapsuleContext'
-  import { useOperationIntent } from '../../composables/useOperationIntent'
-  import { formatTimestamp } from './presentation'
-
-  type Submission = 'snapshot' | 'fork'
+  import { capsuleNameError, formatTimestamp } from '../../presentation'
 
   const props = defineProps<{
     capsule: CapsuleState
@@ -59,21 +58,17 @@
     snapshots: CapsuleSnapshotSummary[]
   }>()
 
-  const labels = { snapshot: 'Snapshot', fork: 'Fork' } satisfies Record<Submission, string>
-
-  const message = useMessage()
   const context = useCapsuleContext()
-  const { refreshing, refreshError } = context
-  const intent = useOperationIntent()
-  const submitting = ref<Submission | null>(null)
   const forkSnapshotId = ref<string | null>(null)
   const forkName = ref('')
 
-  const idle = computed(() => submitting.value === null && !refreshing.value && refreshError.value === null)
-  const canCreate = computed(
+  const submitting = computed(() => context.pending(props.capsule.capsuleId))
+  const idle = computed(() => submitting.value === null && context.refreshError.value === null)
+  const canSnapshot = computed(
     () => idle.value && props.currentOperation === null && props.capsule.runtimeStatus === 'offline',
   )
   const canFork = computed(() => idle.value && props.capsule.lifecycleStatus === 'active')
+  const forkNameError = computed(() => capsuleNameError(forkName.value))
 
   const columns = computed<DataTableColumns<CapsuleSnapshotSummary>>(() => [
     {
@@ -118,55 +113,13 @@
     forkName.value = ''
   }
 
-  /**
-   * A retry of the same intent reuses its key, so an unconfirmed submission
-   * cannot become a second operation.
-   */
-  async function submit(
-    kind: Submission,
-    fingerprint: string,
-    send: (idempotencyKey: CapsuleOperationIdempotencyKey) => Promise<CapsuleOperationReceipt>,
-  ): Promise<boolean> {
-    const idempotencyKey = intent.keyFor(fingerprint)
-    if (idempotencyKey === null) {
-      message.error('Unable to generate an operation key. Use a modern browser in a secure context.')
-      return false
-    }
-    submitting.value = kind
-    try {
-      const receipt = await send(idempotencyKey)
-      intent.clear()
-      message.success(`${labels[kind]} ${receipt.replayed ? 'already accepted' : 'accepted'}.`)
-      return true
-    } catch (error: unknown) {
-      message.error(
-        isTRPCClientError(error)
-          ? error.message
-          : 'The submission could not be confirmed. Refresh state before retrying.',
-      )
-      return false
-    } finally {
-      submitting.value = null
-    }
-  }
-
-  function createSnapshot(): Promise<boolean> {
-    const capsuleId = props.capsule.capsuleId
-    return submit('snapshot', `snapshot:${capsuleId}`, idempotencyKey =>
-      context.snapshot.create({ capsuleId, idempotencyKey }),
-    )
-  }
-
-  async function createFork(): Promise<void> {
+  async function fork(): Promise<void> {
     const snapshotId = forkSnapshotId.value
     const name = forkName.value.trim()
-    if (snapshotId === null || name === '') {
+    if (!canFork.value || snapshotId === null || name === '' || forkNameError.value !== null) {
       return
     }
-    const accepted = await submit('fork', `fork:${snapshotId}:${name}`, idempotencyKey =>
-      context.capsule.fork({ snapshotId, name, idempotencyKey }),
-    )
-    if (accepted) {
+    if (await context.fork(props.capsule.capsuleId, snapshotId, name)) {
       closeFork()
     }
   }

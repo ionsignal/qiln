@@ -83,6 +83,9 @@ export interface CapsuleCommandFailure {
 }
 
 export type CapsuleCommandErrorMapper = (error: unknown) => CapsuleCommandFailure
+export type CapsuleEventFilter = (event: CapsuleEvent, envelope: CapsuleEventEnvelope) => boolean
+export type CapsuleConnectionChange = 'disconnected' | 'reconnected'
+export type CapsuleConnectionListener = (change: CapsuleConnectionChange) => void
 
 export interface CapsuleCommandHandlerOptions {
   queue?: string
@@ -93,8 +96,6 @@ export interface CapsuleEventEnvelope<TEvent extends CapsuleEvent = CapsuleEvent
   target: Target
   event: TEvent
 }
-
-export type CapsuleEventFilter = (event: CapsuleEvent, envelope: CapsuleEventEnvelope) => boolean
 
 export interface CapsuleChannel {
   start(): Promise<void>
@@ -109,7 +110,8 @@ export interface CapsuleChannel {
     options?: CapsuleCommandHandlerOptions,
   ): void
   publish<TName extends CapsuleEventName>(name: TName, eventValue: CapsuleEventInput<TName>): Promise<void>
-  subscribe(filter?: CapsuleEventFilter): AsyncIterable<CapsuleEventEnvelope>
+  subscribe(filter?: CapsuleEventFilter, signal?: AbortSignal): AsyncIterable<CapsuleEventEnvelope>
+  onConnection(listener: CapsuleConnectionListener): () => void
 }
 
 export function toCapsuleCommandFailure(

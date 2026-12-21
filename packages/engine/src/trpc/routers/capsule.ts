@@ -12,14 +12,12 @@ import {
   CapsuleRuntimeCommandBaseSchema,
   CapsuleStartOutputSchema,
   CapsuleStopOutputSchema,
+  CapsuleStreamMessageSchema,
 } from '@qiln/core/server'
-import { protectedProcedure, router } from '../init'
-import { createUserMutationIdentity } from '../identity'
-import { handleEngineError } from '../utils'
+import { mutationProcedure, protectedProcedure, router } from '../init'
+import { execute, handleEngineError } from '../utils'
 
-// Owner and actor are derived from authenticated context, never browser input.
 const serverFields = { target: true, actor: true } as const
-
 const [normalDestroy, forceDestroy] = CapsuleDestroyOperationInputSchema.options
 const DestroyInputSchema = z.discriminatedUnion('force', [
   normalDestroy.omit(serverFields),
@@ -33,77 +31,54 @@ const RuntimeInputSchema = CapsuleRuntimeCommandBaseSchema.omit(serverFields)
  * observe execution.
  */
 export const capsuleRouter = router({
-  list: protectedProcedure.output(CapsuleListOutputSchema).query(async ({ ctx }) => {
-    try {
-      return await ctx.engine.capsule.list(ctx.user.id)
-    } catch (error: unknown) {
-      handleEngineError(error)
-    }
-  }),
+  list: protectedProcedure
+    .output(CapsuleListOutputSchema)
+    .query(({ ctx }) => execute(() => ctx.engine.capsule.list(ctx.user.id))),
 
   detail: protectedProcedure
     .input(CapsuleDetailInputSchema.omit({ target: true }))
     .output(CapsuleDetailSchema)
-    .query(async ({ ctx, input }) => {
-      try {
-        return await ctx.engine.capsule.detail(ctx.user.id, input.capsuleId)
-      } catch (error: unknown) {
-        handleEngineError(error)
-      }
-    }),
+    .query(({ ctx, input }) => execute(() => ctx.engine.capsule.detail(ctx.user.id, input.capsuleId))),
 
-  create: protectedProcedure
+  create: mutationProcedure
     .input(CapsuleCreateInputSchema.omit(serverFields))
     .output(CapsuleCreateOutputSchema)
-    .mutation(async ({ ctx, input }) => {
-      try {
-        return await ctx.engine.capsule.create(createUserMutationIdentity(ctx.user), input)
-      } catch (error: unknown) {
-        handleEngineError(error)
-      }
-    }),
+    .mutation(({ ctx, input }) => execute(() => ctx.engine.capsule.create(ctx.identity, input))),
 
-  fork: protectedProcedure
+  fork: mutationProcedure
     .input(CapsuleForkInputSchema.omit(serverFields))
     .output(CapsuleForkOutputSchema)
-    .mutation(async ({ ctx, input }) => {
-      try {
-        return await ctx.engine.capsule.fork(createUserMutationIdentity(ctx.user), input)
-      } catch (error: unknown) {
-        handleEngineError(error)
-      }
-    }),
+    .mutation(({ ctx, input }) => execute(() => ctx.engine.capsule.fork(ctx.identity, input))),
 
-  destroy: protectedProcedure
+  destroy: mutationProcedure
     .input(DestroyInputSchema)
     .output(CapsuleDestroyOperationOutputSchema)
-    .mutation(async ({ ctx, input }) => {
-      try {
-        return await ctx.engine.capsule.destroy(createUserMutationIdentity(ctx.user), input)
-      } catch (error: unknown) {
-        handleEngineError(error)
-      }
-    }),
+    .mutation(({ ctx, input }) => execute(() => ctx.engine.capsule.destroy(ctx.identity, input))),
 
-  start: protectedProcedure
+  start: mutationProcedure
     .input(RuntimeInputSchema)
     .output(CapsuleStartOutputSchema)
-    .mutation(async ({ ctx, input }) => {
-      try {
-        return await ctx.engine.capsule.start(createUserMutationIdentity(ctx.user), input)
-      } catch (error: unknown) {
-        handleEngineError(error)
-      }
-    }),
+    .mutation(({ ctx, input }) => execute(() => ctx.engine.capsule.start(ctx.identity, input))),
 
-  stop: protectedProcedure
+  stop: mutationProcedure
     .input(RuntimeInputSchema)
     .output(CapsuleStopOutputSchema)
-    .mutation(async ({ ctx, input }) => {
-      try {
-        return await ctx.engine.capsule.stop(createUserMutationIdentity(ctx.user), input)
-      } catch (error: unknown) {
-        handleEngineError(error)
+    .mutation(({ ctx, input }) => execute(() => ctx.engine.capsule.stop(ctx.identity, input))),
+
+  /**
+   * Owner-scoped synchronization stream. It always opens with `resync`, so a
+   * client refetches whenever it (re)subscribes.
+   */
+  events: protectedProcedure.subscription(async function* ({ ctx, signal }) {
+    if (!signal) {
+      throw new Error('[QilnEngine] Capsule event subscriptions require an AbortSignal.')
+    }
+    try {
+      for await (const message of ctx.engine.events.subscribe(ctx.user.id, signal)) {
+        yield CapsuleStreamMessageSchema.parse(message)
       }
-    }),
+    } catch (error: unknown) {
+      handleEngineError(error)
+    }
+  }),
 })

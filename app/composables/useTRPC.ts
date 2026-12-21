@@ -1,17 +1,12 @@
-import { trpc } from '@/renderer/api/trpc'
-import type { PageContextServer, PageContextClient } from 'vike/types'
-
-type TRPCPageContext = PageContextServer | PageContextClient | Vike.PageContext
+import { browserClient } from '@/renderer/api/trpc'
+import type { TRPCClient } from '@trpc/client'
+import type { PageContextServer } from 'vike/types'
+import type { AppRouter } from '@server/trpc'
 
 /**
- * A unified tRPC hook that abstracts the execution environment.
- *
- * @param pageContext The Vike pageContext object.
- * @returns A strictly typed tRPC client compatible with both environments.
+ * One typed client for SSR and CSR. SSR uses the request-scoped in-process
+ * client; the browser uses the shared HTTP and WebSocket client.
  */
-export function useTRPC(pageContext: TRPCPageContext): typeof trpc {
-  if (import.meta.env.SSR) {
-    return (pageContext as PageContextServer).trpc as typeof trpc
-  }
-  return trpc
+export function useTRPC(pageContext: Vike.PageContext): TRPCClient<AppRouter> {
+  return import.meta.env.SSR ? (pageContext as PageContextServer).trpc : browserClient()
 }

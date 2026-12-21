@@ -1,22 +1,18 @@
 <template>
   <n-flex vertical :size="20" class="capsule-detail">
-    <header>
-      <h1 class="page-title">Capsule details</h1>
-      <n-text depth="3">
-        <strong>{{ detail.capsule.name }}</strong>
-      </n-text>
-    </header>
-    <n-alert v-if="refreshError !== null" type="warning" title="Displayed state may be out of date">
-      <n-flex vertical :size="10">
-        <span>
-          Qiln could not refresh this capsule. Runtime actions and preview links are unavailable until state is
-          refreshed. An accepted operation is not undone by a refresh failure.
-        </span>
-        <div>
-          <n-button size="small" :loading="refreshing" @click="retryRefresh">Refresh state</n-button>
-        </div>
-      </n-flex>
-    </n-alert>
+    <n-flex justify="space-between" align="flex-start" :size="12">
+      <header>
+        <h1 class="page-title">Capsule details</h1>
+        <n-text depth="3">
+          <strong>{{ detail.capsule.name }}</strong>
+        </n-text>
+      </header>
+      <capsule-destroy
+        v-if="detail.capsule.lifecycleStatus !== 'destroyed'"
+        :capsule="detail.capsule"
+        :current-operation="detail.currentOperation" />
+    </n-flex>
+    <capsule-sync />
     <n-flex
       v-if="detail.currentOperation !== null"
       align="center"
@@ -66,30 +62,39 @@
                 <code v-if="detail.capsule.runtimeIp !== null">{{ detail.capsule.runtimeIp }}</code>
                 <n-text v-else depth="3">Not recorded</n-text>
               </n-descriptions-item>
-              <n-descriptions-item label="SSH access">
-                <n-text v-if="sshAccess === null" depth="3">Not initialized or unavailable</n-text>
+              <n-descriptions-item label="Last operation">
+                <n-text v-if="outcome === null" depth="3">None recorded</n-text>
                 <n-flex v-else vertical align="flex-start" :size="4">
-                  <n-tag size="small" :bordered="false" :type="sshAccessStates[sshAccess.state].tone">
-                    {{ sshAccessStates[sshAccess.state].label }}
-                  </n-tag>
-                  <n-text v-if="sshAccess.blockReason !== null" depth="3">
-                    {{ sshBlockReasons[sshAccess.blockReason] }}
+                  <n-flex align="center" :size="6">
+                    <n-tag size="small" :bordered="false" :type="outcome.state.tone">{{ outcome.state.label }}</n-tag>
+                    <n-text>{{ outcome.label }}</n-text>
+                    <n-text depth="3">{{ outcome.at }}</n-text>
+                  </n-flex>
+                  <n-text v-if="outcome.failure !== null" depth="3">
+                    {{ outcome.failure.message }} <code>{{ outcome.failure.code }}</code>
                   </n-text>
-                  <n-text v-if="sshAccess.state === 'blocked' && detail.capsule.runtimeStatus === 'online'" depth="3">
+                </n-flex>
+              </n-descriptions-item>
+              <n-descriptions-item label="SSH access">
+                <n-text v-if="ssh === null" depth="3">
+                  {{ sshAccess === 'uninitialized' ? 'Not initialized' : 'SSH service unavailable' }}
+                </n-text>
+                <n-flex v-else vertical align="flex-start" :size="4">
+                  <n-tag size="small" :bordered="false" :type="sshAccessStates[ssh.state].tone">
+                    {{ sshAccessStates[ssh.state].label }}
+                  </n-tag>
+                  <n-text v-if="ssh.blockReason !== null" depth="3">
+                    {{ sshBlockReasons[ssh.blockReason] }}
+                  </n-text>
+                  <n-text v-if="ssh.state === 'blocked' && detail.capsule.runtimeStatus === 'online'" depth="3">
                     Stop and start the capsule to retry enabling access.
                   </n-text>
                 </n-flex>
               </n-descriptions-item>
               <n-descriptions-item label="CPU limit">{{ detail.manifest.cpu }}</n-descriptions-item>
               <n-descriptions-item label="Memory limit">{{ detail.manifest.memory }}</n-descriptions-item>
-              <n-descriptions-item label="Configured GPU runtime">
-                <template v-if="detail.manifest.gpu.configured">
-                  {{ detail.manifest.gpu.deviceCount }}
-                  {{
-                    detail.manifest.gpu.deviceCount === 1 ? 'GPU device entry declared' : 'GPU device entries declared'
-                  }}
-                </template>
-                <template v-else>No GPU devices declared</template>
+              <n-descriptions-item label="Declared GPUs">
+                {{ detail.manifest.gpu.configured ? detail.manifest.gpu.deviceCount : 'None' }}
               </n-descriptions-item>
             </n-descriptions>
             <capsule-controls :capsule="detail.capsule" :current-operation="detail.currentOperation" />
@@ -99,7 +104,6 @@
             </n-text>
           </n-flex>
         </n-collapse-item>
-
         <n-collapse-item name="applications">
           <template #header="{ collapsed }">
             <button type="button" class="section-toggle" :aria-expanded="!collapsed">
@@ -193,8 +197,6 @@
 <script setup lang="ts">
   import { computed, h } from 'vue'
   import {
-    NAlert,
-    NButton,
     NCard,
     NCollapse,
     NCollapseItem,
@@ -206,7 +208,6 @@
     NSpin,
     NTag,
     NText,
-    useMessage,
     type DataTableColumns,
   } from 'naive-ui'
   import { mdiCog, mdiConsoleLine, mdiFolderOutline, mdiHistory, mdiOpenInNew } from '@mdi/js'
@@ -217,12 +218,7 @@
     CapsuleStorageBoundary,
     SshCapsuleAccessSummary,
   } from '@qiln/core/client'
-  import { useCapsuleContext } from '../../composables/useCapsuleContext'
-  import { Icon } from '../Icon'
-  import CapsuleControls from './CapsuleControls.vue'
-  import CapsuleSnapshots from './CapsuleSnapshots.vue'
   import {
-    applicationLabel,
     formatTimestamp,
     lifecycleStates,
     operationLabels,
@@ -230,29 +226,43 @@
     previewDescriptions,
     previewStates,
     previewSummary,
-    runtimePresentation,
+    runtimeState,
     sshAccessStates,
     sshBlockReasons,
-  } from './presentation'
+  } from '../../presentation'
+  import { Icon } from '../Icon'
+  import CapsuleControls from './CapsuleControls.vue'
+  import CapsuleDestroy from './CapsuleDestroy.vue'
+  import CapsuleSnapshots from './CapsuleSnapshots.vue'
+  import CapsuleSync from './CapsuleSync.vue'
+  import PreviewLink from './PreviewLink.vue'
 
   const props = defineProps<{
     detail: CapsuleDetail
     snapshots: CapsuleSnapshotSummary[]
-    sshAccess: SshCapsuleAccessSummary | null
+    sshAccess: SshCapsuleAccessSummary | 'uninitialized' | 'unavailable'
   }>()
 
-  const message = useMessage()
-  const { refresh, refreshing, refreshError } = useCapsuleContext()
-
   const lifecycle = computed(() => lifecycleStates[props.detail.capsule.lifecycleStatus])
-  const runtime = computed(() => runtimePresentation(props.detail.capsule))
+  const runtime = computed(() => runtimeState(props.detail.capsule))
   const applicationsSummary = computed(() => previewSummary(props.detail.previews).label)
+  const ssh = computed(() => (typeof props.sshAccess === 'string' ? null : props.sshAccess))
+  const outcome = computed(() => {
+    const operation = props.detail.lastOutcome
+    return (
+      operation && {
+        label: operationLabels[operation.type],
+        state: operationStates[operation.status],
+        at: formatTimestamp(operation.completedAt ?? operation.failedAt ?? operation.acceptedAt),
+        failure: operation.failure,
+      }
+    )
+  })
 
-  const applicationColumns = computed<DataTableColumns<CapsulePreview>>(() => [
+  const applicationColumns: DataTableColumns<CapsulePreview> = [
     {
       title: 'Application',
       key: 'applicationName',
-      render: preview => applicationLabel(preview.applicationName),
     },
     {
       title: 'Preview',
@@ -274,32 +284,9 @@
       title: 'Actions',
       key: 'actions',
       align: 'right',
-      render: preview => {
-        if (preview.status !== 'active') {
-          return null
-        }
-        if (preview.previewUrl === null || refreshError.value !== null) {
-          return h(NText, { depth: 3 }, () => 'Link unavailable')
-        }
-        return h(
-          NButton,
-          {
-            tag: 'a',
-            href: preview.previewUrl,
-            target: '_blank',
-            rel: 'noopener noreferrer',
-            secondary: true,
-            size: 'small',
-            'aria-label': `Open ${applicationLabel(preview.applicationName)} in a new tab`,
-          },
-          {
-            default: () => 'Open',
-            icon: () => h(Icon, { path: mdiOpenInNew, size: 16, 'aria-hidden': true }),
-          },
-        )
-      },
+      render: preview => h(PreviewLink, { preview }),
     },
-  ])
+  ]
 
   const storageColumns: DataTableColumns<CapsuleStorageBoundary> = [
     {
@@ -359,14 +346,6 @@
 
   function storageKey(boundary: CapsuleStorageBoundary): string {
     return boundary.name
-  }
-
-  async function retryRefresh(): Promise<void> {
-    try {
-      await refresh()
-    } catch {
-      message.error('Capsule state could not be refreshed. Please try again.')
-    }
   }
 </script>
 

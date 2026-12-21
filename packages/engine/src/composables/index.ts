@@ -6,10 +6,9 @@ export { provideCapsules, useCapsuleContext } from './useCapsuleContext'
 export type {
   CapsuleClient,
   CapsuleContext,
-  CapsuleCreateClientInput,
-  CapsuleDestroyInput,
-  CapsuleEventStreamSubscription,
-  CapsuleForkClientInput,
-  CapsuleMutationInput,
+  CapsuleCreateRequest,
+  CapsuleStreamState,
   ProvideCapsulesOptions,
 } from './useCapsuleContext'
+
+export type { Submission } from './useSubmission'

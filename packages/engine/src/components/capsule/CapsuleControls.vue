@@ -1,16 +1,16 @@
 <template>
   <n-flex vertical :size="8">
-    <n-flex v-if="visibleAction !== null" justify="end">
-      <n-tooltip v-if="visibleAction === 'start'">
+    <n-flex v-if="action !== null" justify="end">
+      <n-tooltip v-if="action === 'start'">
         <template #trigger>
           <n-button
             size="tiny"
             type="primary"
             ghost
-            :disabled="!canStart"
+            :disabled="!available"
             :loading="submitting === 'start'"
             aria-label="Start capsule"
-            @click="submit('start')">
+            @click="context.start(capsule.capsuleId)">
             <template #icon><icon :path="mdiPlay" :size="14" aria-hidden="true" /></template>
           </n-button>
         </template>
@@ -18,11 +18,11 @@
       </n-tooltip>
       <n-popconfirm
         v-else
-        :disabled="!canStop"
+        :disabled="!available"
         positive-text="Stop capsule"
         negative-text="Keep running"
         :positive-button-props="{ type: 'warning', loading: submitting === 'stop' }"
-        @positive-click="submit('stop')">
+        @positive-click="() => context.stop(capsule.capsuleId)">
         <template #trigger>
           <n-tooltip>
             <template #trigger>
@@ -30,7 +30,7 @@
                 size="tiny"
                 type="warning"
                 ghost
-                :disabled="!canStop"
+                :disabled="!available"
                 :loading="submitting === 'stop'"
                 aria-label="Stop capsule">
                 <template #icon><icon :path="mdiStop" :size="14" aria-hidden="true" /></template>
@@ -46,63 +46,44 @@
         </div>
       </n-popconfirm>
     </n-flex>
-    <n-text v-if="controlHint" depth="3" role="status" aria-live="polite">
-      {{ controlHint }}
+    <n-text v-if="hint" depth="3" role="status" aria-live="polite">
+      {{ hint }}
     </n-text>
   </n-flex>
 </template>
 
 <script setup lang="ts">
-  import { computed, ref } from 'vue'
-  import { NButton, NFlex, NPopconfirm, NText, NTooltip, useMessage } from 'naive-ui'
-  import { isTRPCClientError } from '@trpc/client'
+  import { computed } from 'vue'
+  import { NButton, NFlex, NPopconfirm, NText, NTooltip } from 'naive-ui'
   import { mdiPlay, mdiStop } from '@mdi/js'
   import type { CapsuleCurrentOperation, CapsuleState } from '@qiln/core/client'
   import { useCapsuleContext } from '../../composables/useCapsuleContext'
-  import { useOperationIntent } from '../../composables/useOperationIntent'
+  import { runtimeStates } from '../../presentation'
   import { Icon } from '../Icon'
-  import { operationLabels, operationStates, runtimeStates } from './presentation'
-
-  type RuntimeAction = 'start' | 'stop'
 
   const props = defineProps<{
     capsule: CapsuleState
     currentOperation: CapsuleCurrentOperation | null
   }>()
 
-  const message = useMessage()
-  // Not named `capsule`, which would shadow the prop in the template.
   const context = useCapsuleContext()
-  const { refreshing, refreshError } = context
-  const intent = useOperationIntent()
-  const submitting = ref<RuntimeAction | null>(null)
-
-  // Runtime status is non-null only while the capsule is active.
-  const controlsAvailable = computed(
-    () =>
-      props.currentOperation === null &&
-      submitting.value === null &&
-      !refreshing.value &&
-      refreshError.value === null,
-  )
-  const canStart = computed(() => controlsAvailable.value && props.capsule.runtimeStatus === 'offline')
-  const canStop = computed(() => controlsAvailable.value && props.capsule.runtimeStatus === 'online')
-  const visibleAction = computed<RuntimeAction | null>(() => {
-    if (submitting.value !== null) {
+  const submitting = computed(() => context.pending(props.capsule.capsuleId))
+  const action = computed(() => {
+    if (submitting.value === 'start' || submitting.value === 'stop') {
       return submitting.value
     }
-    if (props.capsule.runtimeStatus === 'offline') {
-      return 'start'
-    }
-    return props.capsule.runtimeStatus === 'online' ? 'stop' : null
+    const { runtimeStatus } = props.capsule
+    return runtimeStatus === 'offline' ? 'start' : runtimeStatus === 'online' ? 'stop' : null
   })
-
-  const controlHint = computed(() => {
+  const available = computed(
+    () => props.currentOperation === null && submitting.value === null && context.refreshError.value === null,
+  )
+  const hint = computed(() => {
     const { runtimeStatus } = props.capsule
     if (submitting.value !== null) {
       return 'Submitting. Acceptance does not mean execution has completed.'
     }
-    if (refreshError.value !== null) {
+    if (context.refreshError.value !== null) {
       return 'Refresh capsule state before submitting another operation.'
     }
     if (props.currentOperation !== null) {
@@ -111,49 +92,11 @@
     if (runtimeStatus === null) {
       return 'Controls require an active capsule.'
     }
-    if (refreshing.value) {
-      return 'Refreshing capsule state.'
-    }
-    if (runtimeStatus !== 'online' && runtimeStatus !== 'offline') {
+    if (action.value === null) {
       return `Controls unavailable: ${runtimeStates[runtimeStatus].label.toLowerCase()}.`
     }
     return ''
   })
-
-  async function submit(action: RuntimeAction): Promise<boolean> {
-    if (action === 'start' ? !canStart.value : !canStop.value) {
-      return false
-    }
-    const capsuleId = props.capsule.capsuleId
-    const idempotencyKey = intent.keyFor(`${action}:${capsuleId}`)
-    if (idempotencyKey === null) {
-      message.error('Unable to generate an operation key. Use a modern browser in a secure context.')
-      return false
-    }
-    submitting.value = action
-    try {
-      const receipt = await context.capsule[action]({ capsuleId, idempotencyKey })
-      intent.clear()
-      const label = operationLabels[receipt.operationType]
-      if (receipt.operationStatus === 'failed' || receipt.operationStatus === 'cleanup_required') {
-        message.warning(`${label}: ${operationStates[receipt.operationStatus].label.toLowerCase()}.`)
-      } else if (receipt.operationStatus === 'completed') {
-        message.success(`${label} completed.`)
-      } else {
-        message.success(`${label} ${receipt.replayed ? 'already accepted' : 'accepted'}.`)
-      }
-      return true
-    } catch (error: unknown) {
-      message.error(
-        isTRPCClientError(error)
-          ? error.message
-          : 'The capsule submission could not be confirmed. Refresh state before retrying.',
-      )
-      return false
-    } finally {
-      submitting.value = null
-    }
-  }
 </script>
 
 <style scoped>

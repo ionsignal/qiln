@@ -1,14 +1,18 @@
+import { CapsuleNameSchema } from '@qiln/core/client'
 import type {
+  CapsuleOperationReceipt,
   CapsuleOperationSummary,
   CapsulePreview,
   CapsuleRuntimeStatus,
   CapsuleState,
+  CapsuleSummary,
   SshAccessBlockReason,
   SshAccessState,
 } from '@qiln/core/client'
 import type { TagProps } from 'naive-ui'
+import type { CapsuleStreamState } from './composables/useCapsuleContext'
 
-interface StatePresentation {
+export interface StatePresentation {
   label: string
   tone: NonNullable<TagProps['type']>
 }
@@ -81,21 +85,45 @@ export const sshBlockReasons = {
   policy_failure: 'SSH policy blocked access.',
 } satisfies Record<SshAccessBlockReason, string>
 
+export const streamStates = {
+  connecting: { label: 'Connecting live updates', tone: 'default' },
+  live: { label: 'Live updates', tone: 'success' },
+  interrupted: { label: 'Live updates interrupted', tone: 'warning' },
+  disconnected: { label: 'Live updates stopped · refresh to reconnect', tone: 'error' },
+} satisfies Record<CapsuleStreamState, StatePresentation>
+
+const notRunning: StatePresentation = { label: 'Not running', tone: 'default' }
+
 /**
- * Runtime state exists only while a capsule is active. Every other capsule
- * shows its lifecycle state instead.
+ * Runtime state exists only while a capsule is active.
  */
-export function runtimePresentation(capsule: CapsuleState): StatePresentation {
-  return capsule.runtimeStatus === null
-    ? lifecycleStates[capsule.lifecycleStatus]
-    : runtimeStates[capsule.runtimeStatus]
+export function runtimeState({ runtimeStatus }: CapsuleState): StatePresentation {
+  return runtimeStatus === null ? notRunning : runtimeStates[runtimeStatus]
 }
 
 /**
  * Routine active lifecycle state adds no attention signal to the overview.
  */
-export function lifecycleExceptions(capsule: CapsuleState): StatePresentation[] {
-  return capsule.lifecycleStatus === 'active' ? [] : [lifecycleStates[capsule.lifecycleStatus]]
+export function lifecycleException({ lifecycleStatus }: CapsuleState): StatePresentation | null {
+  return lifecycleStatus === 'active' ? null : lifecycleStates[lifecycleStatus]
+}
+
+/**
+ * The current operation, or else the last terminal outcome.
+ */
+export function activity({ currentOperation, lastOutcome }: CapsuleSummary) {
+  const operation = currentOperation ?? lastOutcome
+  return operation === null ? null : { label: operationLabels[operation.type], state: operationStates[operation.status] }
+}
+
+/**
+ * Validates against the Core name contract. Empty input is incomplete rather
+ * than invalid.
+ */
+export function capsuleNameError(value: string): string | null {
+  const name = value.trim()
+  const result = CapsuleNameSchema.safeParse(name)
+  return name === '' || result.success ? null : (result.error.issues[0]?.message ?? 'Invalid capsule name.')
 }
 
 /**
@@ -103,10 +131,6 @@ export function lifecycleExceptions(capsule: CapsuleState): StatePresentation[] 
  */
 export function formatTimestamp(value: string): string {
   return `${new Date(value).toISOString().slice(0, 19).replace('T', ' ')} UTC`
-}
-
-export function applicationLabel(name: string): string {
-  return name.toLowerCase() === 'comfyui' ? 'ComfyUI' : name
 }
 
 /**
@@ -142,4 +166,21 @@ export function previewSummary(previews: CapsulePreview[]): StatePresentation {
     return first.status === 'active' ? { label: 'Verified · no link', tone: 'default' } : previewStates[first.status]
   }
   return { label: 'Not ready', tone: 'default' }
+}
+
+/**
+ * A receipt proves durable acceptance or replay, never provider completion. A
+ * replay of an operation that already failed is reported as that failure rather
+ * than as a fresh acceptance.
+ */
+export function receiptNotice(receipt: CapsuleOperationReceipt): { type: 'success' | 'warning'; text: string } {
+  const label = operationLabels[receipt.operationType]
+  const status = receipt.operationStatus
+  if (status === 'failed' || status === 'cleanup_required') {
+    return { type: 'warning', text: `${label}: ${operationStates[status].label.toLowerCase()}.` }
+  }
+  return {
+    type: 'success',
+    text: status === 'completed' ? `${label} completed.` : `${label} ${receipt.replayed ? 'already accepted' : 'accepted'}.`,
+  }
 }

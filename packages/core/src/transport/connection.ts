@@ -18,6 +18,8 @@ export interface NatsConnectionManagerOptions {
   loggerPrefix?: string
 }
 
+export type NatsConnectionChange = 'disconnected' | 'reconnected'
+export type NatsConnectionListener = (change: NatsConnectionChange) => void
 export type NatsSubscribeOptions = NonNullable<Parameters<NatsConnection['subscribe']>[1]>
 
 export class NatsConnectionManager {
@@ -25,6 +27,7 @@ export class NatsConnectionManager {
   private started = false
   private abortController = new AbortController()
   private readonly subscriptions = new NatsSubscriptionTracker()
+  private readonly listeners = new Set<NatsConnectionListener>()
   private readonly loggerPrefix: string
 
   constructor(
@@ -53,6 +56,7 @@ export class NatsConnectionManager {
         reconnectTimeWait: this.config.reconnectTimeWait ?? DEFAULT_RECONNECT_WAIT_MS,
       })
       this.started = true
+      void this.watch(this.nc)
       console.log(`${this.loggerPrefix} Connected to NATS: ${JSON.stringify(this.config.servers)}`)
     } catch (error: unknown) {
       console.error(`${this.loggerPrefix} FATAL: Failed to establish initial NATS connection.`, error)
@@ -104,5 +108,38 @@ export class NatsConnectionManager {
 
   unsubscribeSafely(subscription: Subscription): void {
     this.subscriptions.unsubscribeSafely(subscription)
+  }
+
+  /**
+   * Registers a connectivity listener and returns its removal.
+   */
+  onConnection(listener: NatsConnectionListener): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  /**
+   * Relays disconnects and reconnects until the connection closes.
+   */
+  private async watch(nc: NatsConnection): Promise<void> {
+    try {
+      for await (const status of nc.status()) {
+        const change = status.type === 'disconnect' ? 'disconnected' : status.type === 'reconnect' ? 'reconnected' : null
+        if (change === null) {
+          continue
+        }
+        for (const listener of this.listeners) {
+          try {
+            listener(change)
+          } catch (error: unknown) {
+            console.error(`${this.loggerPrefix} NATS connection listener failed.`, error)
+          }
+        }
+      }
+    } catch (error: unknown) {
+      console.warn(`${this.loggerPrefix} NATS connection status monitoring ended.`, error)
+    }
   }
 }

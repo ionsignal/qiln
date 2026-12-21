@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { QilnEngineController } from '@qiln/engine/server'
 import type { CapsuleNatsChannel, CapsuleNatsChannelConfig } from '@qiln/core/server'
 import type { Session } from '@server/plugins/session'
-import type { Database, Persistence } from '@server/db'
+import type { Database } from '@server/db'
 import type { SshControlClient } from '@server/ssh'
 import type { UpgradeRouter } from '@server/websocket/router'
 
@@ -86,7 +86,6 @@ declare module 'fastify' {
 
   interface FastifyInstance {
     db: Database
-    persistence: Persistence
     engine: QilnEngineController
     channel: CapsuleNatsChannel
     ssh: SshControlClient
