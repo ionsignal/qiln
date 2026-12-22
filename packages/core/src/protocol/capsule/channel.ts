@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { detailsFromUnknown } from '../../utils/value'
 import { CapsuleCommandDefinitions, CapsuleEventDefinitions } from './messages'
 import type { input, output } from 'zod'
+import type { CapsuleFailureCode } from '../../schemas/capsule/failure'
 import type { CapsuleCommandName, CapsuleEvent, CapsuleEventName } from './messages'
 import type { Target } from './targets'
 
@@ -34,17 +35,20 @@ export const CapsuleChannelErrorCodeSchema = z.enum(CapsuleChannelErrorCodeValue
 export interface CapsuleChannelErrorOptions {
   code: CapsuleChannelErrorCode
   details?: unknown
+  reason?: CapsuleFailureCode | undefined
 }
 
 export class CapsuleChannelError extends Error {
   public readonly code: CapsuleChannelErrorCode
   public readonly details?: unknown
+  public readonly reason: CapsuleFailureCode | undefined
 
   constructor(message: string, options: CapsuleChannelErrorOptions) {
     super(message)
     this.name = 'CapsuleChannelError'
     this.code = options.code
     this.details = options.details
+    this.reason = options.reason
   }
 }
 
@@ -80,6 +84,7 @@ export interface CapsuleCommandFailure {
   code: CapsuleChannelErrorCode
   message: string
   details?: unknown
+  reason?: CapsuleFailureCode | undefined
 }
 
 export type CapsuleCommandErrorMapper = (error: unknown) => CapsuleCommandFailure
@@ -119,28 +124,16 @@ export function toCapsuleCommandFailure(
   fallbackMessage = 'Capsule command failed.',
 ): CapsuleCommandFailure {
   if (error instanceof CapsuleChannelError) {
-    if (error.details === undefined) {
-      return {
-        code: error.code,
-        message: error.message,
-      }
-    }
     return {
       code: error.code,
       message: error.message,
       details: error.details,
-    }
-  }
-  const details = detailsFromUnknown(error)
-  if (details === undefined) {
-    return {
-      code: CapsuleChannelErrorCode.INTERNAL_ERROR,
-      message: fallbackMessage,
+      reason: error.reason,
     }
   }
   return {
     code: CapsuleChannelErrorCode.INTERNAL_ERROR,
     message: fallbackMessage,
-    details,
+    details: detailsFromUnknown(error),
   }
 }

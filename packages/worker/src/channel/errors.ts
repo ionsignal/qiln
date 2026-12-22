@@ -8,97 +8,44 @@ import {
 } from '@qiln/core/server'
 import { IncusError } from '../errors'
 
-function incusErrorDetails(error: IncusError): Record<string, unknown> {
-  const details: Record<string, unknown> = {
-    message: error.message,
-  }
-  if (error.details !== undefined) {
-    details.details = error.details
-  }
-  return details
-}
+const incusCodes = {
+  VALIDATION_ERROR: CapsuleChannelErrorCode.BAD_REQUEST,
+  NOT_FOUND: CapsuleChannelErrorCode.NOT_FOUND,
+  CONFLICT: CapsuleChannelErrorCode.CONFLICT,
+  FORBIDDEN: CapsuleChannelErrorCode.FORBIDDEN,
+  TRANSPORT_ERROR: CapsuleChannelErrorCode.TRANSPORT_ERROR,
+  API_ERROR: CapsuleChannelErrorCode.INTERNAL_ERROR,
+} satisfies Record<IncusError['code'], CapsuleChannelErrorCode>
 
-function globalErrorDetails(error: GlobalError): Record<string, unknown> {
-  const details: Record<string, unknown> = {
-    message: error.message,
-    code: error.code,
-  }
-  if (error.details !== undefined) {
-    details.details = error.details
-  }
-  return details
-}
-
-function mapGlobalErrorCode(code: GlobalErrorCode): CapsuleChannelErrorCode {
-  switch (code) {
-    case GlobalErrorCode.BAD_REQUEST:
-      return CapsuleChannelErrorCode.BAD_REQUEST
-    case GlobalErrorCode.UNAUTHORIZED:
-      return CapsuleChannelErrorCode.UNAUTHORIZED
-    case GlobalErrorCode.FORBIDDEN:
-      return CapsuleChannelErrorCode.FORBIDDEN
-    case GlobalErrorCode.NOT_FOUND:
-      return CapsuleChannelErrorCode.NOT_FOUND
-    case GlobalErrorCode.CONFLICT:
-      return CapsuleChannelErrorCode.CONFLICT
-    case GlobalErrorCode.TIMEOUT:
-      return CapsuleChannelErrorCode.TIMEOUT
-    case GlobalErrorCode.INTERNAL_ERROR:
-    default:
-      return CapsuleChannelErrorCode.INTERNAL_ERROR
-  }
-}
+const globalCodes = {
+  [GlobalErrorCode.BAD_REQUEST]: CapsuleChannelErrorCode.BAD_REQUEST,
+  [GlobalErrorCode.UNAUTHORIZED]: CapsuleChannelErrorCode.UNAUTHORIZED,
+  [GlobalErrorCode.FORBIDDEN]: CapsuleChannelErrorCode.FORBIDDEN,
+  [GlobalErrorCode.NOT_FOUND]: CapsuleChannelErrorCode.NOT_FOUND,
+  [GlobalErrorCode.CONFLICT]: CapsuleChannelErrorCode.CONFLICT,
+  [GlobalErrorCode.TIMEOUT]: CapsuleChannelErrorCode.TIMEOUT,
+  [GlobalErrorCode.INTERNAL_ERROR]: CapsuleChannelErrorCode.INTERNAL_ERROR,
+} satisfies Record<GlobalErrorCode, CapsuleChannelErrorCode>
 
 /**
- * Maps privileged worker/runtime failures into the Capsule Channel failure model.
+ * Maps privileged worker/runtime failures into the Capsule Channel failure
+ * model. A public catalog reason travels with the failure so the Host can
+ * present a rejection without exposing provider diagnostics.
  */
 export function mapWorkerCapsuleCommandError(error: unknown): CapsuleCommandFailure {
   if (error instanceof IncusError) {
-    switch (error.code) {
-      case 'VALIDATION_ERROR':
-        return {
-          code: CapsuleChannelErrorCode.BAD_REQUEST,
-          message: error.message,
-          details: incusErrorDetails(error),
-        }
-      case 'NOT_FOUND':
-        return {
-          code: CapsuleChannelErrorCode.NOT_FOUND,
-          message: error.message,
-          details: incusErrorDetails(error),
-        }
-      case 'CONFLICT':
-        return {
-          code: CapsuleChannelErrorCode.CONFLICT,
-          message: error.message,
-          details: incusErrorDetails(error),
-        }
-      case 'FORBIDDEN':
-        return {
-          code: CapsuleChannelErrorCode.FORBIDDEN,
-          message: error.message,
-          details: incusErrorDetails(error),
-        }
-      case 'TRANSPORT_ERROR':
-        return {
-          code: CapsuleChannelErrorCode.TRANSPORT_ERROR,
-          message: error.message,
-          details: incusErrorDetails(error),
-        }
-      case 'API_ERROR':
-      default:
-        return {
-          code: CapsuleChannelErrorCode.INTERNAL_ERROR,
-          message: error.message,
-          details: incusErrorDetails(error),
-        }
+    return {
+      code: incusCodes[error.code],
+      message: error.message,
+      details: { message: error.message, details: error.details },
+      reason: error.reason,
     }
   }
   if (error instanceof GlobalError) {
     return {
-      code: mapGlobalErrorCode(error.code),
+      code: globalCodes[error.code],
       message: error.message,
-      details: globalErrorDetails(error),
+      details: { message: error.message, code: error.code, details: error.details },
     }
   }
   return toCapsuleCommandFailure(error, 'Internal capsule branch runtime error.')

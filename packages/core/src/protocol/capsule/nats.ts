@@ -281,6 +281,7 @@ export class CapsuleNatsChannel implements CapsuleChannel {
       throw new CapsuleChannelError(envelope.data.message, {
         code: envelope.data.code,
         details: envelope.data.details,
+        reason: envelope.data.reason,
       })
     }
     return envelope.data.data
@@ -745,7 +746,7 @@ export class CapsuleNatsChannel implements CapsuleChannel {
     message: string,
     details?: unknown,
   ): CapsuleRpcFailureEnvelope {
-    return createCapsuleRpcFailureEnvelope(details === undefined ? { code, message } : { code, message, details })
+    return createCapsuleRpcFailureEnvelope({ code, message, details })
   }
 
   private respondJson(msg: Msg, payload: unknown): void {

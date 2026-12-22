@@ -1,8 +1,10 @@
 import {
   CapsuleChannelError,
   CapsuleChannelErrorCode,
+  CapsuleOperationEventName,
   TargetType,
   type CapsuleChannel,
+  type CapsuleEvent,
   type CapsuleStreamMessage,
 } from '@qiln/core/server'
 
@@ -17,6 +19,16 @@ interface Subscriber {
   open: boolean
   failure: Error | null
   wake: (() => void) | null
+}
+
+/**
+ * Step transitions name their operation so a timeline can refresh only that
+ * operation. Every other event invalidates the capsule.
+ */
+function toMessage(event: CapsuleEvent): CapsuleStreamMessage {
+  return event.type === CapsuleOperationEventName.OPERATION_STEP_CHANGED
+    ? { type: 'invalidate_step', capsuleId: event.capsuleId, operationId: event.operationId }
+    : { type: 'invalidate', capsuleId: event.capsuleId }
 }
 
 /**
@@ -39,9 +51,6 @@ export class CapsuleEventHub {
 
   constructor(private readonly channel: CapsuleChannel) {}
 
-  /**
-   * Streams messages for one owner until `signal` aborts or the hub stops.
-   */
   public async *subscribe(ownerId: string, signal: AbortSignal): AsyncGenerator<CapsuleStreamMessage> {
     this.start()
     if (this.stopped || signal.aborted) {
@@ -95,7 +104,7 @@ export class CapsuleEventHub {
     try {
       for await (const { target, event } of this.channel.subscribe(undefined, signal)) {
         if (target.type === TargetType.OWNER) {
-          this.push({ type: 'invalidate', capsuleId: event.capsuleId }, target.id)
+          this.push(toMessage(event), target.id)
         }
       }
     } catch (error: unknown) {
@@ -115,9 +124,6 @@ export class CapsuleEventHub {
     }
   }
 
-  /**
-   * Delivers to every open subscriber, or only to one owner's subscribers.
-   */
   private push(message: CapsuleStreamMessage, ownerId?: string): void {
     for (const subscriber of this.subscribers) {
       if (!subscriber.open || (ownerId !== undefined && subscriber.ownerId !== ownerId)) {

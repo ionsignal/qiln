@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { CapsuleFailureCodeSchema, type CapsuleFailureCode } from '../../schemas/capsule/failure'
 import { CapsuleChannelErrorCodeSchema } from './channel'
 import type { CapsuleChannelErrorCode, CapsuleCommandFailure } from './channel'
 
@@ -15,6 +16,7 @@ export const CapsuleRpcFailureEnvelopeSchema = z
     code: CapsuleChannelErrorCodeSchema,
     message: z.string(),
     details: z.unknown().optional(),
+    reason: CapsuleFailureCodeSchema.optional(),
   })
   .strict()
 
@@ -33,6 +35,7 @@ export type CapsuleRpcFailureEnvelope = {
   code: CapsuleChannelErrorCode
   message: string
   details?: unknown
+  reason?: CapsuleFailureCode
 }
 
 export type CapsuleRpcEnvelope<TData = unknown> = CapsuleRpcSuccessEnvelope<TData> | CapsuleRpcFailureEnvelope
@@ -44,18 +47,17 @@ export function createCapsuleRpcSuccessEnvelope<TData>(data: TData): CapsuleRpcS
   }
 }
 
-export function createCapsuleRpcFailureEnvelope(failure: CapsuleCommandFailure): CapsuleRpcFailureEnvelope {
-  if (failure.details === undefined) {
-    return {
-      success: false,
-      code: failure.code,
-      message: failure.message,
-    }
-  }
+export function createCapsuleRpcFailureEnvelope({
+  code,
+  message,
+  details,
+  reason,
+}: CapsuleCommandFailure): CapsuleRpcFailureEnvelope {
   return {
     success: false,
-    code: failure.code,
-    message: failure.message,
-    details: failure.details,
+    code,
+    message,
+    ...(details === undefined ? {} : { details }),
+    ...(reason === undefined ? {} : { reason }),
   }
 }
