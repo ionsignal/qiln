@@ -8,12 +8,7 @@
             <transition-dispatcher />
             <n-layout position="absolute" class="qiln-admin-root">
               <n-layout-header class="admin-header-grid">
-                <div class="header-left">
-                  <n-flex align="center" :size="16">
-                    <n-text style="font-size: 18px; font-weight: 700; letter-spacing: 0.1em">Qiln</n-text>
-                  </n-flex>
-                </div>
-
+                <div />
                 <div class="header-center">
                   <n-auto-complete
                     ref="searchRef"
@@ -35,7 +30,6 @@
                     </template>
                   </n-auto-complete>
                 </div>
-
                 <div class="header-right">
                   <n-dropdown placement="bottom-end" :options="userMenuOptions" @select="handleUserMenuSelect">
                     <div class="user-profile-trigger" aria-label="Account menu">
@@ -45,7 +39,6 @@
                   </n-dropdown>
                 </div>
               </n-layout-header>
-
               <n-layout has-sider position="absolute" style="top: 48px; bottom: 0">
                 <qiln-rail />
                 <qiln-sidebar />
@@ -82,8 +75,6 @@
     NLayout,
     NLayoutHeader,
     NLayoutContent,
-    NFlex,
-    NText,
     NDropdown,
     NAvatar,
     darkTheme,
@@ -135,7 +126,7 @@
   const username = computed(() => pageContext.value.user?.username ?? '')
   const initials = computed(() => username.value.slice(0, 2).toUpperCase() || '?')
 
-  const handleKeydown = (event: KeyboardEvent) => {
+  const focusSearchOnShortcut = (event: KeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault()
       searchRef.value?.focus()
@@ -146,12 +137,11 @@
     if (typeof navigator !== 'undefined' && navigator.platform.toUpperCase().indexOf('MAC') >= 0) {
       searchShortcut.value = '⌘K'
     }
-
-    window.addEventListener('keydown', handleKeydown)
+    window.addEventListener('keydown', focusSearchOnShortcut)
   })
 
   onUnmounted(() => {
-    window.removeEventListener('keydown', handleKeydown)
+    window.removeEventListener('keydown', focusSearchOnShortcut)
   })
 
   type SearchOption = AutoCompleteOption & {
@@ -177,9 +167,7 @@
     if (!searchValue.value) {
       return allSearchOptions
     }
-
     const query = searchValue.value.toLowerCase()
-
     return allSearchOptions
       .map(group => {
         const children = (group.children ?? []) as SearchOption[]
@@ -195,7 +183,6 @@
 
   const renderSearchLabel = (info: SearchOption) => {
     const iconPath = info.resourceType === 'operation' ? mdiConsoleLine : mdiCubeOutline
-
     return h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } }, [
       h(Icon, { path: iconPath, size: 14, style: { opacity: 0.5 } }),
       h('span', info.label as string),
@@ -249,12 +236,6 @@
     align-items: center;
     height: 48px;
     padding: 0 5px 0 10px;
-  }
-
-  .header-left {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
   }
 
   .header-center {
@@ -312,6 +293,8 @@
   }
 
   .qiln-admin-root {
+    --qiln-row-height: 34px;
+    --qiln-row-gap: 6px;
     --qiln-telemetry-cool: #8b5cf6;
     --qiln-telemetry-healthy: #22c55e;
     --qiln-telemetry-elevated: #f59e0b;

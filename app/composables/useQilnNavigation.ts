@@ -1,44 +1,40 @@
 import { computed, h } from 'vue'
 import type { MenuOption } from 'naive-ui'
-import { mdiConsoleLine, mdiViewDashboard } from '@mdi/js'
+import { mdiConsoleLine, mdiCubeOutline, mdiViewDashboard } from '@mdi/js'
 import { usePageContext } from '@/composables/usePageContext'
 import { ALink } from '@/components/ALink'
 import { Icon } from '@/components/Icon'
 
-export type QilnContext = 'capsules' | 'operations'
+function menuLink(label: string, href: string, iconPath: string): MenuOption {
+  return {
+    key: href,
+    label: () => h(ALink, { href }, () => label),
+    icon: () => h(Icon, { path: iconPath, size: 14 }),
+  }
+}
 
-const renderLink = (label: string, href: string) => () =>
-  h(ALink, { href, style: 'text-decoration: none;' }, () => label)
-const renderIcon = (path: string) => () => h(Icon, { path, size: 14 })
-
-const menus: Record<QilnContext, MenuOption[]> = {
-  capsules: [
-    {
-      label: renderLink('Capsules', '/admin/capsules'),
-      key: '/admin/capsules',
-      icon: renderIcon(mdiViewDashboard),
-    },
-  ],
-  operations: [
-    {
-      label: renderLink('Operations', '/admin/operations'),
-      key: '/admin/operations',
-      icon: renderIcon(mdiConsoleLine),
-    },
-  ],
+const sections = {
+  capsules: {
+    title: 'Capsules',
+    href: '/admin/capsules',
+    icon: mdiCubeOutline,
+    menu: [menuLink('Capsules', '/admin/capsules', mdiViewDashboard)],
+  },
+  operations: {
+    title: 'Operations',
+    href: '/admin/operations',
+    icon: mdiConsoleLine,
+    menu: [menuLink('Operations', '/admin/operations', mdiConsoleLine)],
+  },
 }
 
 export function useQilnNavigation() {
   const pageContext = usePageContext()
-  const activeContext = computed<QilnContext>(() =>
-    pageContext.value.urlPathname?.startsWith('/admin/operations') ? 'operations' : 'capsules',
+  const activeSection = computed(() =>
+    pageContext.value.urlPathname?.startsWith('/admin/operations') ? sections.operations : sections.capsules,
   )
-  const currentMenuTree = computed(() => menus[activeContext.value])
-  const activeMenuKey = computed(() => `/admin/${activeContext.value}`)
-
   return {
-    activeContext,
-    currentMenuTree,
-    activeMenuKey,
+    sections,
+    activeSection,
   }
 }

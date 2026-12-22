@@ -33,7 +33,8 @@ export const adminThemeOverrides: GlobalThemeOverrides = {
     iconMarginSmall: '6px',
   },
   Menu: {
-    itemHeight: '28px',
+    itemHeight: 'var(--qiln-row-height)',
+    borderRadius: '8px',
     fontSize: '13px',
   },
   Layout: {

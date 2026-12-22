@@ -4,63 +4,50 @@
     :width="56"
     :native-scrollbar="false"
     style="--n-color: transparent"
-    content-style="height: 100%;"
-    class="qiln-global-rail">
-    <n-flex vertical align="center" :size="6" class="rail-floating-panel">
-      <n-tooltip placement="right">
+    content-style="height: 100%;">
+    <div class="rail-floating-panel">
+      <n-button class="rail-btn rail-logo" quaternary aria-label="Qiln">
+        <span v-html="logo" />
+      </n-button>
+      <n-tooltip v-for="section in sections" :key="section.href" placement="right">
         <template #trigger>
           <n-button
-            @click="navigate('/admin/capsules')"
+            @click="navigate(section.href)"
             class="rail-btn"
-            :type="activeContext === 'capsules' ? 'primary' : 'default'"
-            :quaternary="activeContext !== 'capsules'"
-            :secondary="activeContext === 'capsules'">
+            :type="section === activeSection ? 'primary' : 'default'"
+            :quaternary="section !== activeSection"
+            :secondary="section === activeSection"
+            :aria-label="section.title">
             <template #icon>
-              <icon :path="mdiCubeOutline" />
+              <icon :path="section.icon" />
             </template>
           </n-button>
         </template>
-        Capsules
+        {{ section.title }}
       </n-tooltip>
-
-      <n-tooltip placement="right">
-        <template #trigger>
-          <n-button
-            @click="navigate('/admin/operations')"
-            class="rail-btn"
-            :type="activeContext === 'operations' ? 'primary' : 'default'"
-            :quaternary="activeContext !== 'operations'"
-            :secondary="activeContext === 'operations'">
-            <template #icon>
-              <icon :path="mdiConsoleLine" />
-            </template>
-          </n-button>
-        </template>
-        Operations
-      </n-tooltip>
-    </n-flex>
+    </div>
   </n-layout-sider>
 </template>
 
 <script setup lang="ts">
-  import { NLayoutSider, NFlex, NTooltip, NButton } from 'naive-ui'
-  import { mdiCubeOutline, mdiConsoleLine } from '@mdi/js'
+  import { NLayoutSider, NTooltip, NButton } from 'naive-ui'
   import { navigate } from 'vike/client/router'
   import { Icon } from '@/components/Icon'
   import { useQilnNavigation } from '../../composables/useQilnNavigation'
+  import logo from '@/assets/logo.svg?raw'
 
-  const { activeContext } = useQilnNavigation()
+  const { sections, activeSection } = useQilnNavigation()
 </script>
 
 <style scoped>
-  .qiln-global-rail {
-    z-index: 2;
-  }
-
   .rail-floating-panel {
-    height: calc(100%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--qiln-row-gap);
+    height: 100%;
     margin: 0 5px;
-    padding: 5px 0;
+    padding: var(--qiln-row-gap) 0;
     box-sizing: border-box;
     border-top-left-radius: 8px;
     border-top-right-radius: 8px;
@@ -69,23 +56,30 @@
   }
 
   .rail-btn {
-    width: 34px;
-    height: 34px;
+    width: var(--qiln-row-height);
+    height: var(--qiln-row-height);
     padding: 0;
     border-radius: 8px;
   }
 
-  :deep(.rail-btn.n-button--default-type.n-button--quaternary-type) {
-    color: rgba(255, 255, 255, 0.4);
-  }
-
-  :deep(.rail-btn.n-button--default-type) {
+  .rail-btn.n-button--default-type {
     background-color: rgb(22, 22, 26);
     color: rgba(255, 255, 255, 0.4);
   }
 
-  :deep(.rail-btn.n-button--default-type.n-button--quaternary-type:hover) {
-    color: rgba(255, 255, 255, 0.9);
+  .rail-btn.n-button--default-type:hover,
+  .rail-btn.n-button--default-type:focus-visible {
     background-color: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.9);
+  }
+
+  .rail-btn.rail-logo {
+    color: rgba(255, 255, 255, 0.9);
+  }
+
+  .rail-logo :deep(svg) {
+    display: block;
+    width: 20px;
+    height: 20px;
   }
 </style>

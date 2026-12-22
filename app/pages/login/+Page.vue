@@ -2,7 +2,7 @@
   <main class="login-container">
     <n-card class="login-card" :bordered="false" size="large" content-style="padding: clamp(24px, 6vw, 32px);">
       <header class="login-header">
-        <img class="login-logo" src="/images/qiln-logo-login.png" alt="Qiln" width="96" height="96" />
+        <img class="login-logo" :src="loginLogo" alt="Qiln" width="96" height="96" />
       </header>
       <n-form ref="formRef" :model="form" :rules="rules" :disabled="isSubmitting" novalidate @submit.prevent="login">
         <n-form-item path="email" label="Email" :label-props="{ for: 'login-email' }">
@@ -59,10 +59,11 @@
 <script setup lang="ts">
   import { ref } from 'vue'
   import { NCard, NForm, NFormItem, NInput, NButton, NText, useMessage } from 'naive-ui'
-  import type { FormInst, FormRules } from 'naive-ui'
   import { usePageContext } from '@/composables/usePageContext'
   import { useTRPC } from '@/composables/useTRPC'
   import { isTRPCClientError } from '@trpc/client'
+  import loginLogo from '@/assets/images/login/qiln-logo-login.png'
+  import type { FormInst, FormRules } from 'naive-ui'
 
   const pageContext = usePageContext()
   const trpc = useTRPC(pageContext.value)
@@ -98,7 +99,6 @@
         password: form.value.password,
       })
       message.success('Signed in successfully.')
-      // A full navigation hydrates the authenticated session from the server.
       window.location.assign('/admin/capsules')
     } catch (error: unknown) {
       message.error(isTRPCClientError(error) ? error.message : 'Unable to sign in. Please try again.')

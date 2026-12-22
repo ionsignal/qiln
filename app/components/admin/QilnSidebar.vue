@@ -2,43 +2,33 @@
   <n-layout-sider
     bordered
     collapse-mode="width"
-    :collapsed-width="64"
-    :width="288"
+    :collapsed-width="0"
+    :width="220"
+    :show-collapsed-content="false"
     show-trigger
-    v-model:collapsed="isCollapsed"
     class="qiln-sidebar">
-    <div class="sidebar-layout-wrapper">
-      <div class="standard-sidebar-container">
-        <div class="sidebar-header">
-          <n-text class="sidebar-title">{{ sidebarTitle }}</n-text>
-        </div>
-        <div class="standard-menu-wrapper">
-          <n-menu
-            :options="currentMenuTree"
-            :value="activeMenuKey"
-            :root-indent="16"
-            :indent="8"
-            :collapsed-width="64"
-            :collapsed-icon-size="14" />
-        </div>
+    <div class="sidebar-layout">
+      <div class="sidebar-header">
+        <n-text class="sidebar-title">{{ activeSection.title }}</n-text>
+      </div>
+      <div class="sidebar-menu">
+        <n-menu
+          :options="activeSection.menu"
+          :value="activeSection.href"
+          :root-indent="16"
+          :indent="8"
+          :collapsed="false"
+          :collapsed-icon-size="14" />
       </div>
     </div>
   </n-layout-sider>
 </template>
 
 <script setup lang="ts">
-  import { computed, ref } from 'vue'
   import { NLayoutSider, NMenu, NText } from 'naive-ui'
   import { useQilnNavigation } from '../../composables/useQilnNavigation'
 
-  const { activeContext, currentMenuTree, activeMenuKey } = useQilnNavigation()
-  const isCollapsed = ref(false)
-  const sidebarTitle = computed(() => {
-    if (activeContext.value === 'operations') {
-      return 'Operations'
-    }
-    return 'Capsules'
-  })
+  const { activeSection } = useQilnNavigation()
 </script>
 
 <style scoped>
@@ -46,13 +36,7 @@
     border-top: 1px solid var(--n-border-color);
   }
 
-  .sidebar-layout-wrapper {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-  }
-
-  .standard-sidebar-container {
+  .sidebar-layout {
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -60,12 +44,11 @@
   }
 
   .sidebar-header {
-    height: 40px;
-    padding: 0 8px 0 16px;
+    height: var(--qiln-row-height);
+    margin-top: var(--qiln-row-gap);
+    padding: 0 16px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    box-sizing: border-box;
     flex-shrink: 0;
   }
 
@@ -76,12 +59,12 @@
     color: var(--n-text-color-1);
   }
 
-  .standard-menu-wrapper {
+  .sidebar-menu {
     flex: 1;
     overflow-y: auto;
   }
 
   :deep(.n-menu .n-menu-item) {
-    margin-top: 5px;
+    margin-top: var(--qiln-row-gap);
   }
 </style>
