@@ -11,7 +11,6 @@ export interface OperationLedgerRow {
   completedAt: Date | null
   failedAt: Date | null
   failureCode: string | null
-  failureMessage: string | null
   failureDetails?: unknown
 }
 
@@ -46,7 +45,6 @@ export function inspectOperationLedger(
     operation.completedAt,
     operation.failedAt,
     operation.failureCode,
-    operation.failureMessage,
     operation.failureDetails,
   ].some(value => value !== null && value !== undefined)
   if (terminalEvidence) {

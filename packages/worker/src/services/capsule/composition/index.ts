@@ -9,6 +9,7 @@ import { CapsuleOperationAbandonmentCoordinator } from '../operations/abandonmen
 import { CapsuleOperationReader } from '../operations/shared/operationReader'
 import { CapsuleOperationStepStore } from '../operations/shared/operationStepStore'
 import { PlacementService } from '../placement'
+import { CapsuleOperationReadService } from '../read/operation'
 import { CapsuleReadService } from '../read/service'
 import { CapsuleReadStore } from '../read/store'
 import { PreviewUrl } from '../read/url'
@@ -72,14 +73,16 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
   options: ComposeCapsuleServiceOptions<TDatabase, TTables>,
 ): CapsuleService<TDatabase, TTables> {
   const { persistence, incus, channel, project, seeds, supervisor } = options
-  const operationReader = new CapsuleOperationReader(persistence)
-  const operationSteps = new CapsuleOperationStepStore(persistence)
-  const previewGate = new PreviewGate(persistence)
-  const placement = new PlacementService(persistence, options.bindings, incus.resources)
   const operationEvents = new CapsuleOperationEventPublisher(channel)
   const stateEvents = new CapsuleStateEventPublisher(channel)
   const previewEvents = new CapsulePreviewEventPublisher(channel)
-  const read = new CapsuleReadService(new CapsuleReadStore(persistence), new PreviewUrl(options.routing.publicOrigin))
+  const operationReader = new CapsuleOperationReader(persistence)
+  const operationSteps = new CapsuleOperationStepStore(persistence, operationEvents)
+  const previewGate = new PreviewGate(persistence)
+  const placement = new PlacementService(persistence, options.bindings, incus.resources)
+  const reads = new CapsuleReadStore(persistence)
+  const read = new CapsuleReadService(reads, new PreviewUrl(options.routing.publicOrigin))
+  const history = new CapsuleOperationReadService(reads)
   const route = composeRoutingCapability({
     persistence,
     caddy: options.caddy,
@@ -166,6 +169,7 @@ export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTab
     stop: runtime.stop,
     runtime: runtime.reconciler,
     read,
+    history,
     snapshot,
     preview: route.preview,
     reconciliation,

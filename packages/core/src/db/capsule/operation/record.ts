@@ -1,6 +1,11 @@
 import { sql } from 'drizzle-orm'
 import { boolean, check, index, jsonb, pgEnum, pgTable, text, uniqueIndex, uuid, type PgColumn } from 'drizzle-orm/pg-core'
-import { CapsuleActorTypeValues, CapsuleOperationStatusValues, CapsuleOperationTypeValues } from '../../../schemas'
+import {
+  CapsuleActorTypeValues,
+  CapsuleOperationStatusValues,
+  CapsuleOperationTypeValues,
+  type CapsuleOperationFailureCode,
+} from '../../../schemas'
 import { foreign, primaryId, timestampMs, timestamps } from '../columns'
 
 export const capsuleActorTypeEnum = pgEnum('capsule_actor_type', CapsuleActorTypeValues)
@@ -22,6 +27,9 @@ export const capsuleOperationStatusEnum = pgEnum('capsule_operation_status', Cap
  * Actor provenance is immutable acceptance-time evidence. Actor IDs are
  * polymorphic references rather than foreign keys so audit history survives
  * principal retirement.
+ *
+ * `failureCode` is a public catalog code. Technical codes, raw messages, and
+ * provider diagnostics remain in server-only `failureDetails`.
  */
 export function createCapsuleOperationsTable(ownerIdColumn: PgColumn, capsuleIdColumn: PgColumn) {
   return pgTable(
@@ -44,8 +52,7 @@ export function createCapsuleOperationsTable(ownerIdColumn: PgColumn, capsuleIdC
       providerMutationStartedAt: timestampMs('provider_mutation_started_at'),
       completedAt: timestampMs('completed_at'),
       failedAt: timestampMs('failed_at'),
-      failureCode: text('failure_code'),
-      failureMessage: text('failure_message'),
+      failureCode: text('failure_code').$type<CapsuleOperationFailureCode>(),
       failureDetails: jsonb('failure_details').$type<Record<string, unknown>>(),
       ...timestamps(),
     },

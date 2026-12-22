@@ -6,6 +6,7 @@ import {
   createCapsuleBlueprintReference,
   createCapsuleRouteApplicationPin,
   digestCapsuleRouteConfiguration,
+  toCapsuleFailure,
   toNullableIsoTimestamp,
   toOperationSummary,
   verifyCapsuleRouteApplicationPin,
@@ -62,12 +63,19 @@ export class CapsuleReadService<
     })
   }
 
+  /**
+   * Runtime error columns can outlive the error state, so only a capsule whose
+   * runtime is currently in error projects its failure.
+   */
   private summarize(scope: CapsuleReadScope, pins: CapsulePins | null) {
+    const { capsule } = scope
     return {
-      capsule: toCapsuleState(scope.capsule),
+      capsule: toCapsuleState(capsule),
+      runtimeFailure:
+        capsule.runtimeStatus === 'error' ? toCapsuleFailure(capsule.runtimeErrorCode, capsule.runtimeErrorAt) : null,
       previews: pins === null ? [] : this.previews(scope, pins),
-      currentOperation: scope.current === null ? null : toOperationSummary(scope.current),
-      lastOutcome: scope.outcome === null ? null : toOperationSummary(scope.outcome),
+      operation: scope.operation === null ? null : toOperationSummary(scope.operation),
+      outcome: scope.outcome === null ? null : toOperationSummary(scope.outcome),
     }
   }
 
@@ -143,11 +151,12 @@ export class CapsuleReadService<
         }
       }
       return {
+        previewUrl,
         id: preview.id,
         applicationName: preview.applicationName,
         status: preview.status,
         verifiedAt: toNullableIsoTimestamp(preview.verifiedAt, 'verifiedAt'),
-        previewUrl,
+        failure: toCapsuleFailure(preview.failureCode, preview.failureAt),
       }
     })
   }

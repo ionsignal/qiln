@@ -11,7 +11,7 @@ import {
 } from '@qiln/core/server'
 import { ZodError } from 'zod'
 import { IncusError, isUniqueConstraintViolation } from '../../../../../errors'
-import { createFailureDetails, failureCodeFromUnknown } from '../../../failures'
+import { createFailureDetails, failureCodeFromUnknown, operationFailureCode } from '../../../failures'
 import { lockCapsule, lockOperation, lockResources } from '../../../locks'
 import { toJsonObject } from '../../../persistence/json'
 import { readPins, readPlacement } from '../../../pins'
@@ -359,10 +359,15 @@ export class SnapshotRepository<
   public classifyAbandoned(operationId: string): Promise<CapsuleOperationOutcome | null> {
     return this.fail({
       operationId,
-      error: new IncusError('Create Snapshot was abandoned by a previous Worker process.', 'API_ERROR', {
-        operationId,
-        policy: 'never_resume_abandoned_snapshot_operations',
-      }),
+      error: new IncusError(
+        'Create Snapshot was abandoned by a previous Worker process.',
+        'API_ERROR',
+        {
+          operationId,
+          policy: 'never_resume_abandoned_snapshot_operations',
+        },
+        'OPERATION_ABANDONED',
+      ),
       origin: 'abandoned',
     })
   }
@@ -446,8 +451,7 @@ export class SnapshotRepository<
         .set({
           status: safe ? 'failed' : 'cleanup_required',
           failedAt: now,
-          failureCode: failureCodeFromUnknown(error),
-          failureMessage: safe ? 'Create Snapshot failed.' : 'Create Snapshot requires manual cleanup and inspection.',
+          failureCode: operationFailureCode(error, !safe),
           failureDetails: toJsonObject(details, 'Create Snapshot failure'),
           updatedAt: now,
         })

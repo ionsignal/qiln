@@ -80,7 +80,6 @@ export class CapsuleOperationReader<
       completedAt: operation.completedAt,
       failedAt: operation.failedAt,
       failureCode: operation.failureCode,
-      failureMessage: operation.failureMessage,
       failureDetails: operation.failureDetails,
       createdAt: operation.createdAt,
       updatedAt: operation.updatedAt,

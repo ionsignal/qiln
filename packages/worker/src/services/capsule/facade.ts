@@ -1,5 +1,6 @@
 import type { CapsuleTables } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+import type { CapsuleOperationReadService } from './read/operation'
 import type { CapsuleReadService } from './read/service'
 import type { CapsuleRuntimeReconciliationCoordinator } from './reconciliation'
 import type { CapsuleRuntimeReconciler } from './runtime'
@@ -29,6 +30,7 @@ export interface CapsuleServiceCapabilities<
   stop: RuntimeSubmission<'stop'>
   runtime: CapsuleRuntimeReconciler
   read: CapsuleReadService<TDatabase, TTables>
+  history: CapsuleOperationReadService<TDatabase, TTables>
   snapshot: CapsuleSnapshotService
   preview: PreviewService
   reconciliation: CapsuleRuntimeReconciliationCoordinator
@@ -53,6 +55,7 @@ export class CapsuleService<
   public readonly stop: RuntimeSubmission<'stop'>
   public readonly runtime: CapsuleRuntimeReconciler
   public readonly read: CapsuleReadService<TDatabase, TTables>
+  public readonly history: CapsuleOperationReadService<TDatabase, TTables>
   public readonly snapshot: CapsuleSnapshotService
   public readonly preview: PreviewService
   public readonly reconciliation: CapsuleRuntimeReconciliationCoordinator
@@ -67,6 +70,7 @@ export class CapsuleService<
     this.stop = capabilities.stop
     this.runtime = capabilities.runtime
     this.read = capabilities.read
+    this.history = capabilities.history
     this.snapshot = capabilities.snapshot
     this.preview = capabilities.preview
     this.reconciliation = capabilities.reconciliation

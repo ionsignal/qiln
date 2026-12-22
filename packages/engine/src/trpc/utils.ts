@@ -1,5 +1,11 @@
 import { TRPCError } from '@trpc/server'
-import { CapsuleChannelError, CapsuleChannelErrorCode, GlobalError, GlobalErrorCode } from '@qiln/core/server'
+import {
+  CapsuleChannelError,
+  CapsuleChannelErrorCode,
+  GlobalError,
+  GlobalErrorCode,
+  describeCapsuleFailure,
+} from '@qiln/core/server'
 
 type TRPCCode = TRPCError['code']
 
@@ -38,7 +44,9 @@ const codes: Partial<Record<GlobalErrorCode | CapsuleChannelErrorCode, keyof typ
  * Infrastructure-specific Worker errors cross the Capsule Channel as validated
  * `CapsuleChannelError` instances. The Engine does not depend on Incus error
  * classes or provider implementation details. The original message is logged
- * here because the client receives only fixed text.
+ * here because the client receives only fixed text, or the catalog message of
+ * a public rejection reason. The original error stays the cause so the Host
+ * error formatter can project that reason's complete failure.
  */
 export function handleEngineError(error: unknown): never {
   if (error instanceof TRPCError) {
@@ -48,7 +56,9 @@ export function handleEngineError(error: unknown): never {
     const code = codes[error.code]
     if (code !== undefined) {
       console.warn(`[QilnEngine] ${code}: ${error.message}`)
-      throw new TRPCError({ code, message: messages[code], cause: error })
+      const reason = error instanceof CapsuleChannelError ? error.reason : undefined
+      const message = reason === undefined ? messages[code] : describeCapsuleFailure(reason, new Date()).message
+      throw new TRPCError({ code, message, cause: error })
     }
   }
   console.error('[QilnEngine] Request failed:', error)

@@ -1,5 +1,6 @@
 import type {
   CapsuleActorReference,
+  CapsuleOperationFailureCode,
   CapsuleOperationStatusValue,
   CapsuleOperationStepStatusValue,
   CapsuleOperationTypeValue,
@@ -35,8 +36,7 @@ export interface PersistedCapsuleOperation {
   providerMutationStartedAt: Date | null
   completedAt: Date | null
   failedAt: Date | null
-  failureCode: string | null
-  failureMessage: string | null
+  failureCode: CapsuleOperationFailureCode | null
   failureDetails: Record<string, unknown> | null
   createdAt: Date
   updatedAt: Date
@@ -79,8 +79,19 @@ export interface CapsuleOperationStepInput {
   capsuleId: string
   ownerId: string
   stepKey: string
-  status?: CapsuleOperationStepStatusValue
   metadata?: Record<string, unknown>
+}
+
+/**
+ * Committed step identity and status published as an invalidation hint.
+ * Failure diagnostics are deliberately absent.
+ */
+export interface CapsuleOperationStepTransition {
+  ownerId: string
+  capsuleId: string
+  operationId: string
+  stepKey: string
+  stepStatus: CapsuleOperationStepStatusValue
 }
 
 export interface AbandonedOperationStepFailureInput {

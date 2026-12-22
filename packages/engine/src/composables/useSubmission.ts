@@ -12,7 +12,7 @@ export type Submission = 'create' | 'fork' | 'snapshot' | 'start' | 'stop' | 'de
 
 const CREATION = ''
 
-function createKey(): CapsuleOperationIdempotencyKey | null {
+function createIdempotencyKey(): CapsuleOperationIdempotencyKey | null {
   if (import.meta.env.SSR || typeof globalThis.crypto?.randomUUID !== 'function') {
     return null
   }
@@ -37,18 +37,22 @@ export function useSubmission(settle: () => Promise<void>) {
   const pending = reactive(new Map<string, Submission>())
   const keys = new Map<string, CapsuleOperationIdempotencyKey>()
 
+  /**
+   * Resolves to the receipt, or to `false` so that an open confirmation popover
+   * stays open when nothing was confirmed.
+   */
   async function submit(
     kind: Submission,
     capsuleId: string | undefined,
     send: (idempotencyKey: CapsuleOperationIdempotencyKey) => Promise<CapsuleOperationReceipt>,
-    detail = '',
-  ): Promise<boolean> {
+    intentDetail = '',
+  ): Promise<CapsuleOperationReceipt | false> {
     const target = capsuleId ?? CREATION
     if (pending.has(target)) {
       return false
     }
-    const intent = `${kind}:${target}:${detail}`
-    const idempotencyKey = keys.get(intent) ?? createKey()
+    const intent = `${kind}:${target}:${intentDetail}`
+    const idempotencyKey = keys.get(intent) ?? createIdempotencyKey()
     if (idempotencyKey === null) {
       message.error('Unable to generate an operation key. Use a modern browser in a secure context.')
       return false
@@ -60,7 +64,7 @@ export function useSubmission(settle: () => Promise<void>) {
       keys.delete(intent)
       const notice = receiptNotice(receipt)
       message[notice.type](notice.text)
-      return true
+      return receipt
     } catch (error: unknown) {
       message.error(
         isTRPCClientError(error)

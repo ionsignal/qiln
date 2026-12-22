@@ -10,31 +10,10 @@
       <capsule-destroy
         v-if="detail.capsule.lifecycleStatus !== 'destroyed'"
         :capsule="detail.capsule"
-        :current-operation="detail.currentOperation" />
+        :current-operation="detail.operation" />
     </n-flex>
     <capsule-sync />
-    <n-flex
-      v-if="detail.currentOperation !== null"
-      align="center"
-      :size="12"
-      role="status"
-      aria-live="polite"
-      aria-atomic="true">
-      <n-spin :size="18" />
-      <n-flex vertical :size="5">
-        <strong>
-          {{ operationLabels[detail.currentOperation.type] }} ·
-          {{ operationStates[detail.currentOperation.status].label }}
-        </strong>
-        <n-text depth="3">Runtime and preview state are shown separately.</n-text>
-        <n-text depth="3">
-          Accepted {{ formatTimestamp(detail.currentOperation.acceptedAt) }}
-          <template v-if="detail.currentOperation.executionStartedAt !== null">
-            · Execution started {{ formatTimestamp(detail.currentOperation.executionStartedAt) }}
-          </template>
-        </n-text>
-      </n-flex>
-    </n-flex>
+    <capsule-timeline v-if="tracedOperation !== null" :key="tracedOperation.id" :operation="tracedOperation" />
     <n-card bordered size="small" class="inspection">
       <template #header>
         <n-flex justify="space-between" align="center" :size="12">
@@ -44,7 +23,6 @@
           </n-tag>
         </n-flex>
       </template>
-      <!-- Preserve mounted runtime controls and their pending intent when a section closes. -->
       <n-collapse :default-expanded-names="['runtime', 'applications']" display-directive="show">
         <n-collapse-item name="runtime">
           <template #header="{ collapsed }">
@@ -97,7 +75,7 @@
                 {{ detail.manifest.gpu.configured ? detail.manifest.gpu.deviceCount : 'None' }}
               </n-descriptions-item>
             </n-descriptions>
-            <capsule-controls :capsule="detail.capsule" :current-operation="detail.currentOperation" />
+            <capsule-controls :capsule="detail.capsule" :current-operation="detail.operation" />
             <n-text depth="3">
               Recorded runtime state and pinned configuration do not prove application, GPU, or storage health. GPU
               declarations do not prove allocation, exclusivity, or availability.
@@ -135,7 +113,7 @@
           </template>
           <capsule-snapshots
             :capsule="detail.capsule"
-            :current-operation="detail.currentOperation"
+            :current-operation="detail.operation"
             :snapshots="snapshots" />
         </n-collapse-item>
         <n-collapse-item name="storage">
@@ -205,7 +183,6 @@
     NDescriptionsItem,
     NEmpty,
     NFlex,
-    NSpin,
     NTag,
     NText,
     type DataTableColumns,
@@ -218,6 +195,7 @@
     CapsuleStorageBoundary,
     SshCapsuleAccessSummary,
   } from '@qiln/core/client'
+  import { useTracedOperation } from '../../composables/useOperationDetail'
   import {
     formatTimestamp,
     lifecycleStates,
@@ -235,6 +213,7 @@
   import CapsuleDestroy from './CapsuleDestroy.vue'
   import CapsuleSnapshots from './CapsuleSnapshots.vue'
   import CapsuleSync from './CapsuleSync.vue'
+  import CapsuleTimeline from './CapsuleTimeline.vue'
   import PreviewLink from './PreviewLink.vue'
 
   const props = defineProps<{
@@ -243,12 +222,13 @@
     sshAccess: SshCapsuleAccessSummary | 'uninitialized' | 'unavailable'
   }>()
 
+  const tracedOperation = useTracedOperation(() => props.detail)
   const lifecycle = computed(() => lifecycleStates[props.detail.capsule.lifecycleStatus])
   const runtime = computed(() => runtimeState(props.detail.capsule))
   const applicationsSummary = computed(() => previewSummary(props.detail.previews).label)
   const ssh = computed(() => (typeof props.sshAccess === 'string' ? null : props.sshAccess))
   const outcome = computed(() => {
-    const operation = props.detail.lastOutcome
+    const operation = props.detail.outcome
     return (
       operation && {
         label: operationLabels[operation.type],

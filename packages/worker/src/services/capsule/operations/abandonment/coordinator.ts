@@ -57,7 +57,7 @@ export class CapsuleOperationAbandonmentCoordinator {
         classifiedCount++
         operationEvents.publishChanged(result.operation)
         stateEvents.publishChanged(result.operation.ownerId, result.capsule)
-        await this.markAbandonedStepsFailedBestEffort(operation, result.operation)
+        await this.failAbandonedSteps(operation, result.operation)
       } catch (error: unknown) {
         console.error(
           `${LOGGER_PREFIX} Failed to classify abandoned '${operation.type}' operation '${operation.id}'. Worker startup must fail closed.`,
@@ -75,12 +75,12 @@ export class CapsuleOperationAbandonmentCoordinator {
    * Step accounting is inspection data. Failure to update it must not alter,
    * retry, or obscure the committed operation-specific classification.
    */
-  private async markAbandonedStepsFailedBestEffort(
+  private async failAbandonedSteps(
     discoveredOperation: PersistedCapsuleOperation,
     committedOperation: CapsuleOperationTransitionOutput,
   ): Promise<void> {
     try {
-      await this.dependencies.steps.markNonterminalStepsFailedAfterAbandonedClassification({
+      await this.dependencies.steps.failAbandoned({
         operationId: committedOperation.operationId,
         failureCode: ABANDONED_STEP_FAILURE_CODE,
         failureMessage: ABANDONED_STEP_FAILURE_MESSAGE,

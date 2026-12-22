@@ -182,7 +182,6 @@ export class CapsuleSnapshotStore<
       operation.completedAt === null ||
       operation.failedAt !== null ||
       operation.failureCode !== null ||
-      operation.failureMessage !== null ||
       operation.failureDetails !== null
     ) {
       conflict(snapshot.id, 'Snapshot does not resolve a completed, owned Create Snapshot operation.')

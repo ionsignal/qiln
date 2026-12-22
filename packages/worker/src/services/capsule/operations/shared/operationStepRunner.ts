@@ -36,23 +36,22 @@ export class CapsuleOperationStepRunner<
     input: CapsuleOperationStepRunInput<TStepKey>,
     action: () => Promise<TResult> | TResult,
   ): Promise<TResult> {
-    const stepId = await this.steps.ensureStep({
+    const stepId = await this.steps.begin({
       operationId: input.operationId,
       capsuleId: input.capsuleId,
       ownerId: input.ownerId,
       stepKey: input.stepKey,
       metadata: input.metadata,
     })
-    await this.steps.markStepRunning(stepId, input.metadata)
     let result: TResult
     try {
       result = await action()
     } catch (error: unknown) {
-      await this.markStepFailedBestEffort(stepId, input, error)
+      await this.failBestEffort(stepId, input, error)
       throw error
     }
     try {
-      await this.steps.markStepCompleted(stepId)
+      await this.steps.complete(stepId)
     } catch (error: unknown) {
       throw new IncusError(
         `Capsule operation step '${input.stepKey}' completed but its accounting outcome was not persisted.`,
@@ -69,13 +68,13 @@ export class CapsuleOperationStepRunner<
     return result
   }
 
-  private async markStepFailedBestEffort<TStepKey extends string>(
+  private async failBestEffort<TStepKey extends string>(
     stepId: string,
     input: CapsuleOperationStepRunInput<TStepKey>,
     error: unknown,
   ): Promise<void> {
     try {
-      await this.steps.markStepFailed(stepId, error, {
+      await this.steps.fail(stepId, error, {
         operationId: input.operationId,
         capsuleId: input.capsuleId,
         stepKey: input.stepKey,

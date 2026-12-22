@@ -15,7 +15,7 @@ import {
   type CapsuleTransaction,
 } from '@qiln/core/server'
 import { IncusError } from '../../../../../errors'
-import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../../../failures'
+import { createFailureDetails, operationFailureCode } from '../../../failures'
 import { lockOperation, lockResources } from '../../../locks'
 import { toJsonObject } from '../../../persistence/json'
 import { toOperationOutcome, type CapsuleOperationOutcome } from '../../shared'
@@ -98,11 +98,16 @@ export class CapsuleCreateClassification<
       }
       return await this.classify(tx, locked, {
         operationId,
-        error: new IncusError('Capsule create operation was abandoned by a previous Worker process.', 'API_ERROR', {
-          operationId,
-          providerMutationStartedAt: locked.operation.providerMutationStartedAt,
-          policy: 'no_provider_mutation_after_restart',
-        }),
+        error: new IncusError(
+          'Capsule create operation was abandoned by a previous Worker process.',
+          'API_ERROR',
+          {
+            operationId,
+            providerMutationStartedAt: locked.operation.providerMutationStartedAt,
+            policy: 'no_provider_mutation_after_restart',
+          },
+          'OPERATION_ABANDONED',
+        ),
         phase: CapsuleCreatePhase.CLASSIFY_ABANDONED,
         providerIntentConfirmed: false,
         providerOwnershipUncertain: locked.operation.providerMutationStartedAt !== null,
@@ -307,11 +312,7 @@ export class CapsuleCreateClassification<
       .set({
         status: cleanupRequired ? CapsuleOperationStatus.CLEANUP_REQUIRED : CapsuleOperationStatus.FAILED,
         failedAt: now,
-        failureCode: failureCodeFromUnknown(error),
-        failureMessage: failureMessageFromUnknown(
-          error,
-          cleanupRequired ? 'Capsule creation requires manual cleanup.' : 'Capsule creation failed.',
-        ),
+        failureCode: operationFailureCode(error, cleanupRequired),
         failureDetails:
           details === undefined ? null : toJsonObject(details, 'capsule create failure classification details'),
         updatedAt: now,

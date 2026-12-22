@@ -10,7 +10,7 @@ import {
 } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError, isUniqueConstraintViolation } from '../../../../../errors'
-import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../../../failures'
+import { createFailureDetails, operationFailureCode } from '../../../failures'
 import { lockCapsule, lockOperation } from '../../../locks'
 import { releaseGpus } from '../../../placement'
 import { toJsonObject } from '../../../persistence/json'
@@ -336,7 +336,7 @@ export class DestroyCapsuleOperationRepository<
   public async classifyAbandoned(operationId: string): Promise<CapsuleOperationOutcome | null> {
     return await this.classify(
       operationId,
-      new IncusError('Destroy was abandoned by a previous Worker process.', 'API_ERROR'),
+      new IncusError('Destroy was abandoned by a previous Worker process.', 'API_ERROR', undefined, 'OPERATION_ABANDONED'),
       { phase: 'startup_abandoned_operation_classification', policy: 'never_resume_destroy' },
     )
   }
@@ -389,8 +389,7 @@ export class DestroyCapsuleOperationRepository<
           status: restore ? 'failed' : 'cleanup_required',
           completedAt: null,
           failedAt: now,
-          failureCode: failureCodeFromUnknown(error),
-          failureMessage: failureMessageFromUnknown(error),
+          failureCode: operationFailureCode(error, !restore),
           failureDetails: toJsonObject(details, 'destroy failure'),
           updatedAt: now,
         })

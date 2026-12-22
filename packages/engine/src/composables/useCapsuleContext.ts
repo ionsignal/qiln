@@ -1,13 +1,21 @@
-import { inject, onMounted, onUnmounted, provide, readonly, ref } from 'vue'
+import { computed, inject, onMounted, onUnmounted, provide, readonly, ref } from 'vue'
 import type { InjectionKey, Ref } from 'vue'
 import type { TRPCClient } from '@trpc/client'
-import type { CapsuleInvalidation, CapsuleStreamMessage } from '@qiln/core/client'
+import type {
+  CapsuleInvalidation,
+  CapsuleOperationDetail,
+  CapsuleOperationReceipt,
+  CapsuleStreamMessage,
+} from '@qiln/core/client'
 import { useSubmission, type Submission } from './useSubmission'
 import type { EngineRouter } from '../trpc'
 
-export type CapsuleClient = Pick<TRPCClient<EngineRouter>, 'capsule' | 'snapshot'>
+export type CapsuleClient = Pick<TRPCClient<EngineRouter>, 'capsule' | 'operation' | 'snapshot'>
 export type CapsuleCreateRequest = Omit<Parameters<CapsuleClient['capsule']['create']['mutate']>[0], 'idempotencyKey'>
 export type CapsuleStreamState = 'connecting' | 'live' | 'interrupted' | 'disconnected'
+
+type StepListener = (operationId: string) => void
+type SubmissionResult = Promise<CapsuleOperationReceipt | false>
 
 export interface ProvideCapsulesOptions<TState> {
   client: CapsuleClient
@@ -23,13 +31,16 @@ export interface CapsuleContext {
   refreshing: Readonly<Ref<boolean>>
   refreshError: Readonly<Ref<Error | null>>
   stream: Readonly<Ref<CapsuleStreamState>>
+  stale: Readonly<Ref<boolean>>
   pending: (capsuleId?: string) => Submission | null
-  create: (request: CapsuleCreateRequest) => Promise<boolean>
-  fork: (capsuleId: string, snapshotId: string, name: string) => Promise<boolean>
-  start: (capsuleId: string) => Promise<boolean>
-  stop: (capsuleId: string) => Promise<boolean>
-  snapshot: (capsuleId: string) => Promise<boolean>
-  destroy: (capsuleId: string) => Promise<boolean>
+  create: (request: CapsuleCreateRequest) => SubmissionResult
+  fork: (capsuleId: string, snapshotId: string, name: string) => SubmissionResult
+  start: (capsuleId: string) => SubmissionResult
+  stop: (capsuleId: string) => SubmissionResult
+  snapshot: (capsuleId: string) => SubmissionResult
+  destroy: (capsuleId: string) => SubmissionResult
+  readOperation: (operationId: string) => Promise<CapsuleOperationDetail>
+  onStepChange: (listener: StepListener) => () => void
 }
 
 const CapsuleContextKey: InjectionKey<CapsuleContext> = Symbol('CapsuleContext')
@@ -42,16 +53,18 @@ function toError(error: unknown, fallbackMessage: string): Error {
  * Stream messages are invalidation hints rather than state. Consumers refetch
  * authoritative state on `resync`, which arrives whenever the stream becomes
  * live, and on relevant invalidations. A Host predicate narrows invalidations
- * for detail pages.
+ * for detail pages. Step invalidations reach only the views of that operation.
  *
  * There is no polling: a hint lost without an interruption cannot be detected,
  * so an explicit refresh remains available.
  */
 export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>): CapsuleContext {
-  const { capsule, snapshot } = options.client
+  const { capsule, operation, snapshot } = options.client
   const refreshing = ref(false)
   const refreshError = ref<Error | null>(null)
   const stream = ref<CapsuleStreamState>('connecting')
+  const stale = computed(() => stream.value === 'interrupted' || stream.value === 'disconnected')
+  const stepListeners = new Set<StepListener>()
   const { pending, submit } = useSubmission(refreshSafely)
 
   let disposed = false
@@ -59,7 +72,7 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
   let refreshPending = false
   let refreshTask: Promise<void> | null = null
 
-  function report(error: unknown, fallbackMessage: string): void {
+  function reportError(error: unknown, fallbackMessage: string): void {
     const normalizedError = toError(error, fallbackMessage)
     if (!options.onError) {
       console.error('[provideCapsules] Background capsule synchronization failed.', normalizedError)
@@ -72,7 +85,7 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
     }
   }
 
-  function isCurrent(scope: unknown): boolean {
+  function isCurrentScope(scope: unknown): boolean {
     return !disposed && options.scope?.() === scope
   }
 
@@ -87,10 +100,10 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
       return Promise.resolve()
     }
     if (stream.value === 'disconnected') {
-      connect()
+      openStream()
     }
     refreshPending = true
-    refreshTask ??= drain()
+    refreshTask ??= drainRefreshes()
     return refreshTask
   }
 
@@ -99,7 +112,7 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
    * a request can never join a task that has already finished reading. Results
    * and failures from an obsolete navigation scope are discarded.
    */
-  async function drain(): Promise<void> {
+  async function drainRefreshes(): Promise<void> {
     refreshing.value = true
     try {
       while (refreshPending && !disposed) {
@@ -107,12 +120,12 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
         const scope = options.scope?.()
         try {
           const state = await options.read()
-          if (isCurrent(scope)) {
+          if (isCurrentScope(scope)) {
             options.apply(state)
             refreshError.value = null
           }
         } catch (error: unknown) {
-          if (!isCurrent(scope)) {
+          if (!isCurrentScope(scope)) {
             continue
           }
           const failure = toError(error, 'Failed to refresh capsule state.')
@@ -132,7 +145,7 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
     try {
       await refresh()
     } catch (error: unknown) {
-      report(error, 'Failed to refresh capsule state.')
+      reportError(error, 'Failed to refresh capsule state.')
     }
   }
 
@@ -140,12 +153,12 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
     try {
       return options.isEventRelevant?.(event) ?? true
     } catch (error: unknown) {
-      report(error, 'Failed to determine capsule event relevance.')
+      reportError(error, 'Failed to determine capsule event relevance.')
       return false
     }
   }
 
-  function receive(message: CapsuleStreamMessage): void {
+  function handleStreamMessage(message: CapsuleStreamMessage): void {
     switch (message.type) {
       case 'resync':
         stream.value = 'live'
@@ -158,14 +171,24 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
         if (isRelevant(message)) {
           void refreshSafely()
         }
+        return
+      case 'invalidate_step':
+        stepListeners.forEach(listener => listener(message.operationId))
     }
   }
 
-  function connect(): void {
+  function onStepChange(listener: StepListener): () => void {
+    stepListeners.add(listener)
+    return () => {
+      stepListeners.delete(listener)
+    }
+  }
+
+  function openStream(): void {
     subscription?.unsubscribe()
     stream.value = 'connecting'
     subscription = capsule.events.subscribe(undefined, {
-      onData: receive,
+      onData: handleStreamMessage,
       onConnectionStateChange: ({ state }) => {
         if (state === 'connecting' && stream.value === 'live') {
           stream.value = 'interrupted'
@@ -173,7 +196,7 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
       },
       onError: error => {
         stream.value = 'disconnected'
-        report(error, 'Capsule event stream failed.')
+        reportError(error, 'Capsule event stream failed.')
       },
       onComplete: () => {
         stream.value = 'disconnected'
@@ -181,7 +204,7 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
     })
   }
 
-  onMounted(connect)
+  onMounted(openStream)
 
   onUnmounted(() => {
     disposed = true
@@ -195,9 +218,9 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
     refreshing: readonly(refreshing),
     refreshError: readonly(refreshError),
     stream: readonly(stream),
+    stale,
     pending,
-    create: request =>
-      submit('create', undefined, idempotencyKey => capsule.create.mutate({ ...request, idempotencyKey }), JSON.stringify(request)),
+    create: request => submit('create', undefined, idempotencyKey => capsule.create.mutate({ ...request, idempotencyKey }), JSON.stringify(request)),
     fork: (capsuleId, snapshotId, name) =>
       submit(
         'fork',
@@ -207,10 +230,10 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
       ),
     start: capsuleId => submit('start', capsuleId, idempotencyKey => capsule.start.mutate({ capsuleId, idempotencyKey })),
     stop: capsuleId => submit('stop', capsuleId, idempotencyKey => capsule.stop.mutate({ capsuleId, idempotencyKey })),
-    snapshot: capsuleId =>
-      submit('snapshot', capsuleId, idempotencyKey => snapshot.create.mutate({ capsuleId, idempotencyKey })),
-    destroy: capsuleId =>
-      submit('destroy', capsuleId, idempotencyKey => capsule.destroy.mutate({ capsuleId, idempotencyKey, force: false })),
+    snapshot: capsuleId => submit('snapshot', capsuleId, idempotencyKey => snapshot.create.mutate({ capsuleId, idempotencyKey })),
+    destroy: capsuleId => submit('destroy', capsuleId, idempotencyKey => capsule.destroy.mutate({ capsuleId, idempotencyKey, force: false })),
+    readOperation: operationId => operation.detail.query({ operationId }),
+    onStepChange,
   }
 
   provide(CapsuleContextKey, context)

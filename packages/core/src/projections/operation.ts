@@ -1,15 +1,13 @@
 import { GlobalError, GlobalErrorCode } from '../errors'
 import { inspectOperationLedger } from '../ledger'
 import {
-  CapsuleOperationStatus,
   CapsuleOperationSummarySchema,
   isNonterminalOperationStatus,
-  type CapsuleOperationFailure,
   type CapsuleOperationSummary,
 } from '../schemas/capsule/operations'
+import { toIsoTimestamp, toNullableIsoTimestamp } from '../utils/time'
+import { toCapsuleFailure } from './failure'
 import type { CapsuleTables } from '../db/capsule/schema'
-
-const SAFE_FAILURE_CODE = /^[A-Z][A-Z0-9_:-]{0,127}$/
 
 export type CapsuleOperationRow = Pick<
   CapsuleTables['capsuleOperations']['$inferSelect'],
@@ -25,64 +23,23 @@ export type CapsuleOperationRow = Pick<
   | 'completedAt'
   | 'failedAt'
   | 'failureCode'
-  | 'failureMessage'
 >
-
-function integrityError(message: string, operationId: string): GlobalError {
-  return new GlobalError(message, GlobalErrorCode.INTERNAL_ERROR, { operationId })
-}
-
-export function toIsoTimestamp(value: Date, field: string): string {
-  if (Number.isNaN(value.getTime())) {
-    throw new GlobalError(`Durable state contains an invalid '${field}' timestamp.`, GlobalErrorCode.INTERNAL_ERROR)
-  }
-  return value.toISOString()
-}
-
-export function toNullableIsoTimestamp(value: Date | null, field: string): string | null {
-  return value === null ? null : toIsoTimestamp(value, field)
-}
-
-/**
- * Raw provider messages are never exposed because they may contain provider
- * diagnostics, host details, or paths. The persisted code survives only when it
- * fits the narrow client-safe vocabulary.
- */
-function toFailure(operation: CapsuleOperationRow): CapsuleOperationFailure | null {
-  const { failedAt, failureCode, failureMessage } = operation
-  if (failedAt === null && failureCode === null && failureMessage === null) {
-    return null
-  }
-  if (failedAt === null || failureCode === null || failureMessage === null) {
-    throw integrityError('Durable capsule operation contains incomplete failure state.', operation.id)
-  }
-  const cleanup = operation.status === CapsuleOperationStatus.CLEANUP_REQUIRED
-  const code = failureCode.trim()
-  return {
-    code: SAFE_FAILURE_CODE.test(code)
-      ? code
-      : cleanup
-        ? 'CAPSULE_OPERATION_CLEANUP_REQUIRED'
-        : 'CAPSULE_OPERATION_FAILED',
-    message: cleanup
-      ? 'This capsule operation requires manual cleanup and inspection.'
-      : 'The capsule operation failed.',
-    occurredAt: toIsoTimestamp(failedAt, 'failedAt'),
-  }
-}
-
-function assertConsistent(operation: CapsuleOperationRow): void {
-  if (isNonterminalOperationStatus(operation.status) && inspectOperationLedger(operation).length > 0) {
-    throw integrityError('Nonterminal capsule operation contains contradictory execution evidence.', operation.id)
-  }
-}
 
 /**
  * Projects durable operation evidence into the client-safe summary. Callers own
  * authorization and the consistency of the surrounding read.
+ *
+ * The persisted failure code is already a public catalog code. Technical codes
+ * and provider diagnostics remain in server-only failure details.
  */
 export function toOperationSummary(operation: CapsuleOperationRow): CapsuleOperationSummary {
-  assertConsistent(operation)
+  if (isNonterminalOperationStatus(operation.status) && inspectOperationLedger(operation).length > 0) {
+    throw new GlobalError(
+      'Nonterminal capsule operation contains contradictory execution evidence.',
+      GlobalErrorCode.INTERNAL_ERROR,
+      { operationId: operation.id },
+    )
+  }
   return CapsuleOperationSummarySchema.parse({
     id: operation.id,
     capsuleId: operation.capsuleId,
@@ -97,6 +54,6 @@ export function toOperationSummary(operation: CapsuleOperationRow): CapsuleOpera
     providerMutationStartedAt: toNullableIsoTimestamp(operation.providerMutationStartedAt, 'providerMutationStartedAt'),
     completedAt: toNullableIsoTimestamp(operation.completedAt, 'completedAt'),
     failedAt: toNullableIsoTimestamp(operation.failedAt, 'failedAt'),
-    failure: toFailure(operation),
+    failure: toCapsuleFailure(operation.failureCode, operation.failedAt),
   })
 }

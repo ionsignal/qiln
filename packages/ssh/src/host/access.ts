@@ -252,7 +252,6 @@ export class SshAccessService {
       operation.completedAt !== null ||
       operation.failedAt !== null ||
       operation.failureCode !== null ||
-      operation.failureMessage !== null ||
       operation.failureDetails !== null ||
       capsule.lifecycleStatus !== 'destroying' ||
       capsule.destroyedAt !== null

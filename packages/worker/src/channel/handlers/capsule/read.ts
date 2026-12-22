@@ -17,4 +17,14 @@ export function registerCapsuleReadHandlers({ channel, capsule }: ChannelHandler
     async input => await capsule.read.detail(input.target.id, input.capsuleId),
     commandOptions,
   )
+  channel.handle(
+    CapsuleReadCommandName.CAPSULE_OPERATIONS_LIST,
+    async ({ target, ...page }) => await capsule.history.list(target.id, page),
+    commandOptions,
+  )
+  channel.handle(
+    CapsuleReadCommandName.CAPSULE_OPERATION_DETAIL,
+    async input => await capsule.history.detail(input.target.id, input.operationId),
+    commandOptions,
+  )
 }

@@ -1,6 +1,9 @@
-import { CapsuleNameSchema } from '@qiln/core/client'
+import { CapsuleNameSchema, isNonterminalOperationStatus } from '@qiln/core/client'
+import { mdiCheckCircle, mdiCircleOutline, mdiCloseCircle, mdiMinusCircle, mdiProgressClock } from '@mdi/js'
 import type {
+  CapsuleOperationDetail,
   CapsuleOperationReceipt,
+  CapsuleOperationStepSummary,
   CapsuleOperationSummary,
   CapsulePreview,
   CapsuleRuntimeStatus,
@@ -71,6 +74,64 @@ export const operationLabels = {
   stop: 'Stop capsule',
 } satisfies Record<CapsuleOperationSummary['type'], string>
 
+const operationVerbs = {
+  create: { name: 'Create', active: 'Creating', done: 'Created' },
+  destroy: { name: 'Destroy', active: 'Destroying', done: 'Destroyed' },
+  snapshot_create: { name: 'Snapshot', active: 'Creating snapshot', done: 'Snapshot created' },
+  start: { name: 'Start', active: 'Starting', done: 'Started' },
+  stop: { name: 'Stop', active: 'Stopping', done: 'Stopped' },
+} satisfies Record<CapsuleOperationSummary['type'], { name: string; active: string; done: string }>
+
+const stepStates = {
+  pending: { label: 'Pending', tone: 'default', icon: mdiCircleOutline },
+  running: { label: 'Running', tone: 'info', icon: mdiProgressClock },
+  completed: { label: 'Completed', tone: 'success', icon: mdiCheckCircle },
+  failed: { label: 'Failed', tone: 'error', icon: mdiCloseCircle },
+  interrupted: { label: 'Interrupted', tone: 'warning', icon: mdiMinusCircle },
+} satisfies Record<CapsuleOperationStepSummary['status'] | 'interrupted', StatePresentation & { icon: string }>
+
+/**
+ * Worker step keys stay internal. An unmapped key is shown as recorded.
+ */
+const stepLabels: Partial<Record<string, string>> = {
+  initialize_ssh_access_fence: 'Initializing SSH access',
+  record_resource_inventory: 'Planning resources',
+  resolve_seed: 'Preparing shared environment',
+  verify_sources: 'Verifying sources',
+  ensure_namespace: 'Preparing workspace',
+  create_installation_volume: 'Creating installation storage',
+  create_installation_instance: 'Creating installation environment',
+  install_recipe: 'Installing application',
+  publish_seed: 'Publishing shared environment',
+  record_bind_mounts: 'Attaching host directories',
+  create_volumes: 'Creating storage',
+  create_instance: 'Creating runtime',
+  configure_instance: 'Configuring runtime',
+  write_provisioning_files: 'Writing configuration',
+  complete_create: 'Finishing',
+  start_runtime: 'Starting runtime',
+  resume_previews: 'Restoring previews',
+  revoke_ssh: 'Blocking SSH access',
+  withdraw_previews: 'Withdrawing previews',
+  stop_runtime: 'Stopping runtime',
+  plan_destroy: 'Planning deletion',
+  revoke_ssh_access: 'Blocking SSH access',
+  withdraw_routes: 'Withdrawing previews',
+  delete_instance: 'Deleting runtime',
+  delete_managed_storage: 'Deleting storage',
+  verify_terminal_resource_outcomes: 'Verifying deletion',
+  revoke_snapshot_ssh_access: 'Blocking SSH access',
+  verify_snapshot_source: 'Checking runtime is offline',
+  create_volume_snapshots: 'Creating snapshots',
+  commit_snapshot: 'Saving snapshot',
+}
+
+const stepDescriptions: Partial<Record<string, string>> = {
+  install_recipe: 'Preparing the application and its dependencies.',
+}
+
+const hiddenSteps: ReadonlySet<string> = new Set(['enable_ssh'])
+
 export const sshAccessStates = {
   enabled: { label: 'Available', tone: 'success' },
   blocked: { label: 'Blocked', tone: 'warning' },
@@ -101,19 +162,33 @@ export function runtimeState({ runtimeStatus }: CapsuleState): StatePresentation
   return runtimeStatus === null ? notRunning : runtimeStates[runtimeStatus]
 }
 
-/**
- * Routine active lifecycle state adds no attention signal to the overview.
- */
-export function lifecycleException({ lifecycleStatus }: CapsuleState): StatePresentation | null {
-  return lifecycleStatus === 'active' ? null : lifecycleStates[lifecycleStatus]
+export function operationHeadline({ type, status }: CapsuleOperationSummary): StatePresentation {
+  const { name, active, done } = operationVerbs[type]
+  if (isNonterminalOperationStatus(status)) {
+    return { label: active, tone: 'info' }
+  }
+  if (status === 'completed') {
+    return { label: done, tone: 'success' }
+  }
+  return { label: `${name} ${operationStates[status].label.toLowerCase()}`, tone: 'error' }
 }
 
 /**
- * The current operation, or else the last terminal outcome.
+ * The current operation, then a lifecycle exception, then runtime state. A
+ * failed last operation is appended so the runtime state does not hide it.
  */
-export function activity({ currentOperation, lastOutcome }: CapsuleSummary) {
-  const operation = currentOperation ?? lastOutcome
-  return operation === null ? null : { label: operationLabels[operation.type], state: operationStates[operation.status] }
+export function capsuleHeadline({ capsule, operation, outcome }: CapsuleSummary): StatePresentation {
+  if (operation !== null) {
+    return operationHeadline(operation)
+  }
+  if (capsule.lifecycleStatus !== 'active') {
+    return lifecycleStates[capsule.lifecycleStatus]
+  }
+  const state = runtimeState(capsule)
+  if (!outcome?.failure) {
+    return state
+  }
+  return { label: `${state.label} · ${operationVerbs[outcome.type].name} failed`, tone: 'warning' }
 }
 
 /**
@@ -131,6 +206,39 @@ export function capsuleNameError(value: string): string | null {
  */
 export function formatTimestamp(value: string): string {
   return `${new Date(value).toISOString().slice(0, 19).replace('T', ' ')} UTC`
+}
+
+export function formatElapsed(milliseconds: number): string {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000))
+  return [Math.floor(seconds / 60), seconds % 60].map(part => String(part).padStart(2, '0')).join(':')
+}
+
+function formatDuration(milliseconds: number): string {
+  return milliseconds < 60_000 ? `${(Math.max(0, milliseconds) / 1000).toFixed(1)}s` : formatElapsed(milliseconds)
+}
+
+/**
+ * Recorded steps in execution order. The operation status wins, so a step still
+ * running under a finished operation is shown as interrupted.
+ */
+export function timelineSteps({ status, steps }: CapsuleOperationDetail, serverNow: number | null) {
+  const finished = !isNonterminalOperationStatus(status)
+  return steps
+    .filter(step => !hiddenSteps.has(step.key))
+    .map(step => {
+      const stepStatus = step.status === 'running' && finished ? 'interrupted' : step.status
+      const running = stepStatus === 'running'
+      const endedAt = step.completedAt ?? step.failedAt
+      const end = endedAt !== null ? Date.parse(endedAt) : running ? serverNow : null
+      return {
+        key: step.key,
+        label: stepLabels[step.key] ?? step.key,
+        description: running ? stepDescriptions[step.key] : undefined,
+        state: stepStates[stepStatus],
+        running,
+        duration: step.startedAt === null || end === null ? '' : formatDuration(end - Date.parse(step.startedAt)),
+      }
+    })
 }
 
 /**

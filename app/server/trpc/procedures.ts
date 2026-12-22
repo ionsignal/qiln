@@ -1,16 +1,24 @@
 import superjson from 'superjson'
 import { initTRPC, TRPCError } from '@trpc/server'
+import { CapsuleChannelError, describeCapsuleFailure } from '@qiln/core/server'
 import type { Context } from '@server/trpc/context'
 
 const t = initTRPC.context<Context>().create({
   transformer: superjson,
-  errorFormatter({ shape }) {
+  errorFormatter({ shape, error }) {
+    const { cause } = error
     return {
       ...shape,
       data: {
         ...shape.data,
         // In production, we strip the stack trace to prevent information leakage.
         stack: process.env.NODE_ENV === 'production' ? undefined : shape.data.stack,
+        // A rejection carrying a public catalog reason exposes its complete
+        // client-safe failure, including guidance.
+        failure:
+          cause instanceof CapsuleChannelError && cause.reason !== undefined
+            ? describeCapsuleFailure(cause.reason, new Date())
+            : null,
       },
     }
   },

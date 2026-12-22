@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { CapsuleBlueprintReferenceSchema } from '../blueprint/catalog'
 import { CapsuleBlueprintAbsolutePathSchema, CapsuleBlueprintIdentifierSchema } from '../blueprint/provision'
+import { CapsuleFailureSchema } from './failure'
 import { CapsuleOperationStatus, CapsuleOperationSummarySchema } from './operations'
 import { CapsulePreviewStatusSchema, CapsulePreviewTimestampSchema } from './preview'
 import { CapsuleRootfsImageFingerprintSchema } from './rootfs'
@@ -139,7 +140,8 @@ export const CapsulePreviewUrlSchema = z.string().refine(isPublicPreviewUrl, {
  * rather than replaced with an invented transition.
  *
  * Non-active previews may retain a historical verification timestamp, but never
- * expose an openable URL.
+ * expose an openable URL. Degraded and cleanup-required previews carry their
+ * catalog failure.
  */
 export const CapsulePreviewSchema = z
   .object({
@@ -148,6 +150,7 @@ export const CapsulePreviewSchema = z
     status: CapsulePreviewStatusSchema,
     verifiedAt: CapsulePreviewTimestampSchema.nullable(),
     previewUrl: CapsulePreviewUrlSchema.nullable(),
+    failure: CapsuleFailureSchema.nullable(),
   })
   .strict()
   .superRefine((preview, context) => {
@@ -173,17 +176,21 @@ export const CapsulePreviewSchema = z
 /**
  * One owned capsule in the unpaginated demo index.
  *
- * Destroyed capsules remain visible. Lifecycle, runtime, preview, current
- * operation, and last terminal outcome remain separate rather than implying a
- * combined status. An empty preview array means no preview records exist, not
- * that verification failed.
+ * Destroyed capsules remain visible. Lifecycle, runtime, preview, `operation`
+ * (the nonterminal fence holder), and `outcome` (the last terminal operation)
+ * remain separate rather than implying a combined status. An empty preview
+ * array means no preview records exist, not that verification failed.
+ *
+ * `runtimeFailure` is present only while the runtime is in error. It lives here
+ * rather than on capsule state because that state also forms the event payload.
  */
 export const CapsuleSummarySchema = z
   .object({
     capsule: CapsuleStateSchema,
+    runtimeFailure: CapsuleFailureSchema.nullable(),
     previews: z.array(CapsulePreviewSchema),
-    currentOperation: CapsuleCurrentOperationSchema.nullable(),
-    lastOutcome: CapsuleTerminalOperationSchema.nullable(),
+    operation: CapsuleCurrentOperationSchema.nullable(),
+    outcome: CapsuleTerminalOperationSchema.nullable(),
   })
   .strict()
 

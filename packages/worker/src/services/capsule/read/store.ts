@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, notInArray } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lt, notInArray, or, type SQL } from 'drizzle-orm'
 import {
   CapsuleOperationNonterminalStatusValues as nonterminalStatuses,
   type CapsulePersistence,
@@ -7,7 +7,7 @@ import {
 } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError } from '../../../errors'
-import type { CapsuleReadScope, CapsuleRow, OperationRow, PreviewRow } from './types'
+import type { CapsuleReadScope, CapsuleRow, OperationPageRequest, OperationRow, PreviewRow, StepRow } from './types'
 
 /**
  * Dashboard reads share one statement snapshot across their batched queries
@@ -62,6 +62,75 @@ export class CapsuleReadStore<
     return this.scope(capsule, current, outcome, await this.previews(tx, [capsule.id]))
   }
 
+  /**
+   * One page of an owned capsule's ledger, newest first. The cursor must be an
+   * operation of the same capsule; one extra row proves an older page exists.
+   */
+  public async history(
+    tx: CapsuleTransaction<TDatabase>,
+    ownerId: string,
+    { capsuleId, limit, cursor }: OperationPageRequest,
+  ): Promise<{ operations: OperationRow[]; nextCursor: string | null }> {
+    const { capsules, capsuleOperations: operations } = this.persistence.tables
+    const [capsule] = await tx
+      .select({ id: capsules.id })
+      .from(capsules)
+      .where(and(eq(capsules.id, capsuleId), eq(capsules.ownerId, ownerId)))
+      .limit(1)
+    if (!capsule) {
+      throw new IncusError('Capsule not found or access denied.', 'NOT_FOUND', { capsuleId })
+    }
+    let older: SQL | undefined
+    if (cursor !== undefined) {
+      const [anchor] = await tx
+        .select({ id: operations.id, acceptedAt: operations.acceptedAt })
+        .from(operations)
+        .where(and(eq(operations.id, cursor), eq(operations.capsuleId, capsuleId)))
+        .limit(1)
+      if (!anchor) {
+        throw new IncusError('Operation cursor not found or access denied.', 'NOT_FOUND', { cursor })
+      }
+      older = or(
+        lt(operations.acceptedAt, anchor.acceptedAt),
+        and(eq(operations.acceptedAt, anchor.acceptedAt), lt(operations.id, anchor.id)),
+      )
+    }
+    const rows = await tx
+      .select()
+      .from(operations)
+      .where(and(eq(operations.capsuleId, capsuleId), eq(operations.ownerId, ownerId), older))
+      .orderBy(desc(operations.acceptedAt), desc(operations.id))
+      .limit(limit + 1)
+    return {
+      operations: rows.slice(0, limit),
+      nextCursor: rows.length > limit ? rows[limit - 1].id : null,
+    }
+  }
+
+  public async operation(
+    tx: CapsuleTransaction<TDatabase>,
+    ownerId: string,
+    operationId: string,
+  ): Promise<{ operation: OperationRow; steps: StepRow[] }> {
+    const { capsuleOperations: operations, capsuleOperationSteps: steps } = this.persistence.tables
+    const [operation] = await tx
+      .select()
+      .from(operations)
+      .where(and(eq(operations.id, operationId), eq(operations.ownerId, ownerId)))
+      .limit(1)
+    if (!operation) {
+      throw new IncusError('Operation not found or access denied.', 'NOT_FOUND', { operationId })
+    }
+    return {
+      operation,
+      steps: await tx
+        .select()
+        .from(steps)
+        .where(eq(steps.operationId, operation.id))
+        .orderBy(asc(steps.createdAt), asc(steps.id)),
+    }
+  }
+
   private async current(tx: CapsuleTransaction<TDatabase>, capsuleIds: string[]): Promise<OperationRow[]> {
     const operations = this.persistence.tables.capsuleOperations
     return await tx
@@ -112,9 +181,9 @@ export class CapsuleReadStore<
     }
     return {
       capsule,
+      operation,
       outcome,
       previews,
-      current: operation,
     }
   }
 }

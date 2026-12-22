@@ -9,7 +9,7 @@
     <n-text depth="3">Runtime, previews, and current activity. Expand a capsule for quick controls.</n-text>
     <capsule-sync />
     <n-space align="center" justify="end" :size="10" :wrap-item="false">
-      <checkbox v-model:checked="showHistory" size="small">Show destroyed and failed</checkbox>
+      <checkbox v-model:checked="hideHistory" size="small">Hide destroyed and failed</checkbox>
       <n-input
         v-model:value="search"
         clearable
@@ -38,8 +38,15 @@
     <n-text v-if="visible.length !== capsules.length" depth="3" role="status" aria-live="polite">
       Showing {{ visible.length }} of {{ capsules.length }} capsules
     </n-text>
-    <capsule-table :capsules="visible" :detail-href="capsuleHref" :empty-description="emptyDescription" />
-    <capsule-create-drawer v-model:show="showDrawer" :blueprints="blueprints" />
+    <capsule-table
+      v-model:expanded-id="expandedCapsuleId"
+      :capsules="visible"
+      :detail-href="capsuleHref"
+      :empty-description="emptyDescription" />
+    <capsule-create-drawer
+      v-model:show="showDrawer"
+      :blueprints="blueprints"
+      @created="expandedCapsuleId = $event" />
   </n-flex>
 </template>
 
@@ -62,15 +69,19 @@
   const pageContext = usePageContext()
   const trpc = useTRPC(pageContext.value)
   const capsules = ref<CapsuleListOutput>(data.value.capsules)
+  const newestRunning = data.value.capsules
+    .flatMap(({ operation }) => operation ?? [])
+    .sort((left, right) => right.acceptedAt.localeCompare(left.acceptedAt))[0]
+  const expandedCapsuleId = ref(newestRunning?.capsuleId ?? null)
   const search = ref('')
-  const showHistory = ref(false)
+  const hideHistory = ref(false)
   const showDrawer = ref(false)
   const blueprints = computed(() => data.value.manifest?.blueprints ?? [])
   const visible = computed(() => {
     const query = search.value.trim().toLowerCase()
     return capsules.value.filter(
       ({ capsule }) =>
-        (showHistory.value || !HISTORY.has(capsule.lifecycleStatus)) &&
+        (!hideHistory.value || !HISTORY.has(capsule.lifecycleStatus)) &&
         (capsule.name.toLowerCase().includes(query) || capsule.capsuleId.includes(query)),
     )
   })

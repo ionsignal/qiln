@@ -16,12 +16,12 @@
             placeholder="Select a capsule blueprint"
             :disabled="submitting" />
         </n-form-item>
-        <n-flex v-if="blueprint !== null" vertical :size="4" class="requirements">
-          <n-text depth="3">{{ blueprint.description }}</n-text>
+        <n-flex v-if="selectedBlueprint !== null" vertical :size="4" class="requirements">
+          <n-text depth="3">{{ selectedBlueprint.description }}</n-text>
           <n-text depth="3">{{ gpuRequirement }}</n-text>
-          <n-text v-if="blueprint.recipe !== null" depth="3">
-            Uses recipe {{ blueprint.recipe.name }} (revision {{ blueprint.recipe.revision }}). The first capsule
-            installs it; later capsules clone the shared installation.
+          <n-text v-if="selectedBlueprint.recipe !== null" depth="3">
+            Uses recipe {{ selectedBlueprint.recipe.name }} (revision {{ selectedBlueprint.recipe.revision }}). The first
+            capsule installs it; later capsules clone the shared installation.
           </n-text>
         </n-flex>
         <n-form-item label="CPU Limit" path="cpu">
@@ -68,6 +68,7 @@
 
   const emit = defineEmits<{
     (event: 'update:show', value: boolean): void
+    (event: 'created', capsuleId: string): void
   }>()
 
   const context = useCapsuleContext()
@@ -76,11 +77,15 @@
   const blueprintOptions = computed(() =>
     props.blueprints.map(blueprint => ({ label: blueprint.displayName, value: blueprint.name })),
   )
-  const blueprint = computed(() => props.blueprints.find(item => item.name === form.value.blueprintName) ?? null)
+  const selectedBlueprint = computed(
+    () => props.blueprints.find(item => item.name === form.value.blueprintName) ?? null,
+  )
   const nameError = computed(() => capsuleNameError(form.value.name))
-  const valid = computed(() => form.value.name.trim() !== '' && nameError.value === null && blueprint.value !== null)
+  const valid = computed(
+    () => form.value.name.trim() !== '' && nameError.value === null && selectedBlueprint.value !== null,
+  )
   const gpuRequirement = computed(() => {
-    const count = blueprint.value?.gpuCount ?? 0
+    const count = selectedBlueprint.value?.gpuCount ?? 0
     return count === 0 ? 'No GPU required.' : `Requires ${count} GPU${count === 1 ? '' : 's'} while running.`
   })
 
@@ -109,19 +114,20 @@
   }
 
   async function create(): Promise<void> {
-    const selected = blueprint.value
-    if (!valid.value || selected === null) {
+    const blueprint = selectedBlueprint.value
+    if (!valid.value || blueprint === null) {
       return
     }
-    const created = await context.create({
+    const receipt = await context.create({
       name: form.value.name.trim(),
-      blueprintName: selected.name,
-      blueprintDigest: selected.digest,
+      blueprintName: blueprint.name,
+      blueprintDigest: blueprint.digest,
       cpu: String(form.value.cpu),
       memory: `${form.value.memory}GB`,
     })
-    if (created) {
+    if (receipt) {
       emit('update:show', false)
+      emit('created', receipt.capsuleId)
     }
   }
 </script>

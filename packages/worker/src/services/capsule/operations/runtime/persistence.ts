@@ -13,7 +13,7 @@ import {
 } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError, isUniqueConstraintViolation } from '../../../../errors'
-import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../../failures'
+import { createFailureDetails, operationFailureCode } from '../../failures'
 import { lockCapsule, lockOperation } from '../../locks'
 import { assignedGpus, releaseGpus, reserveGpus } from '../../placement'
 import { toJsonObject } from '../../persistence/json'
@@ -343,11 +343,16 @@ export class RuntimeRepository<
         scope,
         {
           operationId,
-          error: new IncusError('Runtime operation was abandoned by a previous Worker process.', 'API_ERROR', {
-            operationId,
-            operationType: this.type,
-            policy: 'never_resume_runtime_operation_after_worker_restart',
-          }),
+          error: new IncusError(
+            'Runtime operation was abandoned by a previous Worker process.',
+            'API_ERROR',
+            {
+              operationId,
+              operationType: this.type,
+              policy: 'never_resume_runtime_operation_after_worker_restart',
+            },
+            'OPERATION_ABANDONED',
+          ),
           phase: 'startup_abandoned_operation_classification',
           disposition: 'pre_provider',
         },
@@ -384,13 +389,7 @@ export class RuntimeRepository<
       .set({
         status: decision.cleanupRequired ? CapsuleOperationStatus.CLEANUP_REQUIRED : CapsuleOperationStatus.FAILED,
         failedAt: now,
-        failureCode: failureCodeFromUnknown(input.error),
-        failureMessage: failureMessageFromUnknown(
-          input.error,
-          decision.cleanupRequired
-            ? 'Runtime operation requires manual cleanup and inspection.'
-            : 'Runtime operation failed.',
-        ),
+        failureCode: operationFailureCode(input.error, decision.cleanupRequired),
         failureDetails: details === undefined ? null : toJsonObject(details, 'runtime failure details'),
         updatedAt: now,
       })
