@@ -59,10 +59,15 @@ export class CapsuleResourceDriver {
   public async verifySource(pin: CapsuleVolumeSourcePin): Promise<void> {
     const current = await this.pinSnapshot(pin)
     if (current.createdAt !== pin.createdAt) {
-      throw new IncusError('Volume source snapshot no longer matches its pinned identity.', 'CONFLICT', {
-        pinnedCreatedAt: pin.createdAt,
-        currentCreatedAt: current.createdAt,
-      })
+      throw new IncusError(
+        'Volume source snapshot no longer matches its pinned identity.',
+        'CONFLICT',
+        {
+          pinnedCreatedAt: pin.createdAt,
+          currentCreatedAt: current.createdAt,
+        },
+        'SOURCE_CHANGED',
+      )
     }
   }
 

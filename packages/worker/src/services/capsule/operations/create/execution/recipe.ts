@@ -1,6 +1,6 @@
 import { IncusError } from '../../../../../errors'
 import { isObservedTerminalProviderFailure } from '../../../../../incus/client/transport/response'
-import type { SeedInstallationPolicy, SeedRecipeFiles } from '@qiln/core/server'
+import type { CapsuleOperationFailureCode, SeedInstallationPolicy, SeedRecipeFiles } from '@qiln/core/server'
 import type { IncusClient, IncusExecResult } from '../../../../../incus/client'
 import type { SeedInstallation } from '../../../../seed'
 import type { CapsuleCreateInstanceResource } from '../resource/types'
@@ -26,14 +26,19 @@ const SHUTDOWN_TIMEOUT_SECONDS = 90
 const READY_EXIT_CODES = [0, 2] as const
 
 class GuestExitError extends IncusError {
-  constructor(step: string, result: IncusExecResult) {
-    super(`Capsule ${step} failed with exit code ${result.exitCode}.`, 'API_ERROR', {
-      step,
-      operationId: result.operationId,
-      exitCode: result.exitCode,
-      terminalProviderStateObserved: true,
-      uncertainProviderOutcome: false,
-    })
+  constructor(step: string, result: IncusExecResult, reason?: CapsuleOperationFailureCode) {
+    super(
+      `Capsule ${step} failed with exit code ${result.exitCode}.`,
+      'API_ERROR',
+      {
+        step,
+        operationId: result.operationId,
+        exitCode: result.exitCode,
+        terminalProviderStateObserved: true,
+        uncertainProviderOutcome: false,
+      },
+      reason,
+    )
   }
 }
 
@@ -191,6 +196,7 @@ export class CapsuleCreateRecipeInstaller {
           QILN_UV_SHA256: manifest.uv.sha256,
         },
         timeoutMs: manifest.timeout_seconds * 1000,
+        reason: 'RECIPE_INSTALLATION_FAILED',
       })
       return { result }
     } catch (error: unknown) {
@@ -216,6 +222,7 @@ export class CapsuleCreateRecipeInstaller {
   /**
    * Incus merges instance environment variables with exec's environment.
    * Explicitly clear that inherited environment before running reviewed code.
+   * A rejected exit carries `reason` when the step has a public outcome.
    */
   private async exec(
     project: ProjectClients,
@@ -227,6 +234,7 @@ export class CapsuleCreateRecipeInstaller {
       environment?: Record<string, string>
       timeoutMs: number
       accepted?: readonly number[]
+      reason?: CapsuleOperationFailureCode
     },
   ): Promise<IncusExecResult> {
     const environment = {
@@ -249,7 +257,7 @@ export class CapsuleCreateRecipeInstaller {
       timeoutMs: options.timeoutMs,
     })
     if (!(options.accepted ?? [0]).includes(result.exitCode)) {
-      throw new GuestExitError(step, result)
+      throw new GuestExitError(step, result, options.reason)
     }
     return result
   }

@@ -4,16 +4,17 @@ import {
   digestCapsuleRouteConfiguration,
   verifyCapsuleRouteApplicationPin,
   type CapsulePersistence,
+  type CapsulePreviewFailureCode,
   type CapsuleRouteApplicationPin,
   type CapsuleRouteVerificationEvidence,
   type CapsuleTables,
   type CapsuleTransaction,
 } from '@qiln/core/server'
-import { IncusError } from '../../../../errors'
-import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../../failures'
-import { lockCapsule } from '../../locks'
-import { toJsonObject } from '../../persistence/json'
 import { readPins } from '../../pins'
+import { lockCapsule } from '../../locks'
+import { IncusError } from '../../../../errors'
+import { toJsonObject } from '../../persistence/json'
+import { createFailureDetails, failureMessageFromUnknown } from '../../failures'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { PreviewAdmission, PreviewCapsule, PreviewIdentity, PreviewPlan, PreviewRecord } from './types'
 
@@ -21,9 +22,6 @@ type PreviewStatus = PreviewRecord['status']
 type SkipReason = Extract<PreviewAdmission, { kind: 'skipped' }>['reason']
 type CapsuleRow = CapsuleTables['capsules']['$inferSelect']
 
-/**
- * Identity columns never change after allocation, and `write` owns `updatedAt`.
- */
 type PreviewUpdate = Partial<
   Omit<
     PreviewRecord,
@@ -71,9 +69,19 @@ const INACTIVE: PreviewUpdate = {
   ...NO_FAILURE,
 }
 
-function failure(error: unknown, context: Record<string, unknown>, fallback: string, now: Date): PreviewUpdate {
+/**
+ * The transition selects the public catalog code. The raw message and
+ * normalized diagnostics remain server-side.
+ */
+function failure(
+  code: CapsulePreviewFailureCode,
+  error: unknown,
+  context: Record<string, unknown>,
+  fallback: string,
+  now: Date,
+): PreviewUpdate {
   return {
-    failureCode: failureCodeFromUnknown(error),
+    failureCode: code,
     failureMessage: failureMessageFromUnknown(error, fallback),
     failureDetails: toJsonObject(createFailureDetails(error, context) ?? { context }, 'preview failure details'),
     failureAt: now,
@@ -313,7 +321,7 @@ export class PreviewRepository<
             verificationIntentAt: now,
             verificationEvidence: null,
             verifiedAt: null,
-            ...failure(error, context, 'Preview Caddy application was rejected.', now),
+            ...failure('PREVIEW_ROUTE_REJECTED', error, context, 'Preview Caddy application was rejected.', now),
           },
     )
   }
@@ -333,7 +341,7 @@ export class PreviewRepository<
       verificationEvidence: null,
       verifiedAt: null,
       removeIntentAt: null,
-      ...failure(error, context, 'Preview Caddy removal was rejected.', now),
+      ...failure('PREVIEW_ROUTE_REJECTED', error, context, 'Preview Caddy removal was rejected.', now),
     }))
   }
 
@@ -365,7 +373,7 @@ export class PreviewRepository<
       verificationIntentAt: now,
       verificationEvidence: null,
       verifiedAt: null,
-      ...failure(error, context, 'Preview verification failed.', now),
+      ...failure('PREVIEW_VERIFICATION_FAILED', error, context, 'Preview verification failed.', now),
     }))
   }
 
@@ -391,7 +399,7 @@ export class PreviewRepository<
       const now = new Date()
       const record = await this.write(tx, preview, now, {
         status: 'cleanup_required',
-        ...failure(error, context, 'Preview requires manual cleanup.', now),
+        ...failure('PREVIEW_CLEANUP_REQUIRED', error, context, 'Preview requires manual cleanup.', now),
       })
       return { preview: record, changed: true }
     })

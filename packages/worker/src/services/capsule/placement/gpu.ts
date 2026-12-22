@@ -62,10 +62,12 @@ export async function reserveGpus<TDatabase extends PostgresJsDatabase>(
     .where(isNull(assignments.releasedAt))
   const matched = pickGpus(count, inventory, new Set(held.map(row => row.pciAddress)))
   if (matched === null) {
-    throw new IncusError('Not enough free GPUs for the capsule accelerator requirement.', 'CONFLICT', {
-      capsuleId: capsule.id,
-      count,
-    })
+    throw new IncusError(
+      'Not enough free GPUs for the capsule accelerator requirement.',
+      'CONFLICT',
+      { capsuleId: capsule.id, count },
+      'GPU_UNAVAILABLE',
+    )
   }
   const inserted = await tx
     .insert(assignments)
@@ -73,9 +75,12 @@ export async function reserveGpus<TDatabase extends PostgresJsDatabase>(
     .onConflictDoNothing()
     .returning({ id: assignments.id })
   if (inserted.length !== matched.length) {
-    throw new IncusError('A GPU was assigned to another capsule concurrently.', 'CONFLICT', {
-      capsuleId: capsule.id,
-    })
+    throw new IncusError(
+      'A GPU was assigned to another capsule concurrently.',
+      'CONFLICT',
+      { capsuleId: capsule.id },
+      'GPU_UNAVAILABLE',
+    )
   }
 }
 

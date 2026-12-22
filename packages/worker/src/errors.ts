@@ -1,7 +1,11 @@
-import { isRecord } from '@qiln/core/server'
+import { isRecord, type CapsuleFailureCode } from '@qiln/core/server'
 
 /**
  * Custom Error for Incus API, validation, and transport failures.
+ *
+ * `code` is a server-side technical diagnostic. The optional `reason` names the
+ * public catalog outcome that operation classification may persist, or that a
+ * rejected submission reports to the client.
  */
 export class IncusError extends Error {
   constructor(
@@ -9,6 +13,7 @@ export class IncusError extends Error {
     public readonly code:
       'TRANSPORT_ERROR' | 'API_ERROR' | 'VALIDATION_ERROR' | 'NOT_FOUND' | 'CONFLICT' | 'FORBIDDEN' = 'API_ERROR',
     public readonly details?: unknown,
+    public readonly reason?: CapsuleFailureCode,
   ) {
     super(message)
     this.name = 'IncusError'

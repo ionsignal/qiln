@@ -117,11 +117,12 @@ export class StorageAdmission<TDatabase extends PostgresJsDatabase = PostgresJsD
     }
     const freeBytes = totalBytes - usedBytes
     if (freeBytes < this.reserveBytes) {
-      throw new IncusError('The storage pool has less free space than the host reserve.', 'CONFLICT', {
-        pool,
-        freeBytes,
-        reserveBytes: this.reserveBytes,
-      })
+      throw new IncusError(
+        'The storage pool has less free space than the host reserve.',
+        'CONFLICT',
+        { pool, freeBytes, reserveBytes: this.reserveBytes },
+        'STORAGE_UNAVAILABLE',
+      )
     }
     return { pool, startedAt, totalBytes, usedBytes }
   }
@@ -146,19 +147,24 @@ export class StorageAdmission<TDatabase extends PostgresJsDatabase = PostgresJsD
     const committedBytes = capsuleBytes + seedBytes + scratchBytes
     const requiredBytes = pendingBytes + scratchBytes
     if (committedBytes > budgetBytes || requiredBytes > availableBytes) {
-      throw new IncusError('The storage pool cannot admit another capsule of this Blueprint.', 'CONFLICT', {
-        pool,
-        totalBytes,
-        usedBytes,
-        reserveBytes: this.reserveBytes,
-        budgetBytes,
-        availableBytes,
-        capsuleBytes,
-        seedBytes,
-        scratchBytes,
-        committedBytes,
-        requiredBytes,
-      })
+      throw new IncusError(
+        'The storage pool cannot admit another capsule of this Blueprint.',
+        'CONFLICT',
+        {
+          pool,
+          totalBytes,
+          usedBytes,
+          reserveBytes: this.reserveBytes,
+          budgetBytes,
+          availableBytes,
+          capsuleBytes,
+          seedBytes,
+          scratchBytes,
+          committedBytes,
+          requiredBytes,
+        },
+        'STORAGE_UNAVAILABLE',
+      )
     }
   }
 

@@ -246,7 +246,8 @@ export class SeedStore<
 
   /**
    * Resolution is a write-once extension to the accepted input. A failed build
-   * cannot redirect its waiters to another attempt with the same digest.
+   * cannot redirect its waiters to another attempt with the same digest, so an
+   * unpublished build fails the waiting create with a public reason.
    */
   public async resolve(operationId: string, buildId: string): Promise<SeedUse> {
     return await this.persistence.db.transaction(async tx => {
@@ -259,6 +260,14 @@ export class SeedStore<
         capsule.resourceInventoryDigest !== null
       ) {
         conflict('Seed source resolution requires an unresolved waiting create.', operationId, buildId)
+      }
+      if (build.status !== 'ready') {
+        throw new IncusError(
+          'The bound seed build was not published.',
+          'CONFLICT',
+          { operationId, buildId, status: build.status },
+          'SEED_UNAVAILABLE',
+        )
       }
       const source = publishedSource(build)
       const bindings = this.persistence.tables.capsuleSeedBindings

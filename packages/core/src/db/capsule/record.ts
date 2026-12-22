@@ -7,6 +7,7 @@ import {
   type CapsulePlacementPin,
   type CapsuleResourceInventoryDigest,
   type CapsuleRootfsImagePin,
+  type CapsuleRuntimeFailureCode,
   type CapsuleVolumeSourcePins,
 } from '../../schemas'
 import { foreign, primaryId, timestampMs, timestamps } from './columns'
@@ -33,6 +34,9 @@ export const capsuleRuntimeStatusEnum = pgEnum('capsule_runtime_status', Capsule
  * Destroyed, creation-failed, and cleanup-required capsules remain durable for
  * audit. Names are unique per owner among capsules that can still be named;
  * identity and provider names derive from the UUID, never the name.
+ *
+ * `runtimeErrorCode` is a public catalog code. Runtime error columns may outlive
+ * the error state, so readers project them only while the runtime is in error.
  */
 export function createCapsulesTable(ownerIdColumn: PgColumn) {
   return pgTable(
@@ -44,7 +48,7 @@ export function createCapsulesTable(ownerIdColumn: PgColumn) {
       lifecycleStatus: capsuleLifecycleStatusEnum('lifecycle_status').notNull().default('provisioning'),
       runtimeStatus: capsuleRuntimeStatusEnum('runtime_status'),
       runtimeIp: text('runtime_ip'),
-      runtimeErrorCode: text('runtime_error_code'),
+      runtimeErrorCode: text('runtime_error_code').$type<CapsuleRuntimeFailureCode>(),
       runtimeErrorMessage: text('runtime_error_message'),
       runtimeErrorDetails: jsonb('runtime_error_details').$type<Record<string, unknown>>(),
       runtimeErrorAt: timestampMs('runtime_error_at'),

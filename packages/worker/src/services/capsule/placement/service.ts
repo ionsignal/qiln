@@ -42,9 +42,12 @@ export class PlacementService<
     const binds = this.binds(blueprint)
     const count = gpuCount(blueprint)
     if (count > 0 && pickGpus(count, await this.resources.gpus()) === null) {
-      throw new IncusError('The host does not have enough GPUs for the Blueprint accelerator.', 'CONFLICT', {
-        count,
-      })
+      throw new IncusError(
+        'The host does not have enough GPUs for the Blueprint accelerator.',
+        'CONFLICT',
+        { count },
+        'GPU_UNAVAILABLE',
+      )
     }
     return CapsulePlacementPinSchema.parse({
       schemaVersion: CAPSULE_PLACEMENT_PIN_SCHEMA_VERSION,

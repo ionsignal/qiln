@@ -184,10 +184,12 @@ export class CapsuleCreateAcceptance<
         return racedReplay
       }
       if (isUniqueConstraintViolation(error, 'capsules_owner_name_unique_idx')) {
-        throw new IncusError(`Capsule name '${name}' conflicts with existing durable state.`, 'CONFLICT', {
-          ownerId,
-          name,
-        })
+        throw new IncusError(
+          `Capsule name '${name}' conflicts with existing durable state.`,
+          'CONFLICT',
+          { ownerId, name },
+          'CAPSULE_NAME_TAKEN',
+        )
       }
       throw new IncusError('Capsule creation conflicts with another durable reservation.', 'CONFLICT')
     }

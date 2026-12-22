@@ -1,20 +1,16 @@
 import { normalizeFailureDetails } from '../failures'
+import type { CapsuleRuntimeFailureCode } from '@qiln/core/server'
 import type { RuntimeReconciliationCandidate, UnconfirmedRuntimeObservation } from './types'
-
-export const CAPSULE_BRANCH_RUNTIME_INSTANCE_MISSING_ERROR_CODE = 'CAPSULE_BRANCH_RUNTIME_INSTANCE_MISSING'
-export const CAPSULE_BRANCH_RUNTIME_PROVIDER_STATE_UNSUPPORTED_ERROR_CODE =
-  'CAPSULE_BRANCH_RUNTIME_PROVIDER_STATE_UNSUPPORTED'
-export const CAPSULE_BRANCH_RUNTIME_OBSERVATION_UNAVAILABLE_ERROR_CODE =
-  'CAPSULE_BRANCH_RUNTIME_OBSERVATION_UNAVAILABLE'
 
 /**
  * Durable runtime diagnostic used when Qiln cannot prove one of the supported
- * stable provider states.
+ * stable provider states. `code` is the public catalog code persisted on the
+ * capsule; `details` remain server-side.
  */
 export class CapsuleRuntimeResolutionError extends Error {
   constructor(
     message: string,
-    public readonly code: string,
+    public readonly code: CapsuleRuntimeFailureCode,
     public readonly details: Record<string, unknown>,
   ) {
     super(message)
@@ -54,19 +50,19 @@ export function createRuntimeReconciliationError(
     case 'missing':
       return new CapsuleRuntimeResolutionError(
         'The managed Incus instance for this capsule is missing.',
-        CAPSULE_BRANCH_RUNTIME_INSTANCE_MISSING_ERROR_CODE,
+        'RUNTIME_MISSING',
         details,
       )
     case 'unsupported':
       return new CapsuleRuntimeResolutionError(
         `The managed Incus instance is in unsupported provider state '${observation.providerStatus}'.`,
-        CAPSULE_BRANCH_RUNTIME_PROVIDER_STATE_UNSUPPORTED_ERROR_CODE,
+        'RUNTIME_STATE_UNSUPPORTED',
         details,
       )
     case 'unavailable':
       return new CapsuleRuntimeResolutionError(
         'The Worker could not observe the capsule provider state.',
-        CAPSULE_BRANCH_RUNTIME_OBSERVATION_UNAVAILABLE_ERROR_CODE,
+        'RUNTIME_OBSERVATION_UNAVAILABLE',
         details,
       )
   }

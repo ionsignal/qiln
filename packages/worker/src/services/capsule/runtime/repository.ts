@@ -7,7 +7,7 @@ import {
 } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError } from '../../../errors'
-import { createFailureDetails, failureCodeFromUnknown, failureMessageFromUnknown } from '../failures'
+import { createFailureDetails } from '../failures'
 import { lockCapsule } from '../locks'
 import { toCapsuleState } from '../operations/shared'
 import { toJsonObject } from '../persistence/json'
@@ -127,8 +127,8 @@ export class CapsuleRuntimeRepository<
         .set({
           runtimeStatus: 'error',
           runtimeIp: null,
-          runtimeErrorCode: failureCodeFromUnknown(input.error),
-          runtimeErrorMessage: failureMessageFromUnknown(input.error, 'Capsule runtime state is uncertain.'),
+          runtimeErrorCode: input.error.code,
+          runtimeErrorMessage: input.error.message,
           runtimeErrorDetails: toJsonObject(details, 'capsule runtime error details'),
           runtimeErrorAt: now,
           updatedAt: now,

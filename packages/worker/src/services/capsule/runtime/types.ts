@@ -1,4 +1,5 @@
 import type { CapsuleRuntimeStatus, CapsuleState } from '@qiln/core/server'
+import type { CapsuleRuntimeResolutionError } from './resolution'
 
 /**
  * Normalized provider-observation vocabulary consumed by runtime policy.
@@ -54,7 +55,7 @@ export interface RuntimeErrorInput {
   ownerId: string
   capsuleId: string
   expectedStatus: CapsuleRuntimeStatus
-  error: unknown
+  error: CapsuleRuntimeResolutionError
   context: Record<string, unknown>
 }
 

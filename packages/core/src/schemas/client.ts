@@ -1,4 +1,5 @@
 export * from './capsule/actor'
+export * from './capsule/failure'
 export * from './capsule/state'
 export * from './capsule/read'
 export * from './capsule/stream'

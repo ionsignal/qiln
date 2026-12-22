@@ -3,6 +3,7 @@ import { check, index, jsonb, pgEnum, pgTable, text, uniqueIndex, type PgColumn 
 import {
   CapsulePreviewStatusValues,
   type CapsuleBlueprintIdentifier,
+  type CapsulePreviewFailureCode,
   type CapsulePreviewRouteId,
   type CapsuleRouteApplicationPin,
   type CapsuleRouteConfigurationDigest,
@@ -21,7 +22,7 @@ export const capsulePreviewStatusEnum = pgEnum('capsule_preview_status', Capsule
  * replacement from erasing authority over an already-active preview route.
  *
  * Preview routes are derived ingress for editable capsules. They never
- * authorize promotion or rollback.
+ * authorize promotion or rollback. `failureCode` is a public catalog code.
  */
 export function createCapsulePreviewsTable(ownerIdColumn: PgColumn, capsuleIdColumn: PgColumn) {
   return pgTable(
@@ -48,7 +49,7 @@ export function createCapsulePreviewsTable(ownerIdColumn: PgColumn, capsuleIdCol
       verificationEvidence: jsonb('verification_evidence').$type<CapsuleRouteVerificationEvidence>(),
       verifiedAt: timestampMs('verified_at'),
       removeIntentAt: timestampMs('remove_intent_at'),
-      failureCode: text('failure_code'),
+      failureCode: text('failure_code').$type<CapsulePreviewFailureCode>(),
       failureMessage: text('failure_message'),
       failureDetails: jsonb('failure_details').$type<Record<string, unknown>>(),
       failureAt: timestampMs('failure_at'),
