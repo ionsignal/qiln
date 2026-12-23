@@ -1,9 +1,9 @@
 # Closes and stops Incus so the pool can be exported. Every unit is masked
 # persistently first, so nothing reactivates it while it stops and it stays
-# closed across a reboot. Running instances are shut down in order: by the
-# packaged startup unit when it was active, otherwise by asking the running
-# daemon directly. Then the user and main units are stopped, sockets before
-# services so nothing reactivates them.
+# closed across a reboot. The step before this one already stopped every
+# instance, so the running daemon is only asked to shut down. The packaged
+# startup unit needs no stop, because Qiln never unmasks it. Then the user and
+# main units are stopped, sockets before services so nothing reactivates them.
 LC_ALL=C
 export LC_ALL
 PATH=/usr/sbin:/usr/bin:/sbin:/bin:/opt/incus/bin
@@ -26,9 +26,6 @@ export INCUS_DIR INCUS_CONF
 unset INCUS_REMOTE INCUS_PROJECT INCUS_GLOBAL_CONF
 
 systemctl mask "$@" || exit 100
-if systemctl cat incus-startup.service >/dev/null; then
-  systemctl stop incus-startup.service || exit 100
-fi
 if systemctl is-active --quiet incus.service; then
   incus --force-local admin shutdown --timeout 120 || exit 100
 fi

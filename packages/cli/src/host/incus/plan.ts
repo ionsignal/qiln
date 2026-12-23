@@ -1,5 +1,12 @@
 import { ARCHITECTURES } from '../../architecture'
-import { INCUS_SPEC, REQUIRED_PACKAGES, repositoryPreferences, repositorySource, sysctlOverride } from './spec'
+import {
+  INCUS_SPEC,
+  REQUIRED_PACKAGES,
+  repositoryPreferences,
+  repositorySource,
+  stopTimeoutOf,
+  sysctlOverride,
+} from './spec'
 import { guardOf } from './activation'
 import { manifestOf } from './artifacts'
 import { compareSoftware, isPinned } from './baseline'
@@ -9,7 +16,7 @@ import { selectPins, versionOf } from './select'
 import { transactionViolations } from '../apt'
 import { datasetNamesOf } from '../zfs/spec'
 import { expecter } from '../../requirements'
-import { instanceKey, type InstanceRef } from './types'
+import { instanceKey, type ReleaseInstance } from './types'
 import {
   artifactsReasons,
   baselineDrift,
@@ -17,6 +24,7 @@ import {
   closed,
   daemonReasons,
   excludedInstalled,
+  holds,
   installedPins,
   kernelReasons,
   listed,
@@ -63,8 +71,8 @@ export type Bundle = readonly [CapturePlan, OpenPlan, InitializePlan]
  * An absent file will be written. A present one must hold exactly the approved
  * bytes, and nothing is overwritten.
  */
-function fits(file: File, digest: string): boolean {
-  return file.kind === 'absent' || (file.kind === 'file' && file.sha256 === digest)
+function absentOrApproved(file: File, digest: string): boolean {
+  return file.kind === 'absent' || holds(file, digest)
 }
 
 function guardFilesPresent({ guard }: Observation): boolean {
@@ -208,7 +216,7 @@ export function softwarePlanOf(observation: Observation, target: SoftwareTarget,
   const refused = (reasons: string[] = refusals): RefusedPlan => ({ kind: 'refused', reasons })
   const sysctlDigest = sha256Of(sysctlOverride())
   expect(
-    fits(sysctl.override, sysctlDigest),
+    absentOrApproved(sysctl.override, sysctlDigest),
     'The Qiln Incus sysctl override file exists but does not hold the approved bytes, and Qiln never overwrites it.',
   )
   expect(
@@ -232,11 +240,11 @@ export function softwarePlanOf(observation: Observation, target: SoftwareTarget,
     'Another APT source already references the Zabbly repository, and Qiln does not edit other configuration.',
   )
   expect(
-    fits(repository.key, keySha256),
+    absentOrApproved(repository.key, keySha256),
     'The Zabbly keyring file exists but does not hold the approved key, and Qiln never overwrites it.',
   )
   expect(
-    sourceDigest === null || fits(repository.source, sourceDigest),
+    sourceDigest === null || absentOrApproved(repository.source, sourceDigest),
     'The Zabbly source file exists but does not hold the approved source, and Qiln never overwrites it.',
   )
   if (refusals.length > 0 || architecture === undefined || sourceDigest === null) {
@@ -283,7 +291,7 @@ export function softwarePlanOf(observation: Observation, target: SoftwareTarget,
   }
   const preferences = { version, sha256: sha256Of(repositoryPreferences(version)) }
   expect(
-    fits(repository.preferences, preferences.sha256),
+    absentOrApproved(repository.preferences, preferences.sha256),
     'The Qiln Incus preferences file exists but does not hold the selected exact package pins, and Qiln never overwrites it.',
   )
   if (refusals.length > 0) {
@@ -369,7 +377,7 @@ function restorePlanOf(observation: Observation, target: IncusTarget, retained: 
     reasons.push(`The retained package files do not hold the recorded ${absent.join(' and ')} ${version}.`)
   }
   const sha256 = sha256Of(repositoryPreferences(version))
-  if (!fits(observation.repository.preferences, sha256)) {
+  if (!absentOrApproved(observation.repository.preferences, sha256)) {
     reasons.push(
       'The Qiln Incus preferences file exists but does not hold the recorded exact package pins, and Qiln never overwrites it.',
     )
@@ -420,15 +428,15 @@ export function planOf(
     `The recorded pool ${target.pool} (GUID ${target.guid}) is not imported on the host.`,
   )
   expect(
-    fits(guard.expectation, approved.expectation.sha256),
+    absentOrApproved(guard.expectation, approved.expectation.sha256),
     'The Qiln Incus expectation file exists but does not hold the approved identities, and Qiln never overwrites it.',
   )
   expect(
-    fits(guard.check, approved.check.sha256),
+    absentOrApproved(guard.check, approved.check.sha256),
     'The Qiln Incus startup check exists but does not hold the approved bytes, and Qiln never overwrites it.',
   )
   expect(
-    fits(guard.dropIn, approved.dropIn.sha256),
+    absentOrApproved(guard.dropIn, approved.dropIn.sha256),
     'The Qiln Incus service drop-in exists but does not hold the approved bytes, and Qiln never overwrites it.',
   )
   refusals.push(...toolchainReasons(observation))
@@ -476,10 +484,14 @@ export function planOf(
   return initializePlanOf(target, preseed)
 }
 
-function byKey(left: InstanceRef, right: InstanceRef): number {
+/**
+ * Longest requested timeout first, then by instance key. The orchestrator
+ * stops before the capsules that its Worker could still be operating on.
+ */
+function byStopOrder(left: ReleaseInstance, right: ReleaseInstance): number {
   const first = instanceKey(left)
   const second = instanceKey(right)
-  return first < second ? -1 : first > second ? 1 : 0
+  return right.timeoutSeconds - left.timeoutSeconds || (first < second ? -1 : first > second ? 1 : 0)
 }
 
 /**
@@ -488,9 +500,10 @@ function byKey(left: InstanceRef, right: InstanceRef): number {
  *   release is already recorded after the last opening. Without that evidence
  *   they are refused, because removal never starts Incus: prepare reopens the
  *   recorded installation first.
- * - Otherwise the instance inventory is frozen, so the workload step can refuse
- *   any difference, and the daemon is released after it. Ephemeral instances are
- *   refused, because stopping them deletes them.
+ * - Otherwise the inventory and requested stop timeouts are frozen together.
+ *   Only instances not already stopped consume the budget, and the workload
+ *   script checks that budget again before changing anything.
+ * - Ephemeral instances are refused because stopping them deletes them.
  * The pool stays imported, because the separate ZFS export owns exporting.
  */
 export function releasePlanOf(
@@ -519,20 +532,34 @@ export function releasePlanOf(
     )
     return { kind: 'refused', reasons }
   }
-  const { maximumRunning, maximumInstances, stopTimeoutSeconds } = INCUS_SPEC.release
-  const ephemeral = api.instances.filter(instance => instance.ephemeral)
-  const active = api.instances.filter(instance => instance.status !== 'Stopped')
+  const { stopBudgetSeconds, maximumInstances } = INCUS_SPEC.release
+  const instances: ReleaseInstance[] = []
+  const ephemeral: string[] = []
+  let stopCount = 0
+  let stopSeconds = 0
+  for (const instance of api.instances) {
+    const { project, name, status } = instance
+    const timeoutSeconds = stopTimeoutOf(name)
+    instances.push({ project, name, timeoutSeconds })
+    if (instance.ephemeral) {
+      ephemeral.push(instanceKey(instance))
+    }
+    if (status !== 'Stopped') {
+      stopCount += 1
+      stopSeconds += timeoutSeconds
+    }
+  }
   if (ephemeral.length > 0) {
     reasons.push(
-      `Ephemeral instances (${ephemeral.map(instanceKey).join(', ')}) are deleted when they stop, and Qiln does not stop them.`,
+      `Ephemeral instances (${ephemeral.join(', ')}) are deleted when they stop, and Qiln does not stop them.`,
     )
   }
-  if (active.length > maximumRunning) {
+  if (stopSeconds > stopBudgetSeconds) {
     reasons.push(
-      `${active.length} instances are not stopped, which is more than the ${maximumRunning} that one bounded release can stop gracefully within ${stopTimeoutSeconds} seconds each.`,
+      `The requested graceful-stop timeouts for ${stopCount} instances total ${stopSeconds} seconds, exceeding the ${stopBudgetSeconds}-second release budget. Stop some instances first.`,
     )
   }
-  if (api.instances.length > maximumInstances) {
+  if (instances.length > maximumInstances) {
     reasons.push(`Incus holds more than ${maximumInstances} instances, which is more than a release can freeze.`)
   }
   if (reasons.length > 0) {
@@ -542,6 +569,6 @@ export function releasePlanOf(
     kind: 'release',
     pool: target.pool,
     guid: target.guid,
-    instances: api.instances.map(({ project, name }) => ({ project, name })).sort(byKey),
+    instances: instances.sort(byStopOrder),
   }
 }

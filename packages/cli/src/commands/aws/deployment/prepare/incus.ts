@@ -318,15 +318,21 @@ function accessScreen(plan: AccessPlan): ApprovalScreen {
 }
 
 function releaseScreen(plan: ReleasePlan): ApprovalScreen {
-  const { stopTimeoutSeconds } = INCUS_SPEC.release
+  const inventory = plan.instances
+    .map(instance => `${instanceKey(instance)} (${instance.timeoutSeconds}s)`)
+    .join(', ')
   return {
     title: 'Proposed release',
     steps: stepsOf(actionsOf(plan), INCUS_STEPS, {
-      'stop-workloads': `${plan.instances.map(instanceKey).join(', ') || 'no instances'} set not to autostart and stopped gracefully (${stopTimeoutSeconds} seconds each), never forced; the host must still match this inventory, and ephemeral instances are refused`,
-      release: `every Incus unit masked persistently, then the sockets and services stopped; pool ${plan.pool} (GUID ${plan.guid}) stays imported for the separate ZFS export`,
+      'stop-workloads': `set boot.autostart=false on every instance, then request graceful stops one at a time in this order: ${inventory || 'no instances'}. Each timeout is shown in parentheses. Already-stopped instances are skipped. No forced stop is attempted.`,
+      release: `after a fresh inspection confirms every approved instance stopped with autostart disabled, mask every Incus unit persistently, then stop the sockets and services; pool ${plan.pool} (GUID ${plan.guid}) stays imported for the separate ZFS export`,
     }),
-    stays: 'Packages and the pool. Qiln does not query Incus afterwards.',
-    lasting: 'boot.autostart=false stays set on each instance, and Incus stays stopped and masked until a later prepare reopens it.',
+    covers: `The inventory is checked again before any change. Ephemeral instances are refused, and the requested timeouts of instances not already stopped must fit the ${INCUS_SPEC.release.stopBudgetSeconds}-second budget.`,
+    stays: 'Packages and the pool. Qiln does not query Incus after releasing the daemon.',
+    lasting:
+      'boot.autostart=false stays set on each instance, and Incus stays stopped and masked until a later prepare reopens it. A failed or interrupted stop leaves its outcome uncertain and blocks removal and preparation until resolved outside Qiln.',
+    notEstablished:
+      'The total shutdown duration or a clean application shutdown. The requested timeouts do not bound all cleanup, and guest systemd may kill a service that exceeds its own stop limit.',
   }
 }
 

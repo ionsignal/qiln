@@ -1,5 +1,11 @@
 import { SCRIPTS, sha256Of } from './recipe'
-import { INCUS_SPEC, repositoryPreferences, repositorySource, sysctlOverride, type IncusAction } from './spec'
+import {
+  INCUS_SPEC,
+  repositoryPreferences,
+  repositorySource,
+  sysctlOverride,
+  type IncusAction,
+} from './spec'
 import { PACKAGE_SPEC } from '../apt'
 import { ARTIFACTS_MOUNTPOINT, STATE_MOUNTPOINT } from '../mount'
 import { ZFS_SPEC } from '../zfs/spec'
@@ -184,7 +190,10 @@ function argumentsOf(action: IncusAction, plan: ApprovedPlan): string[] {
       return [plan.account, plan.group]
     case 'stop-workloads':
       return plan.kind === 'release'
-        ? [String(INCUS_SPEC.release.stopTimeoutSeconds), ...plan.instances.map(instanceKey)]
+        ? [
+            String(INCUS_SPEC.release.stopBudgetSeconds),
+            ...plan.instances.map(instance => `${instance.timeoutSeconds}:${instanceKey(instance)}`),
+          ]
         : defect()
     case 'release':
       return plan.kind === 'release' ? [...INCUS_SPEC.units] : defect()

@@ -30,7 +30,7 @@ function covers(actual: Record<string, string>, expected: Record<string, string>
   return Object.entries(expected).every(([key, value]) => actual[key] === value)
 }
 
-function holds(file: File, sha256: string): boolean {
+export function holds(file: File, sha256: string): boolean {
   return file.kind === 'file' && file.sha256 === sha256
 }
 

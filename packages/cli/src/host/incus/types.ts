@@ -109,6 +109,17 @@ const indexEntrySchema = z.strictObject({
   sha256,
 })
 
+const instanceRefSchema = z.strictObject({
+  project: text,
+  name: text,
+})
+
+export type InstanceRef = z.infer<typeof instanceRefSchema>
+
+export function instanceKey({ project, name }: InstanceRef): string {
+  return `${project}/${name}`
+}
+
 /**
  * Normalized, bounded evidence from one inspection. A missing capability is a
  * value (`null` or `false`), never an empty result.
@@ -116,8 +127,8 @@ const indexEntrySchema = z.strictObject({
  *   through an active socket alone would start the daemon. Everything else is
  *   offline evidence that never touches an Incus socket.
  * - `repository` and `guard` report files by digest, `candidates` are the
- *   `apt-cache madison` rows, and `transaction` simulates the exact selected
- *   versions without changing the host.
+ *   `apt-cache policy` candidate rows, and `transaction` simulates the exact
+ *   selected versions without changing the host.
  * - `stage` lists the regular package files of the staging directory, and
  *   `index` the repository index records of the closure that was asked about.
  *   Both are empty unless a closure was asked about.
@@ -133,7 +144,7 @@ const indexEntrySchema = z.strictObject({
  *   from a loaded one, and its enablement shows a persistent (`masked`) or
  *   runtime (`masked-runtime`) mask.
  * - The server certificate fingerprint is not the SSH host-key fingerprint.
- *   `lxc` and an instance's `autostart` are null when unreported or unset.
+ *   `lxc` and an instance's local `autostart` are null when unreported or unset.
  */
 export const observationSchema = z.strictObject({
   observedAt: z.iso.datetime(),
@@ -248,9 +259,7 @@ export const observationSchema = z.strictObject({
         .max(256),
       instances: z
         .array(
-          z.strictObject({
-            project: text,
-            name: text,
+          instanceRefSchema.extend({
             status: text,
             ephemeral: z.boolean(),
             autostart: text.nullable(),
@@ -283,16 +292,15 @@ export function identityOf(observation: Observation): Identity | null {
   return parsed.success ? parsed.data : null
 }
 
-const instanceRefSchema = z.strictObject({
-  project: text,
-  name: text,
+/**
+ * The instance identity and requested graceful-stop timeout frozen at approval.
+ * The timeout comes from Qiln's release policy, not the observed instance.
+ */
+const releaseInstanceSchema = instanceRefSchema.extend({
+  timeoutSeconds: z.int().positive(),
 })
 
-export type InstanceRef = z.infer<typeof instanceRefSchema>
-
-export function instanceKey({ project, name }: InstanceRef): string {
-  return `${project}/${name}`
-}
+export type ReleaseInstance = z.infer<typeof releaseInstanceSchema>
 
 export interface RefusedPlan {
   kind: 'refused'
@@ -486,13 +494,14 @@ export const accessPlanSchema = z.strictObject({
 
 /**
  * Stops the frozen instance inventory, then releases the daemon. The workload
- * step refuses if the host no longer matches the inventory observed at planning.
+ * step checks the inventory again and requests each stop with its approved
+ * timeout. A fresh inspection must confirm that every instance is stopped.
  */
 export const releasePlanSchema = z.strictObject({
-  kind: z.literal('release'),
-  pool: poolNameSchema,
   guid,
-  instances: z.array(instanceRefSchema).max(256),
+  pool: poolNameSchema,
+  kind: z.literal('release'),
+  instances: z.array(releaseInstanceSchema).max(256),
 })
 
 export type ClosePlan = z.infer<typeof closePlanSchema>

@@ -1,3 +1,5 @@
+import { ORCHESTRATOR_NAME } from '../orchestrator'
+
 const CREDENTIAL_FILES = Object.freeze({
   authorizedKeys: 'authorized_keys',
   nats: 'nats-server.conf',
@@ -94,7 +96,7 @@ const ORCHESTRATOR_CONFIG = Object.freeze({
 const INCUS_PROXY_DEVICE = Object.freeze({
   type: 'proxy',
   bind: 'instance',
-  connect: `unix:/var/lib/incus/unix.socket`,
+  connect: 'unix:/var/lib/incus/unix.socket',
   listen: 'unix:/var/lib/incus/unix.socket',
   uid: '1000',
   gid: '1000',
@@ -144,7 +146,7 @@ export const INSTALLER_SPEC = Object.freeze({
     driver: 'zfs',
     volumeType: 'custom',
     volumeContentType: 'filesystem',
-    volumeDescription: 'Persistent PostgreSQL 18 data for qiln-orchestrator-dev',
+    volumeDescription: `Persistent PostgreSQL 18 data for ${ORCHESTRATOR_NAME}`,
     guestMountPath: '/var/lib/postgresql',
   },
   network: {
@@ -152,8 +154,8 @@ export const INSTALLER_SPEC = Object.freeze({
     description: '',
   },
   orchestrator: {
-    name: 'qiln-orchestrator-dev',
-    imageAlias: 'qiln-orchestrator-dev',
+    name: ORCHESTRATOR_NAME,
+    imageAlias: ORCHESTRATOR_NAME,
     type: 'container' as const,
     description: '',
     start: false as const,
@@ -189,11 +191,11 @@ export const INSTALLER_SPEC = Object.freeze({
     secretBytes: 32,
     secretEncoding: 'hex' as const,
     gatewayAlgorithm: 'ssh-ed25519',
-    gatewayComment: 'qiln-orchestrator-dev-gateway',
+    gatewayComment: `${ORCHESTRATOR_NAME}-gateway`,
     nats: {
-      serverName: 'qiln-orchestrator-dev',
       host: '127.0.0.1',
       port: 4222,
+      serverName: ORCHESTRATOR_NAME,
     },
   },
   ingress: {
@@ -222,6 +224,7 @@ export const INSTALLER_SPEC = Object.freeze({
     environmentFiles: ['/etc/qiln/runtime.env', '/run/qiln/ingress.env'],
     hostCredentialPath: '/run/qiln/qiln-host.env',
     adminFile: '/home/qiln/.qiln-admin.json',
+    target: 'qiln.target',
     services: ['qiln-worker-dev', 'qiln-ssh-dev', 'qiln-dev'],
     waitSeconds: {
       prerequisites: 180,

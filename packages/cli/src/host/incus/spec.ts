@@ -1,3 +1,4 @@
+import { ORCHESTRATOR_NAME } from '../../orchestrator'
 import type { PackageArchitecture } from '../../architecture'
 
 interface RunSpec {
@@ -212,13 +213,14 @@ const STEPS = {
       script: 'workloads',
       timeoutMs: 600_000,
       refusals: {
-        20: 'The stop timeout or an instance reference was not given or is malformed.',
+        20: 'The stop budget, a stop timeout, or an instance reference was not given or is malformed.',
         21: 'The Incus client could not be prepared.',
         22: 'The Incus daemon service is not running, so its instances cannot be enumerated, and Qiln does not start it.',
         23: 'The Incus instances could not be listed.',
         24: 'The Incus instances no longer match the approved inventory.',
         25: 'An approved instance could not be read.',
         26: 'An approved instance is ephemeral, and stopping it would delete it.',
+        27: 'The instances that are not stopped need more graceful-stop time than one release allows.',
       },
     },
   },
@@ -286,9 +288,10 @@ const PINNED = ['incus*'] as const
  *   administrator account to it.
  * - `idmap.minimum` is the root range that a fresh open requires in each of
  *   `/etc/subuid` and `/etc/subgid`.
- * - `release` bounds the workload stop: each running instance gets
- *   `stopTimeoutSeconds`, `maximumRunning` of them fit the SSH command ceiling,
- *   and `maximumInstances` bounds the frozen inventory.
+ * - `release` sets the graceful-stop timeouts that planning freezes in the
+ *   approved inventory. Only instances not already stopped consume the combined
+ *   budget. The separate SSH deadline leaves time for inventory checks,
+ *   configuration and cleanup. `maximumInstances` bounds the inventory.
  * - `floors` are minimum versions compared by their leading dotted number only.
  *   The kernel is judged on the host, by every target's release check and by
  *   planning, and LXC on the version the running daemon reports. A missing
@@ -303,7 +306,7 @@ const PINNED = ['incus*'] as const
  * - `maximumInstalls` bounds the resolved transaction, not an expected count.
  */
 export const INCUS_SPEC = Object.freeze({
-  recipeRevision: 6,
+  recipeRevision: 1,
   maximumInstalls: 64,
   packages: ['incus-base'],
   companions: ['incus-client'],
@@ -332,9 +335,10 @@ export const INCUS_SPEC = Object.freeze({
     minimum: 65_536,
   },
   release: {
-    stopTimeoutSeconds: 30,
-    maximumRunning: 15,
     maximumInstances: 256,
+    orchestratorStopTimeoutSeconds: 300,
+    defaultStopTimeoutSeconds: 30,
+    stopBudgetSeconds: 450,
   },
   floors: {
     kernel: '6.12',
@@ -405,6 +409,15 @@ export function opens(action: IncusAction): boolean {
  */
 export function releases(action: IncusAction): boolean {
   return action === 'stop-workloads' || action === 'release'
+}
+
+/**
+ * The timeout requested by an explicit graceful stop. Release planning freezes
+ * it by instance name, independently of instance and profile configuration.
+ */
+export function stopTimeoutOf(name: string): number {
+  const { orchestratorStopTimeoutSeconds, defaultStopTimeoutSeconds } = INCUS_SPEC.release
+  return name === ORCHESTRATOR_NAME ? orchestratorStopTimeoutSeconds : defaultStopTimeoutSeconds
 }
 
 /**

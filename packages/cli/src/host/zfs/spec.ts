@@ -196,7 +196,7 @@ const STEPS = {
  * authored refusals that happen before any effect.
  */
 export const ZFS_SPEC = Object.freeze({
-  recipeRevision: 2,
+  recipeRevision: 1,
   maximumInstalls: 16,
   packages: ['zfsutils-linux'],
   floor: '2.1.0',

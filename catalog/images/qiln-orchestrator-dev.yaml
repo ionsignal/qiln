@@ -302,8 +302,9 @@ actions:
         systemctl enable "${service}.service"
       done
 
-      for service in qiln-dev qiln-worker-dev qiln-ssh-dev; do
-        systemctl disable "${service}.service"
+      # Static units cannot be enabled, so no application starts at boot.
+      for unit in qiln.target qiln-dev.service qiln-worker-dev.service qiln-ssh-dev.service; do
+        test "$(systemctl is-enabled "${unit}")" = static
       done
 
       # No reusable machine identity, random seed, or SSH host identity may
@@ -355,6 +356,10 @@ files:
         Host bindings  /run/qiln/qiln-host-bindings.json
 
       Services
+        Start all      sudo systemctl start qiln.target
+        Stop all       sudo systemctl stop qiln.target
+        Restart all    sudo systemctl restart qiln.target
+        Restart one    sudo systemctl restart qiln-dev (or qiln-worker-dev, qiln-ssh-dev)
         Status         systemctl status qiln-dev qiln-worker-dev qiln-ssh-dev
         Logs           journalctl -u qiln-dev -u qiln-worker-dev -u qiln-ssh-dev -f
 
@@ -366,7 +371,7 @@ files:
       Manual development (from /opt/qiln, in separate terminals)
         Web            npm run server:dev (stop the Web service first)
         Worker build   npm run worker:dev (build only, no automatic restart)
-        Worker reload  systemctl restart qiln-worker-dev after operations finish
+        Worker reload  sudo systemctl restart qiln-worker-dev after operations finish
         SSH build      npm run ssh:dev (qiln-ssh-dev runs the output)
 
       Development only image
@@ -419,6 +424,21 @@ files:
           eth0:
             dhcp4: true
             dhcp-identifier: mac
+
+  # Guest shutdown budgets Web (40s), Worker (120s), and SSH (40s) in order,
+  # then PostgreSQL, NATS, and the remaining services in parallel. Allow 60s
+  # for that last stage: systemd can apply the 30s limit to ExecStop and again
+  # to termination. The 260s total is a design budget, not a wall-clock guarantee.
+  # Keep it below INCUS_SPEC.release.orchestratorStopTimeoutSeconds in
+  # packages/cli/src/host/incus/spec.ts.
+  - path: /etc/systemd/system.conf.d/60-qiln.conf
+    generator: dump
+    uid: 0
+    gid: 0
+    mode: '0644'
+    content: |-
+      [Manager]
+      DefaultTimeoutStopSec=30s
 
   # PostgreSQL configuration belongs to the image. Database contents belong
   # exclusively to the persistent Incus volume mounted at /var/lib/postgresql.
@@ -554,8 +574,10 @@ files:
 
   # Validate the persistent volume on every cluster start, including manual
   # PostgreSQL restarts. A failed assertion or pre-start command prevents
-  # pg_ctlcluster from starting the database.
-  - path: /etc/systemd/system/postgresql@18-main.service.d/qiln-volume.conf
+  # pg_ctlcluster from starting the database. The stop limit replaces the
+  # packaged one hour. A cluster killed at its limit runs crash recovery on the
+  # next start.
+  - path: /etc/systemd/system/postgresql@18-main.service.d/qiln.conf
     generator: dump
     uid: 0
     gid: 0
@@ -569,6 +591,7 @@ files:
 
       [Service]
       ExecStartPre=/usr/local/sbin/qiln-postgres-volume-init
+      TimeoutStopSec=30s
 
   # The image owns only the local application roles and database. A freshly
   # initialized cluster receives both. An existing cluster must already have
@@ -1051,7 +1074,8 @@ files:
       PrivateNetwork=no
 
   # The complete secret-bearing NATS configuration is delivered as a direct
-  # per-instance Incus system credential and imported only by this service.
+  # per-instance Incus system credential and imported only by this service. The
+  # stop limit is explicit, because a packaged one would override the default.
   - path: /etc/systemd/system/nats-server.service.d/qiln-credentials.conf
     generator: dump
     uid: 0
@@ -1063,6 +1087,7 @@ files:
       ExecStartPre=/usr/bin/test -r %d/nats-server.conf
       ExecStart=
       ExecStart=/usr/sbin/nats-server -c %d/nats-server.conf
+      TimeoutStopSec=30s
       PrivateTmp=true
 
   # Shared LXC compatibility drop-in for NATS, SSH, Web, Worker, and Caddy.
@@ -1218,6 +1243,20 @@ files:
       QILN_SSH_GATEWAY_CHANNEL_OPEN_TIMEOUT_MS=10000
       QILN_SSH_GATEWAY_CAPSULE_DIAL_TIMEOUT_MS=10000
 
+  # Groups the applications for coordinated start, stop, and restart. Each
+  # service keeps its own process, credentials, and shutdown, and its ordering
+  # gives Web, Worker, SSH on the way down. Wants= lets the target stay active
+  # when a member fails, so it never indicates health.
+  - path: /etc/systemd/system/qiln.target
+    generator: dump
+    uid: 0
+    gid: 0
+    mode: '0644'
+    content: |-
+      [Unit]
+      Description=Qiln development applications
+      Wants=qiln-ssh-dev.service qiln-worker-dev.service qiln-dev.service
+
   # The standalone SSH authority runs as its own unprivileged user and executes
   # only the built output of /opt/qiln/ssh. The developer builds with
   # `npm run ssh:dev`, and this unit restarts after each completed build. Its
@@ -1232,6 +1271,7 @@ files:
     content: |-
       [Unit]
       Description=Qiln standalone SSH development authority
+      PartOf=qiln.target
       Requires=postgresql@18-main.service qiln-postgres-bootstrap.service nats-server.service qiln-instance-bootstrap.service
       After=network-online.target postgresql@18-main.service qiln-postgres-bootstrap.service nats-server.service qiln-instance-bootstrap.service
       Wants=network-online.target
@@ -1255,9 +1295,6 @@ files:
       UMask=0077
       PrivateTmp=true
 
-      [Install]
-      WantedBy=multi-user.target
-
   - <<: *lxc-service-compat
     path: /etc/systemd/system/qiln-ssh-dev.service.d/zzz-lxc-service.conf
 
@@ -1273,6 +1310,7 @@ files:
     content: |-
       [Unit]
       Description=Qiln standalone development Worker
+      PartOf=qiln.target
       Requires=postgresql@18-main.service qiln-postgres-bootstrap.service nats-server.service qiln-instance-bootstrap.service
       After=network-online.target postgresql@18-main.service qiln-postgres-bootstrap.service nats-server.service qiln-instance-bootstrap.service caddy.service qiln-ssh-dev.service
       Wants=network-online.target caddy.service qiln-ssh-dev.service
@@ -1297,9 +1335,6 @@ files:
       UMask=0077
       PrivateTmp=true
 
-      [Install]
-      WantedBy=multi-user.target
-
   - <<: *lxc-service-compat
     path: /etc/systemd/system/qiln-worker-dev.service.d/zzz-lxc-service.conf
 
@@ -1319,6 +1354,7 @@ files:
     content: |-
       [Unit]
       Description=Qiln Web development server
+      PartOf=qiln.target
       Requires=postgresql@18-main.service qiln-postgres-bootstrap.service nats-server.service qiln-instance-bootstrap.service
       After=network-online.target postgresql@18-main.service qiln-postgres-bootstrap.service nats-server.service qiln-instance-bootstrap.service qiln-ssh-dev.service qiln-worker-dev.service
       Wants=network-online.target
@@ -1337,9 +1373,6 @@ files:
       TimeoutStopSec=40s
       UMask=0027
       PrivateTmp=true
-
-      [Install]
-      WantedBy=multi-user.target
 
   - <<: *lxc-service-compat
     path: /etc/systemd/system/qiln-dev.service.d/zzz-lxc-service.conf

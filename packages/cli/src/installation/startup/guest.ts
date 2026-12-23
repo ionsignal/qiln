@@ -66,7 +66,7 @@ export class Guest {
           () => returned,
         )
       case 'start-services':
-        return this.exec(['/usr/bin/systemctl', 'start', ...startup.services])
+        return this.exec(['/usr/bin/systemctl', 'start', startup.target, ...startup.services])
       default:
         return this.exec(unitCommand(action))
     }

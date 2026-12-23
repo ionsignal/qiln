@@ -60,7 +60,7 @@ const profileSchema = z.looseObject({
     .nullable()
     .transform(value => value ?? {}),
 })
-const instanceSchema = z.looseObject({
+const instanceSchema = z.object({
   project: z.string(),
   name: z.string(),
   status: z.string(),
@@ -340,7 +340,8 @@ function lxcVersionOf(driver: string, driverVersion: string): string | null {
 
 /**
  * The API sections exist only when the script judged the daemon service
- * running. Their absence is a value (`null`), never an empty result.
+ * running. Their absence is a value (`null`), never an empty result. Autostart
+ * is read from local instance configuration, not inherited profile settings.
  */
 function apiOf(found: ReadonlyMap<string, Section>) {
   const reachable = yesNo(fields(succeeded(found, 'api').lines).get('reachable'), 'API reachability')
