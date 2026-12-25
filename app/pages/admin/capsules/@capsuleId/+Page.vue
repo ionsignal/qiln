@@ -1,7 +1,7 @@
 <template>
   <n-flex vertical :size="20" class="capsule-page">
     <nav aria-label="Capsule navigation">
-      <a-link href="/admin/capsules" class="back-link">
+      <a-link :href="capsulesHref" class="back-link">
         <icon :path="mdiArrowLeft" :size="16" aria-hidden="true" />
         <span>Back to capsules</span>
       </a-link>
@@ -15,13 +15,14 @@
 </template>
 
 <script setup lang="ts">
-  import { ref, watch } from 'vue'
+  import { onMounted, ref, watch } from 'vue'
   import { NFlex } from 'naive-ui'
   import { mdiArrowLeft } from '@mdi/js'
   import { ALink } from '@/components/ALink'
   import { Icon } from '@/components/Icon'
   import { useData } from '@/composables/useData'
   import { usePageContext } from '@/composables/usePageContext'
+  import { capsulesHref, useQilnNavigation } from '@/composables/useQilnNavigation'
   import { useTRPC } from '@/composables/useTRPC'
   import { CapsuleDetailDashboard, provideCapsules } from '@qiln/engine/client'
   import { readCapsule } from './read'
@@ -30,12 +31,16 @@
   const data = useData<Data>()
   const pageContext = usePageContext()
   const trpc = useTRPC(pageContext.value)
+  const { rememberWorkspace } = useQilnNavigation()
   const page = ref<Data>(data.value)
   const capsuleId = () => page.value.detail.capsule.capsuleId
+
+  onMounted(() => rememberWorkspace(page.value.detail.capsule))
 
   watch(data, next => {
     if (next?.detail) {
       page.value = next
+      rememberWorkspace(next.detail.capsule)
     }
   })
 

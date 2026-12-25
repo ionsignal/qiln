@@ -1,6 +1,8 @@
 import type { GlobalThemeOverrides } from 'naive-ui'
 
 const bodyColor = 'rgb(16, 16, 20)'
+const hoverColor = 'rgba(255, 255, 255, 0.06)'
+const surfaceRadius = 'var(--qiln-surface-radius)'
 const floatingSurfaceColor = 'rgb(22, 22, 26)'
 const floatingBoxShadow = '0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px -4px rgba(0, 0, 0, 0.5)'
 const floatingBorderRadius = '3px'
@@ -10,16 +12,36 @@ const tableBaseColor = 'rgba(24, 24, 28, 0.075)'
 const tableHeaderColor = 'rgba(38, 38, 42, 0.3)'
 const tableHoverColor = 'rgba(128, 128, 128, 0.01)'
 
+export const railButtonOverrides: GlobalThemeOverrides['Button'] = {
+  heightMedium: 'var(--qiln-rail-tile-size)',
+  paddingMedium: '0',
+  borderRadiusMedium: surfaceRadius,
+  fontSizeMedium: '9px',
+  colorQuaternaryHover: hoverColor,
+  colorOpacitySecondary: '0.16',
+  colorOpacitySecondaryHover: '0.22',
+}
+
+export const sidebarMenuOverrides: GlobalThemeOverrides['Menu'] = {
+  itemHeight: '28px',
+  borderRadius: '7px',
+  fontSize: '14px',
+  itemTextColorActive: '#fff',
+  itemTextColorActiveHover: '#fff',
+  itemIconColorActive: '#fff',
+  itemIconColorActiveHover: '#fff',
+}
+
 export const adminThemeOverrides: GlobalThemeOverrides = {
   common: {
-    bodyColor: bodyColor,
+    bodyColor,
     primaryColor: '#0a84ff',
     primaryColorHover: '#409cff',
     primaryColorPressed: '#0066cc',
     primaryColorSuppl: '#0a84ff',
-    cardColor: cardColor,
+    cardColor,
     actionColor: 'rgba(255, 255, 255, 0.04)',
-    hoverColor: 'rgba(255, 255, 255, 0.06)',
+    hoverColor,
     pressedColor: 'rgba(255, 255, 255, 0.05)',
     borderColor: 'rgba(255, 255, 255, 0.24)',
     dividerColor: 'rgba(255, 255, 255, 0.09)',
@@ -34,13 +56,14 @@ export const adminThemeOverrides: GlobalThemeOverrides = {
   },
   Menu: {
     itemHeight: 'var(--qiln-row-height)',
-    borderRadius: '8px',
+    borderRadius: surfaceRadius,
     fontSize: '13px',
   },
   Layout: {
     headerColor: bodyColor,
   },
   DataTable: {
+    borderRadius: surfaceRadius,
     thPaddingSmall: '8px 12px',
     tdPaddingSmall: '8px 12px',
     tdColor: tableBaseColor,

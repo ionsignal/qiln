@@ -5,7 +5,6 @@
     :href="url"
     target="_blank"
     rel="noopener noreferrer"
-    secondary
     size="small"
     :aria-label="`Open ${preview.applicationName} in a new tab`">
     <template #icon>
