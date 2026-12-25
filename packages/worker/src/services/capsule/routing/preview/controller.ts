@@ -11,7 +11,7 @@ import { recoverApply, recoverRemoval } from './recovery'
 import { previewRouteId, type PreviewHost } from './host'
 import type { CapsulePreviewEventPublisher } from '../../events'
 import type { PreviewPlanner } from './plan'
-import type { PreviewProbe } from './probe'
+import type { PreviewProbe, ProbeFailure } from './probe'
 import type { PreviewRepository } from './store'
 import type { PreviewCapsule, PreviewPlan, PreviewRecord } from './types'
 
@@ -31,14 +31,6 @@ export interface PreviewRouteControllerDependencies {
 
 /**
  * Reconciles one capsule and its application previews against Caddy.
- *
- * The preview repository owns durable transition eligibility and locking. This
- * controller owns pin resolution, desired route planning, Caddy
- * mutation/readback, recovery decisions, route probing, and post-commit
- * invalidations.
- *
- * It never performs Caddy calls inside a PostgreSQL transaction and never
- * retries an ambiguous provider mutation.
  */
 export class PreviewRouteController {
   constructor(private readonly dependencies: PreviewRouteControllerDependencies) {}
@@ -93,13 +85,12 @@ export class PreviewRouteController {
           preview = admission.preview
           await this.reconcileRoute(preview, runtimeIp)
         } catch (error: unknown) {
-          // Unusable Caddy state is handled for the whole capsule below.
           if (this.mutationNotAttempted(error)) {
             throw error
           }
           const persistedPreview = preview ?? existingPreview
           if (persistedPreview) {
-            await this.cleanup(persistedPreview, error, {
+            await this.requireCleanup(persistedPreview, error, {
               phase: 'plan_preview',
             })
             continue
@@ -124,7 +115,7 @@ export class PreviewRouteController {
         return
       }
       for (const preview of existing) {
-        await this.cleanup(preview, error, {
+        await this.requireCleanup(preview, error, {
           phase: 'reconcile_capsule_previews',
         })
       }
@@ -136,33 +127,34 @@ export class PreviewRouteController {
       return
     }
     const state = await this.dependencies.caddy.routes.read()
-    const observed = this.find(state, preview.providerRouteId)
+    const observed = this.findRoute(state, preview.providerRouteId)
     const recovery = await this.recoverApplying(preview, observed)
     if (!recovery) {
       return
     }
     preview = recovery.preview
-    if (preview.status === 'cleanup_required') {
-      return
-    }
     if (preview.status === 'removing') {
       await this.recoverRemoving(preview, observed)
       return
     }
     if (!observed) {
       if (preview.status !== 'inactive') {
-        this.changed(await this.dependencies.store.inactive(preview.id))
+        this.publish(await this.dependencies.store.inactive(preview.id))
       }
       return
     }
     if (preview.status === 'inactive') {
-      await this.cleanup(preview, new IncusError('Inactive preview retains an unaccounted Caddy route.', 'CONFLICT'), {
-        phase: 'withdraw_inactive_preview',
-      })
+      await this.requireCleanup(
+        preview,
+        new IncusError('Inactive preview retains an unaccounted Caddy route.', 'CONFLICT'),
+        {
+          phase: 'withdraw_inactive_preview',
+        },
+      )
       return
     }
     if (!this.matchesCurrent(observed, preview)) {
-      await this.cleanup(
+      await this.requireCleanup(
         preview,
         new IncusError('Caddy preview route cannot be matched to durable withdrawal authority.', 'CONFLICT'),
         {
@@ -171,12 +163,12 @@ export class PreviewRouteController {
       )
       return
     }
-    const removing = this.changed(await this.dependencies.store.removing(preview.id))
+    const removing = this.publish(await this.dependencies.store.removing(preview.id))
     try {
       const observedState = await this.dependencies.caddy.routes.delete(removing.providerRouteId, state)
-      const remaining = this.find(observedState, removing.providerRouteId)
+      const remaining = this.findRoute(observedState, removing.providerRouteId)
       if (remaining) {
-        await this.cleanup(
+        await this.requireCleanup(
           removing,
           new IncusError('Caddy deletion returned while the preview route remained present.', 'CONFLICT'),
           {
@@ -185,7 +177,7 @@ export class PreviewRouteController {
         )
         return
       }
-      this.changed(await this.dependencies.store.inactive(removing.id))
+      this.publish(await this.dependencies.store.inactive(removing.id))
     } catch (error: unknown) {
       await this.handleRemovalFailure(removing, error)
     }
@@ -197,34 +189,34 @@ export class PreviewRouteController {
     }
     const plan = this.dependencies.planner.create(preview, runtimeIp)
     const state = await this.dependencies.caddy.routes.read()
-    const observed = this.find(state, preview.providerRouteId)
+    const observed = this.findRoute(state, preview.providerRouteId)
     const recovery = await this.recoverApplying(preview, observed)
     if (!recovery) {
       return
     }
     preview = recovery.preview
-    if (
-      !recovery.continueReconciliation ||
-      preview.status === 'cleanup_required' ||
-      preview.withdrawalRequestedAt !== null
-    ) {
+    if (!recovery.continueReconciliation || preview.withdrawalRequestedAt !== null) {
       return
     }
     if (!observed) {
       if (preview.status !== 'inactive') {
-        preview = this.changed(await this.dependencies.store.inactive(preview.id))
+        preview = this.publish(await this.dependencies.store.inactive(preview.id))
       }
       await this.writeRoute(preview, plan, state, 'create')
       return
     }
     if (preview.status === 'inactive') {
-      await this.cleanup(preview, new IncusError('Inactive preview retains an unaccounted Caddy route.', 'CONFLICT'), {
-        phase: 'inspect_inactive_preview',
-      })
+      await this.requireCleanup(
+        preview,
+        new IncusError('Inactive preview retains an unaccounted Caddy route.', 'CONFLICT'),
+        {
+          phase: 'inspect_inactive_preview',
+        },
+      )
       return
     }
     if (!this.matchesCurrent(observed, preview)) {
-      await this.cleanup(
+      await this.requireCleanup(
         preview,
         new IncusError('Observed Caddy preview route does not match durable current configuration.', 'CONFLICT'),
         {
@@ -246,22 +238,17 @@ export class PreviewRouteController {
     state: CaddyRoutesState,
     mode: 'create' | 'replace',
   ): Promise<void> {
-    try {
-      await this.dependencies.probe.upstream(plan)
-    } catch (error: unknown) {
-      // An initial route simply waits for its upstream. A live route keeps
-      // serving, so the failure is recorded on it instead.
-      if (mode === 'create') {
+    const upstream = await this.dependencies.probe.upstream(plan)
+    if (upstream.kind !== 'ready') {
+      if (mode === 'replace') {
+        await this.degrade(preview, upstream, {
+          phase: 'verify_desired_upstream_before_replace',
+          plannedRuntimeIp: plan.runtimeIp,
+        })
+      } else if (upstream.kind !== 'refused') {
         console.warn(
-          `[PreviewRouteController] Preview '${preview.id}' has no confirmed upstream for its initial Caddy route.`,
-          error,
-        )
-      } else {
-        this.changed(
-          await this.dependencies.store.degraded(preview.id, error, {
-            phase: 'verify_desired_upstream_before_replace',
-            plannedRuntimeIp: plan.runtimeIp,
-          }),
+          `[PreviewRouteController] Preview '${preview.id}' is waiting for its initial upstream.`,
+          upstream,
         )
       }
       return
@@ -270,14 +257,15 @@ export class PreviewRouteController {
     if (admission.kind === 'skipped') {
       return
     }
-    const applying = this.changed(admission.preview)
+    const applying = this.publish(admission.preview)
+    let verifying: PreviewRecord
     try {
       const observedState = await (mode === 'create'
         ? this.dependencies.caddy.routes.create(plan.route, state)
         : this.dependencies.caddy.routes.replace(plan.route, state))
-      const observed = this.find(observedState, applying.providerRouteId)
+      const observed = this.findRoute(observedState, applying.providerRouteId)
       if (!observed || !this.matchesPlan(observed, plan)) {
-        await this.cleanup(
+        await this.requireCleanup(
           applying,
           new IncusError(`Caddy ${mode} returned without the expected preview route configuration.`, 'CONFLICT'),
           {
@@ -286,28 +274,38 @@ export class PreviewRouteController {
         )
         return
       }
-      const verifying = this.changed(await this.dependencies.store.applied(applying.id))
-      await this.verify(verifying, plan)
+      verifying = this.publish(await this.dependencies.store.applied(applying.id))
     } catch (error: unknown) {
       await this.handleApplyFailure(applying, error)
+      return
     }
+    await this.verify(verifying, plan)
   }
 
   private async verify(preview: PreviewRecord, plan: PreviewPlan): Promise<void> {
+    if (preview.status === 'removing') {
+      return
+    }
     try {
-      const evidence = await this.dependencies.probe.route(plan)
-      if (preview.status === 'verifying' || preview.status === 'degraded') {
-        this.changed(await this.dependencies.store.active(preview.id, evidence))
+      const verification = await this.dependencies.probe.route(plan)
+      if (verification.kind !== 'ready') {
+        await this.degrade(preview, verification, {
+          phase: preview.status === 'active' ? 'periodic_route_verification' : 'route_verification',
+        })
+      } else if (preview.status !== 'active') {
+        this.publish(await this.dependencies.store.active(preview.id, verification.evidence))
       }
     } catch (error: unknown) {
-      if (preview.status === 'active' || preview.status === 'verifying' || preview.status === 'degraded') {
-        this.changed(
-          await this.dependencies.store.degraded(preview.id, error, {
-            phase: preview.status === 'active' ? 'periodic_route_verification' : 'route_verification',
-          }),
-        )
-      }
+      console.error(`[PreviewRouteController] Could not complete verification of preview '${preview.id}'.`, error)
     }
+  }
+
+  private async degrade(
+    preview: PreviewRecord,
+    failure: ProbeFailure,
+    context: Record<string, unknown>,
+  ): Promise<void> {
+    this.publish(await this.dependencies.store.degraded(preview.id, undefined, { ...context, failure }))
   }
 
   private async recoverApplying(
@@ -324,12 +322,12 @@ export class PreviewRouteController {
     switch (decision.kind) {
       case 'pending_applied':
         return {
-          preview: this.changed(await this.dependencies.store.applied(preview.id)),
+          preview: this.publish(await this.dependencies.store.applied(preview.id)),
           continueReconciliation: true,
         }
       case 'current_retained':
         return {
-          preview: this.changed(
+          preview: this.publish(
             await this.dependencies.store.rejectApply(
               preview.id,
               new IncusError(
@@ -344,7 +342,7 @@ export class PreviewRouteController {
           continueReconciliation: false,
         }
       case 'absent':
-        await this.cleanup(
+        await this.requireCleanup(
           preview,
           new IncusError(
             'Applying preview has no observed Caddy route and cannot prove the pending mutation outcome.',
@@ -356,7 +354,7 @@ export class PreviewRouteController {
         )
         return null
       case 'unknown':
-        await this.cleanup(
+        await this.requireCleanup(
           preview,
           new IncusError(
             'Applying preview cannot prove whether Caddy contains its current or pending route.',
@@ -374,10 +372,10 @@ export class PreviewRouteController {
     const decision = recoverRemoval(preview, this.observedDigest(observed))
     switch (decision.kind) {
       case 'absent':
-        this.changed(await this.dependencies.store.inactive(preview.id))
+        this.publish(await this.dependencies.store.inactive(preview.id))
         return
       case 'current_retained':
-        this.changed(
+        this.publish(
           await this.dependencies.store.rejectRemoval(
             preview.id,
             new IncusError(
@@ -391,7 +389,7 @@ export class PreviewRouteController {
         )
         return
       case 'unknown':
-        await this.cleanup(
+        await this.requireCleanup(
           preview,
           new IncusError('Removing preview no longer matches its durable current Caddy configuration.', 'CONFLICT'),
           {
@@ -403,13 +401,13 @@ export class PreviewRouteController {
 
   private async handleApplyFailure(preview: PreviewRecord, error: unknown): Promise<void> {
     if (!this.confirmedRejection(error)) {
-      await this.cleanup(preview, error, {
+      await this.requireCleanup(preview, error, {
         phase: 'apply_caddy_route',
       })
       return
     }
     console.warn(`[PreviewRouteController] Caddy rejected the route for preview '${preview.id}'.`, error)
-    this.changed(
+    this.publish(
       await this.dependencies.store.rejectApply(preview.id, error, {
         phase: 'apply_caddy_route_rejected',
       }),
@@ -418,19 +416,23 @@ export class PreviewRouteController {
 
   private async handleRemovalFailure(preview: PreviewRecord, error: unknown): Promise<void> {
     if (!this.confirmedRejection(error)) {
-      await this.cleanup(preview, error, {
+      await this.requireCleanup(preview, error, {
         phase: 'remove_caddy_route',
       })
       return
     }
-    this.changed(
+    this.publish(
       await this.dependencies.store.rejectRemoval(preview.id, error, {
         phase: 'remove_caddy_route_rejected',
       }),
     )
   }
 
-  private async cleanup(preview: PreviewRecord, error: unknown, context: Record<string, unknown>): Promise<void> {
+  private async requireCleanup(
+    preview: PreviewRecord,
+    error: unknown,
+    context: Record<string, unknown>,
+  ): Promise<void> {
     if (preview.status === 'cleanup_required') {
       return
     }
@@ -441,16 +443,16 @@ export class PreviewRouteController {
       ...context,
     })
     if (transition.changed) {
-      this.changed(transition.preview)
+      this.publish(transition.preview)
     }
   }
 
-  private changed(preview: PreviewRecord): PreviewRecord {
+  private publish(preview: PreviewRecord): PreviewRecord {
     this.dependencies.events.changed(preview)
     return preview
   }
 
-  private find(state: CaddyRoutesState, routeId: string): CaddyManagedRouteEntry | undefined {
+  private findRoute(state: CaddyRoutesState, routeId: string): CaddyManagedRouteEntry | undefined {
     return state.routes.find(route => route.id === routeId)
   }
 
