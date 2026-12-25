@@ -29,14 +29,14 @@
   },
   "peerDependencies": {
     "@nats-io/transport-node": "3.5.0",
-    "drizzle-orm": "1.0.0-rc.5",
+    "drizzle-orm": "1.0.0-rc.6",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@nats-io/transport-node": "3.5.0",
-    "drizzle-orm": "1.0.0-rc.5",
+    "drizzle-orm": "1.0.0-rc.6",
     "typescript": "6.0.3",
-    "vite": "8.4.3",
+    "vite": "8.4.6",
     "vite-plugin-dts": "5.1.2",
     "zod": "4.6.7"
   }
