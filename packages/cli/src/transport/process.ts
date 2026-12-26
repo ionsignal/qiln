@@ -1,11 +1,13 @@
 import { constants } from 'node:fs'
 import { access, realpath, stat } from 'node:fs/promises'
 import { basename, delimiter, isAbsolute, join } from 'node:path'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import { SupervisedProcessError, supervise } from './subprocess/supervise'
+import type { Readable, Writable } from 'node:stream'
 
 const DEFAULT_PROCESS_TIMEOUT_MS = 15_000
 const DEFAULT_MAX_OUTPUT_BYTES = 1_048_576
+const MAX_INPUT_BYTES = 1_048_576
 const DEFAULT_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
 
 export interface ProcessResult {
@@ -21,6 +23,7 @@ export interface ProcessOptions {
   environment?: NodeJS.ProcessEnv
   signal?: AbortSignal
   cwd?: string
+  input?: Uint8Array
   failOnExit?: boolean
   umask?: {
     shell: string
@@ -67,14 +70,15 @@ export async function findExecutable(command: string): Promise<string | null> {
  * Every process is supervised and leads its own Unix process group, so a
  * timeout, an output overflow, or a cancellation terminates it and confirms that
  * termination. A group is not containment: descendants that escape it, and work
- * delegated to operating-system services, are not owned.
+ * delegated to operating-system services, are not owned. Without `input`, stdin
+ * is ignored. Otherwise exactly those bytes are written and stdin is closed.
  */
 export async function runProcess(
   executable: string,
   argumentsList: readonly string[],
   options: ProcessOptions = {},
 ): Promise<ProcessResult> {
-  const { timeoutMs = DEFAULT_PROCESS_TIMEOUT_MS, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES, umask } = options
+  const { timeoutMs = DEFAULT_PROCESS_TIMEOUT_MS, maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES, umask, input } = options
   if (!isAbsolute(executable) || (process.platform !== 'linux' && process.platform !== 'darwin')) {
     throw new RangeError('Processes require an absolute executable path on Linux or macOS.')
   }
@@ -83,6 +87,9 @@ export async function runProcess(
   }
   if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes <= 0) {
     throw new RangeError('Process output limit must be a positive safe integer.')
+  }
+  if (input !== undefined && input.byteLength > MAX_INPUT_BYTES) {
+    throw new RangeError('Process input exceeds the supported size.')
   }
   if (
     umask !== undefined &&
@@ -110,8 +117,8 @@ export async function runProcess(
     env: { ...(options.environment ?? sanitizedEnvironment()) },
     detached: true,
     shell: false,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+  }) as ChildProcessByStdio<Writable | null, Readable, Readable>
   const { done, fail } = supervise(child, {
     command,
     timeoutMs,
@@ -135,6 +142,8 @@ export async function runProcess(
   }
   child.stdout.on('data', (chunk: Buffer) => append(stdout, chunk))
   child.stderr.on('data', (chunk: Buffer) => append(stderr, chunk))
+  child.stdin?.on('error', () => fail('protocol'))
+  child.stdin?.end(input)
   try {
     const exit = await done
     return {
@@ -144,6 +153,7 @@ export async function runProcess(
       stderr: Buffer.concat(stderr).toString('utf8'),
     }
   } finally {
+    child.stdin?.destroy()
     child.stdout.destroy()
     child.stderr.destroy()
   }

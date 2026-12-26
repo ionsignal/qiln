@@ -252,15 +252,6 @@ async function copyStable(sourcePath: string, destinationPath: string, options: 
 }
 
 /**
- * Validates the parent directory and reads one regular file through a retained
- * file handle. Parent-directory replacement is outside the threat model.
- */
-export async function read(path: string, options: ReadOptions): Promise<FileSnapshot> {
-  const directory = await openDir(dirname(path))
-  return await readChild(directory, basename(path), options)
-}
-
-/**
  * Validates one directory without following its final path component.
  */
 export async function openDir(path: string, options: EntryOptions = {}): Promise<Dir> {
@@ -409,62 +400,6 @@ export async function writeChild(directory: Dir, name: string, bytes: Uint8Array
         force: true,
       })
     }
-  }
-}
-
-/**
- * Materializes exact snapshot bytes into a private temporary file and removes
- * the containing directory after the callback completes or fails.
- */
-export async function withTemp<T>(snapshot: FileSnapshot, run: (path: string) => Promise<T>): Promise<T> {
-  if (snapshot.size !== snapshot.bytes.byteLength || !Number.isSafeInteger(snapshot.size) || snapshot.size < 0) {
-    throw new RangeError('Installer file snapshots must contain a valid byte length.')
-  }
-  const directory = await mkdtemp(join(tmpdir(), 'qiln-'))
-  const path = join(directory, 'snapshot')
-  try {
-    await chmod(directory, 0o700)
-    const handle = await open(path, TEMP_FLAGS, 0o600)
-    try {
-      await handle.writeFile(snapshot.bytes)
-      await handle.sync()
-      await handle.chmod(0o600)
-      const metadata = await handle.stat()
-      validate(metadata, 'file', path, {
-        mode: 0o600,
-      })
-      if (metadata.size !== snapshot.size) {
-        throw new FileValidationError('changed', path, 'file')
-      }
-    } finally {
-      await handle.close()
-    }
-    return await run(path)
-  } finally {
-    await rm(directory, {
-      recursive: true,
-      force: true,
-    })
-  }
-}
-
-/**
- * Provides a private temporary directory for tools that must create multiple
- * related files. The directory is removed after success or failure.
- */
-export async function withDir<T>(run: (directory: string) => Promise<T>): Promise<T> {
-  const directory = await mkdtemp(join(tmpdir(), 'qiln-private-'))
-  try {
-    await chmod(directory, 0o700)
-    await openDir(directory, {
-      mode: 0o700,
-    })
-    return await run(directory)
-  } finally {
-    await rm(directory, {
-      recursive: true,
-      force: true,
-    })
   }
 }
 

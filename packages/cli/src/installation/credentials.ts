@@ -1,14 +1,12 @@
-import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { chmod, rm } from 'node:fs/promises'
 import { TextDecoder, TextEncoder } from 'node:util'
 import { INSTALLER_SPEC } from './spec'
 import { validateRoster } from './roster'
 import { isPublishedDevice } from './instance'
 import { InstallerError } from '../diagnostic/error'
-import { runProcess } from '../transport/process'
+import { generatePrivateKey, parsePrivateKey, privateKeyFingerprint } from '../transport/ssh/identity'
 import { currentUserId } from '../state/user'
-import { Dir, FileValidationError, read, readChild, withDir, withTemp, writeChild } from '../state/files'
+import { Dir, FileValidationError, readChild, writeChild } from '../state/files'
 import type { FileSnapshot } from '../state/files'
 import type { IncusConfigMap, IncusDevicesMap, IncusInstance, IncusInstancePut } from '../transport/incus/types'
 
@@ -92,34 +90,19 @@ function parseHost(value: string, retry: string): { natsToken: string; cookieSec
   }
 }
 
-async function validateGatewayKey(privateKey: FileSnapshot, sshKeygen: string, retry: string): Promise<void> {
-  const derivedPublicKey = await withTemp(privateKey, path =>
-    runProcess(sshKeygen, ['-y', '-P', '', '-f', path], {
-      maxOutputBytes: INSTALLER_SPEC.credentials.limits.gatewayKey,
-    }),
-  )
-  if (derivedPublicKey.exitCode !== 0) {
+function validateGatewayKey(privateKey: FileSnapshot, retry: string): void {
+  const key = parsePrivateKey(Buffer.from(privateKey.bytes))
+  if (key === null) {
     throw new InstallerError({
       code: 'INVALID_GATEWAY_HOST_KEY',
-      facts: [['Observed', 'ssh-keygen could not derive a public key using an empty passphrase.']],
+      facts: [['Observed', 'The key is not a consistent unencrypted private key.']],
       retry,
     })
   }
-  const publicKey = derivedPublicKey.stdout.trim()
-  const publicKeyFields = publicKey.split(/\s+/)
-  if (
-    publicKey.includes('\r') ||
-    publicKey.includes('\n') ||
-    publicKeyFields.length < 2 ||
-    publicKeyFields[0] !== INSTALLER_SPEC.credentials.gatewayAlgorithm ||
-    publicKeyFields[1] === undefined ||
-    publicKeyFields[1] === ''
-  ) {
+  if (key.type !== INSTALLER_SPEC.credentials.gatewayAlgorithm) {
     throw new InstallerError({
       code: 'INVALID_GATEWAY_HOST_KEY_ALGORITHM',
-      facts: [
-        ['Observed', 'The public key derived from the retained private key does not use the required algorithm.'],
-      ],
+      facts: [['Observed', 'The retained private key does not use the required algorithm.']],
       retry,
     })
   }
@@ -200,7 +183,7 @@ async function validate(local: LocalFiles, sshKeygen: string, retry: string): Pr
       retry,
     })
   }
-  await validateGatewayKey(local.gatewayKey, sshKeygen, retry)
+  validateGatewayKey(local.gatewayKey, retry)
   const keys = INSTALLER_SPEC.credentials.keys
   return {
     ...local,
@@ -275,40 +258,16 @@ function hostEnvironment(natsToken: string, cookieSecret: string): string {
   return `NATS_TOKEN=${natsToken}\nFASTIFY_COOKIE_SECRET=${cookieSecret}\n`
 }
 
-async function gatewayKey(sshKeygen: string, retry: string): Promise<FileSnapshot> {
-  return await withDir(async directory => {
-    const keyPath = join(directory, INSTALLER_SPEC.credentials.files.gatewayKey)
-    const generated = await runProcess(sshKeygen, [
-      '-q',
-      '-t',
-      'ed25519',
-      '-f',
-      keyPath,
-      '-N',
-      '',
-      '-C',
-      INSTALLER_SPEC.credentials.gatewayComment,
-    ])
-    if (generated.exitCode !== 0) {
-      throw new InstallerError({
-        code: 'GATEWAY_HOST_KEY_GENERATION_FAILED',
-        facts: [['Observed', 'ssh-keygen did not complete successfully in the private temporary directory.']],
-        retry,
-      })
-    }
-    await rm(`${keyPath}.pub`, {
-      force: true,
+function generateGatewayKey(retry: string): FileSnapshot {
+  const key = generatePrivateKey(INSTALLER_SPEC.credentials.gatewayComment)
+  if (privateKeyFingerprint(key) === null) {
+    throw new InstallerError({
+      code: 'GATEWAY_HOST_KEY_GENERATION_FAILED',
+      facts: [['Observed', 'The generated key was not a usable Ed25519 private key.']],
+      retry,
     })
-    await chmod(keyPath, 0o600)
-    const key = await read(keyPath, {
-      owner: currentUserId(),
-      mode: 0o600,
-      minSize: 1,
-      maxSize: INSTALLER_SPEC.credentials.limits.gatewayKey,
-    })
-    await validateGatewayKey(key, sshKeygen, retry)
-    return key
-  })
+  }
+  return snapshot(key)
 }
 
 /**
@@ -333,7 +292,7 @@ export async function createCredentials(
     authorizedKeys: roster,
     nats: snapshot(new TextEncoder().encode(natsConfig(natsToken))),
     host: snapshot(new TextEncoder().encode(hostEnvironment(natsToken, cookieSecret))),
-    gatewayKey: await gatewayKey(sshKeygen, retry),
+    gatewayKey: generateGatewayKey(retry),
   }
   const names = INSTALLER_SPEC.credentials.files
   await validate(generated, sshKeygen, retry)

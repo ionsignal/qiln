@@ -102,7 +102,7 @@ export const stateDiagnostics = Object.freeze({
   GATEWAY_HOST_KEY_GENERATION_FAILED: entry(
     'Gateway host key could not be generated',
     'The gateway cannot be configured without a retained unencrypted Ed25519 host key.',
-    'Inspect the local ssh-keygen installation and retry.',
+    'Run configure again. No credential from the failed attempt was written.',
   ),
   LOCAL_CREDENTIAL_RECOVERY_REQUIRED: entry(
     'Instance credentials exist without their local source',

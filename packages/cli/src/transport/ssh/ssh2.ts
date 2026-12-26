@@ -25,12 +25,14 @@ function isSsh2(value: unknown): value is Ssh2 {
     typeof value.utils === 'object' &&
     value.utils !== null &&
     'parseKey' in value.utils &&
-    typeof value.utils.parseKey === 'function'
+    typeof value.utils.parseKey === 'function' &&
+    'generateKeyPairSync' in value.utils &&
+    typeof value.utils.generateKeyPairSync === 'function'
   )
 }
 
 if (!isSsh2(loaded)) {
-  throw new Error('The ssh2 module does not provide the Client and utils.parseKey interfaces that Qiln requires.')
+  throw new Error('The ssh2 module does not provide the Client and key utility interfaces that Qiln requires.')
 }
 
 export const SshClient = loaded.Client

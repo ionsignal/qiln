@@ -742,7 +742,6 @@ files:
       credential_directory="${CREDENTIALS_DIRECTORY:-}"
       environment_temporary_path=''
       authorized_keys_temporary_path=''
-      roster_validation_path=''
       carriage_return="$(printf '\r')"
       ssh_keygen_output=''
 
@@ -757,9 +756,6 @@ files:
         fi
         if [ -n "${authorized_keys_temporary_path}" ]; then
           rm -f -- "${authorized_keys_temporary_path}" || true
-        fi
-        if [ -n "${roster_validation_path}" ]; then
-          rm -f -- "${roster_validation_path}" || true
         fi
       }
 
@@ -878,8 +874,6 @@ files:
         roster_line_number=0
         public_key_count=0
 
-        roster_validation_path="$(mktemp /tmp/qiln-orchestrator-authorized-key.XXXXXX)"
-
         while IFS= read -r roster_line || [ -n "${roster_line}" ]; do
           roster_line_number=$((roster_line_number + 1))
 
@@ -896,8 +890,8 @@ files:
               ;;
           esac
 
-          printf '%s\n' "${roster_line}" > "${roster_validation_path}"
-          if ! ssh-keygen -l -f "${roster_validation_path}" >/dev/null 2>&1; then
+          # Each entry is inspected alone so a rejected line keeps its number.
+          if ! printf '%s\n' "${roster_line}" | ssh-keygen -l -f - >/dev/null 2>&1; then
             fail "Orchestrator SSH authorized-key roster contains an invalid public key at line ${roster_line_number}."
           fi
 
@@ -907,9 +901,6 @@ files:
         if [ "${public_key_count}" -eq 0 ]; then
           fail 'Orchestrator SSH authorized-key roster must contain at least one valid public key.'
         fi
-
-        rm -f -- "${roster_validation_path}"
-        roster_validation_path=''
       }
 
       ensure_runtime_directory() {

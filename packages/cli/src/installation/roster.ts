@@ -1,12 +1,13 @@
 import { basename, dirname, resolve } from 'node:path'
 import { TextDecoder } from 'node:util'
+import { INSTALLER_SPEC } from './spec'
 import { InstallerError } from '../diagnostic/error'
 import { isErrorCode } from '../guards'
 import { runProcess } from '../transport/process'
-import { FileValidationError, openDir, readChild, withTemp, type Dir, type FileSnapshot } from '../state/files'
+import { fingerprintOf, sameFingerprint } from '../transport/ssh/key'
+import { FileValidationError, openDir, readChild, type Dir, type FileSnapshot } from '../state/files'
 import { currentUserId } from '../state/user'
 
-const MAX_AUTHORIZED_KEYS_BYTES = 1_048_576
 const PUBLIC_KEY_BLOB_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
 const SUPPORTED_AUTHORIZED_KEY_ALGORITHMS = new Set([
   'ssh-ed25519',
@@ -56,7 +57,7 @@ export async function readRoster(rosterPath: string, retry: string): Promise<Fil
     return await readChild(directory, basename(path), {
       owner: currentUserId(),
       minSize: 1,
-      maxSize: MAX_AUTHORIZED_KEYS_BYTES,
+      maxSize: INSTALLER_SPEC.credentials.limits.authorizedKeys,
     })
   } catch (error: unknown) {
     throw rosterReadError(error, path, retry)
@@ -64,14 +65,10 @@ export async function readRoster(rosterPath: string, retry: string): Promise<Fil
 }
 
 /**
- * Validates the supplied in-memory roster snapshot and runs ssh-keygen only
- * against a temporary file containing those exact validated bytes.
+ * Validates the supplied in-memory roster snapshot and passes those exact
+ * validated bytes to ssh-keygen on stdin.
  */
-export async function validateRoster(
-  roster: FileSnapshot,
-  sshKeygenExecutable: string,
-  retry: string,
-): Promise<FileSnapshot> {
+export async function validateRoster(roster: FileSnapshot, sshKeygen: string, retry: string): Promise<FileSnapshot> {
   let content: string
   try {
     content = new TextDecoder('utf-8', {
@@ -84,7 +81,7 @@ export async function validateRoster(
       retry,
     })
   }
-  let publicKeyCount = 0
+  const fingerprints: string[] = []
   for (const [index, line] of content.split('\n').entries()) {
     if (line.includes('\r') || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(line)) {
       throw new InstallerError({
@@ -121,20 +118,28 @@ export async function validateRoster(
         retry,
       })
     }
-    publicKeyCount++
+    fingerprints.push(fingerprintOf(decoded))
   }
-  if (publicKeyCount === 0) {
+  if (fingerprints.length === 0) {
     throw new InstallerError({
       code: 'EMPTY_AUTHORIZED_KEYS_ROSTER',
       facts: [['Observed', 'The selected roster snapshot contains only blank lines or comments.']],
       retry,
     })
   }
-  const validation = await withTemp(roster, path => runProcess(sshKeygenExecutable, ['-l', '-f', path]))
-  if (validation.exitCode !== 0 || validation.stdout.trim() === '') {
+  const inspection = await runProcess(sshKeygen, ['-l', '-f', '-'], { input: roster.bytes })
+  const reported = inspection.stdout
+    .trim()
+    .split('\n')
+    .map(line => line.split(' ')[1])
+  if (
+    inspection.exitCode !== 0 ||
+    reported.length !== fingerprints.length ||
+    !fingerprints.every((fingerprint, index) => sameFingerprint(reported[index], fingerprint))
+  ) {
     throw new InstallerError({
       code: 'INVALID_AUTHORIZED_KEYS_ROSTER',
-      facts: [['Observed', 'The validated roster snapshot failed ssh-keygen public-key inspection.']],
+      facts: [['Observed', 'ssh-keygen did not report every roster entry as a valid public key.']],
       retry,
     })
   }
