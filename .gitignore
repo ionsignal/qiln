@@ -7,6 +7,10 @@ lib
 data
 credentials
 
+# VS Code
+.vscode/*
+!.vscode/extensions.json
+
 # AI Helpers
 CREDENTIALS.md
 OVERVIEW.md
