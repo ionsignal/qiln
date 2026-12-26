@@ -2,7 +2,7 @@
   <n-config-provider :theme="darkTheme" :locale="enUS" :date-locale="dateEnUS" :theme-overrides="adminThemeOverrides">
     <n-global-style />
     <n-message-provider>
-      <n-layout position="absolute" class="login-layout" content-style="display: flex; padding: 24px;">
+      <n-layout position="absolute" class="login-layout">
         <slot />
       </n-layout>
     </n-message-provider>
@@ -20,6 +20,5 @@
   .login-layout {
     height: 100vh;
     height: 100dvh;
-    background-color: rgb(16, 16, 20);
   }
 </style>
