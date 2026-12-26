@@ -256,7 +256,7 @@ actions:
       # version. npm is pinned independently, matching Qiln's tooling baseline.
       node_version="$(/usr/bin/node -p 'process.versions.node')"
 
-      dpkg --compare-versions "${node_version}" ge 22.22.2
+      dpkg --compare-versions "${node_version}" ge 22.24.0
       dpkg --compare-versions "${node_version}" lt 23.0.0
 
       # Keep npm's installation cache and logs out of the reusable image.
@@ -271,9 +271,9 @@ actions:
         npm_config_update_notifier=false \
         /usr/bin/npm install --global --prefix /usr \
           --no-audit --no-fund --ignore-scripts \
-          npm@12.2.2
+          npm@12.2.3
 
-      test "$(env -i HOME="${npm_home}" PATH=/usr/bin:/bin /usr/bin/npm --version)" = '12.2.2'
+      test "$(env -i HOME="${npm_home}" PATH=/usr/bin:/bin /usr/bin/npm --version)" = '12.2.3'
 
       # Package installation may have generated SSH host keys. They identify
       # the build environment, not any future capsule instance.
@@ -451,7 +451,7 @@ actions:
 
           require((22, 22, 2) <= version < (23, 0, 0), 'Unsupported Node.js version')
           require(node_abi.isdigit(), 'Node.js did not report its module ABI')
-          require(npm_version == '12.2.2', 'Unexpected npm version')
+          require(npm_version == '12.2.3', 'Unexpected npm version')
 
       release = platform.freedesktop_os_release()
       glibc = os.confstr('CS_GNU_LIBC_VERSION')
@@ -494,7 +494,7 @@ actions:
         .distribution.codename == "resolute" and
         .distribution.architecture == "amd64" and
         .python.executable == "/usr/bin/python3.13" and
-        .node.npmVersion == "12.2.2" and
+        .node.npmVersion == "12.2.3" and
         .user.name == "qiln" and
         .user.uid == 1000 and
         .user.gid == 1000

@@ -200,7 +200,7 @@ actions:
       # Keep npm's installation cache and logs out of the reusable image.
       node_version="$(/usr/bin/node -p 'process.versions.node')"
 
-      dpkg --compare-versions "${node_version}" ge 22.22.2
+      dpkg --compare-versions "${node_version}" ge 22.24.0
       dpkg --compare-versions "${node_version}" lt 23.0.0
 
       npm_home="$(mktemp -d /tmp/qiln-npm.XXXXXX)"
@@ -214,9 +214,9 @@ actions:
         npm_config_update_notifier=false \
         /usr/bin/npm install --global --prefix /usr \
           --no-audit --no-fund --ignore-scripts \
-          npm@12.2.2
+          npm@12.2.3
 
-      test "$(env -i HOME="${npm_home}" PATH=/usr/bin:/bin /usr/bin/npm --version)" = '12.2.2'
+      test "$(env -i HOME="${npm_home}" PATH=/usr/bin:/bin /usr/bin/npm --version)" = '12.2.3'
 
   # Validate the packaged environment without starting infrastructure services
   # or initializing persistent application state.
