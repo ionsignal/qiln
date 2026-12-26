@@ -6,7 +6,6 @@
     "ms-python.python",
     "ms-python.debugpy",
     "webpro.vscode-knip",
-    "redhat.vscode-yaml",
     "unifiedjs.vscode-mdx",
     "esbenp.prettier-vscode",
     "tamasfe.even-better-toml",
