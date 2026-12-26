@@ -1,0 +1,18 @@
+{
+  "recommendations": [
+    "vue.volar",
+    "golang.go",
+    "vitest.explorer",
+    "ms-python.python",
+    "ms-python.debugpy",
+    "webpro.vscode-knip",
+    "redhat.vscode-yaml",
+    "unifiedjs.vscode-mdx",
+    "esbenp.prettier-vscode",
+    "tamasfe.even-better-toml",
+    "ms-python.vscode-pylance",
+    "ionsignal.concatenate-for-ai",
+    "ms-python.vscode-python-envs",
+    "frigus02.vscode-sql-tagged-template-literals-syntax-only"
+  ]
+}
