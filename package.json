@@ -59,12 +59,12 @@
     "test": "vitest"
   },
   "engines": {
-    "node": ">=22.22.2 <23.0.0"
+    "node": ">=22.24.0 <23.0.0"
   },
   "workspaces": [
     "packages/*"
   ],
-  "packageManager": "npm@12.2.2",
+  "packageManager": "npm@12.2.3",
   "allowScripts": {
     "ssh2": false,
     "bcrypt": false,
@@ -103,8 +103,8 @@
     "naive-ui": "2.45.3",
     "pino": "10.4.0",
     "pino-pretty": "13.2.0",
-    "postgres": "4.3.0",
-    "ssh2": "1.17.0",
+    "postgres": "4.4.0",
+    "ssh2": "2.0.0",
     "superjson": "2.2.7",
     "undici": "8.14.1",
     "vfonts": "0.0.3",
@@ -118,19 +118,19 @@
   "devDependencies": {
     "@types/bcrypt": "6.0.0",
     "@types/dom-webcodecs": "0.1.19",
-    "@types/node": "22.20.4",
+    "@types/node": "22.20.8",
     "@vitejs/plugin-vue": "6.1.2",
-    "@vue/language-core": "3.4.4",
+    "@vue/language-core": "3.4.5",
     "concurrently": "10.1.0",
     "drizzle-kit": "1.0.0-rc.6",
     "knip": "6.58.0",
     "nodemon": "3.1.14",
     "prettier": "3.10.3",
-    "prettier-plugin-jsdoc": "1.9.1",
+    "prettier-plugin-jsdoc": "1.9.4",
     "rimraf": "6.1.6",
     "tsc-alias": "1.9.12",
     "typescript": "6.0.3",
     "vitest": "5.1.2",
-    "vue-tsc": "3.4.4"
+    "vue-tsc": "3.4.5"
   }
 }
