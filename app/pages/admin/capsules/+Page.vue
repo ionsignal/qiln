@@ -9,7 +9,7 @@
         {{ viewCapsules.length }}
       </n-tag>
     </n-flex>
-    <capsule-sync />
+    <capsule-sync controls-to="#qiln-status-bar" />
     <n-flex justify="space-between" align="center" :size="12">
       <n-input
         v-model:value="search"

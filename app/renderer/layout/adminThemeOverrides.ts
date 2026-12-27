@@ -46,6 +46,9 @@ export const adminThemeOverrides: GlobalThemeOverrides = {
     borderColor: 'rgba(255, 255, 255, 0.24)',
     dividerColor: 'rgba(255, 255, 255, 0.09)',
   },
+  Alert: {
+    borderRadius: surfaceRadius,
+  },
   Badge: {
     fontSize: '10px',
   },
@@ -53,6 +56,9 @@ export const adminThemeOverrides: GlobalThemeOverrides = {
     paddingSmall: '0 10px',
     iconSizeSmall: '16px',
     iconMarginSmall: '6px',
+  },
+  Card: {
+    borderRadius: surfaceRadius,
   },
   Menu: {
     itemHeight: 'var(--qiln-row-height)',
@@ -125,6 +131,15 @@ export const adminThemeOverrides: GlobalThemeOverrides = {
     color: floatingSurfaceColor,
     boxShadow: floatingBoxShadow,
     borderRadius: floatingBorderRadius,
+  },
+  Tabs: {
+    barColor: '#fff',
+    tabTextColorLine: 'rgba(255, 255, 255, 0.65)',
+    tabTextColorHoverLine: 'rgba(255, 255, 255, 0.9)',
+    tabTextColorActiveLine: '#fff',
+    tabGapMediumLine: '24px',
+    tabPaddingMediumLine: '8px 0',
+    panePaddingMedium: '16px 0 0 0',
   },
   Tooltip: {
     padding: '2px 6px',

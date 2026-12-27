@@ -10,7 +10,7 @@
     <template #icon>
       <icon :path="mdiOpenInNew" :size="14" aria-hidden="true" />
     </template>
-    Open
+    <slot>Open</slot>
   </n-button>
   <n-text v-else-if="preview.status === 'active'" depth="3">Link unavailable</n-text>
 </template>

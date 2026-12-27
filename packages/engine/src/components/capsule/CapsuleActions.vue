@@ -15,8 +15,8 @@
         v-if="previews.length > 1"
         trigger="click"
         placement="bottom-end"
-        :options="previewOptions"
-        @select="openPreview">
+        :options="options"
+        @select="open">
         <n-button :aria-label="`Open a preview for capsule ${summary.capsule.name}`">
           <template #icon>
             <icon :path="mdiChevronDown" :size="14" aria-hidden="true" />
@@ -33,15 +33,13 @@
 </template>
 
 <script setup lang="ts">
-  import { computed } from 'vue'
-  import { NButton, NButtonGroup, NDropdown, NFlex, type DropdownOption } from 'naive-ui'
+  import { NButton, NButtonGroup, NDropdown, NFlex } from 'naive-ui'
   import { mdiChevronDown } from '@mdi/js'
-  import type { CapsuleSummary } from '@qiln/core/client'
-  import { useCapsuleContext } from '../../composables/useCapsuleContext'
-  import { openablePreviews } from '../../presentation'
+  import { usePreviewLauncher } from '../../composables/usePreviewLauncher'
   import { Icon } from '../Icon'
   import CapsuleControls from './CapsuleControls.vue'
   import PreviewLink from './PreviewLink.vue'
+  import type { CapsuleSummary } from '@qiln/core/client'
 
   const props = defineProps<{
     summary: CapsuleSummary
@@ -52,18 +50,5 @@
     (event: 'start'): void
   }>()
 
-  const { refreshError } = useCapsuleContext()
-  const previews = computed(() => {
-    const { capsule, operation } = props.summary
-    return capsule.runtimeStatus === 'online' && operation === null && refreshError.value === null
-      ? openablePreviews(props.summary.previews)
-      : []
-  })
-  const previewOptions = computed(() =>
-    previews.value.map<DropdownOption>(preview => ({ key: preview.previewUrl, label: preview.applicationName })),
-  )
-
-  function openPreview(url: string): void {
-    window.open(url, '_blank', 'noopener,noreferrer')
-  }
+  const { previews, options, open } = usePreviewLauncher(() => props.summary)
 </script>

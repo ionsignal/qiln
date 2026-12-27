@@ -45,15 +45,16 @@
               <n-layout has-sider position="absolute" style="top: 48px; bottom: 0">
                 <qiln-rail />
                 <qiln-sidebar />
-                <n-layout-content
-                  ref="contentRef"
-                  :style="{ borderColor: adminThemeOverrides.common?.dividerColor }"
-                  class="qiln-content"
-                  native-scrollbar
-                  content-style="padding: 32px;"
-                  @scroll="rememberScroll">
-                  <slot />
-                </n-layout-content>
+                <div class="qiln-main" :style="{ borderColor: adminThemeOverrides.common?.dividerColor }">
+                  <n-layout-content
+                    ref="contentRef"
+                    native-scrollbar
+                    content-style="padding: 32px;"
+                    @scroll="rememberScroll">
+                    <slot />
+                  </n-layout-content>
+                  <n-layout-footer id="qiln-status-bar" bordered class="status-bar" />
+                </div>
               </n-layout>
             </n-layout>
           </n-loading-bar-provider>
@@ -81,6 +82,7 @@
     NLayout,
     NLayoutHeader,
     NLayoutContent,
+    NLayoutFooter,
     NDropdown,
     NAvatar,
     darkTheme,
@@ -302,15 +304,27 @@
     background-color: rgba(255, 255, 255, 0.08);
   }
 
-  .qiln-content {
+  .qiln-main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    overflow: hidden;
     border-style: solid;
     border-width: 1px 0 0 1px;
     border-top-left-radius: var(--qiln-surface-radius);
   }
 
-  .qiln-sidebar.is-expanded + .qiln-content {
+  .qiln-sidebar.is-expanded + .qiln-main {
     border-left-width: 0;
     border-top-left-radius: 0;
+  }
+
+  .status-bar {
+    display: flex;
+    flex: 0 0 var(--qiln-row-height);
+    align-items: center;
+    padding: 0 16px;
+    font-size: 12px;
   }
 
   .qiln-sidebar {

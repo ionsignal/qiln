@@ -1,7 +1,7 @@
 <template>
   <n-flex inline align="center" :size="7" :wrap="false">
     <n-spin v-if="summary.operation !== null && !stale" :size="12" />
-    <span v-else class="status-dot" :data-tone="headline.tone" aria-hidden="true" />
+    <status-dot v-else :tone="headline.tone" />
     <n-text>{{ headline.label }}</n-text>
     <n-text v-if="elapsed !== null" depth="3" class="elapsed">{{ elapsed }}</n-text>
   </n-flex>
@@ -14,6 +14,7 @@
   import { useCapsuleContext } from '../../composables/useCapsuleContext'
   import { useClock } from '../../composables/useClock'
   import { capsuleHeadline, formatElapsed } from '../../presentation'
+  import StatusDot from './StatusDot.vue'
 
   const props = defineProps<{
     summary: CapsuleSummary
@@ -31,34 +32,5 @@
 <style scoped>
   .elapsed {
     font-variant-numeric: tabular-nums;
-  }
-
-  .status-dot {
-    width: 6px;
-    height: 6px;
-    flex-shrink: 0;
-    border-radius: 50%;
-    background-color: currentColor;
-    opacity: 0.45;
-  }
-
-  .status-dot[data-tone='success'] {
-    background-color: var(--qiln-telemetry-healthy);
-    opacity: 1;
-  }
-
-  .status-dot[data-tone='info'] {
-    background-color: var(--qiln-telemetry-cool);
-    opacity: 1;
-  }
-
-  .status-dot[data-tone='warning'] {
-    background-color: var(--qiln-telemetry-elevated);
-    opacity: 1;
-  }
-
-  .status-dot[data-tone='error'] {
-    background-color: var(--qiln-telemetry-critical);
-    opacity: 1;
   }
 </style>

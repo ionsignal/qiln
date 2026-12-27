@@ -3,14 +3,15 @@
     <nav aria-label="Capsule navigation">
       <a :href="capsulesHref" class="back-link">
         <icon :path="mdiArrowLeft" :size="16" aria-hidden="true" />
-        <span>Back to capsules</span>
+        <span>Capsules</span>
       </a>
     </nav>
-    <capsule-detail-dashboard
+    <capsule-workspace
       :key="page.detail.capsule.capsuleId"
       :detail="page.detail"
       :snapshots="page.snapshots"
-      :ssh-access="page.sshAccess" />
+      :ssh-access="page.sshAccess"
+      sync-controls-to="#qiln-status-bar" />
   </n-flex>
 </template>
 
@@ -23,7 +24,7 @@
   import { usePageContext } from '@/composables/usePageContext'
   import { capsulesHref, useQilnNavigation } from '@/composables/useQilnNavigation'
   import { useTRPC } from '@/composables/useTRPC'
-  import { CapsuleDetailDashboard, provideCapsules } from '@qiln/engine/client'
+  import { CapsuleWorkspace, provideCapsules } from '@qiln/engine/client'
   import { readCapsule } from './read'
   import type { Data } from './+data'
 
