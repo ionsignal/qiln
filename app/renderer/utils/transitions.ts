@@ -1,11 +1,4 @@
-/**
- * Strict mapping of allowed transition events to their payload types.
- */
-export type TransitionEventMap = {
-  start: void
-  finish: void
-  error: void
-}
+type TransitionEvent = 'start' | 'finish'
 
 type Handler = () => void
 
@@ -15,22 +8,21 @@ type Handler = () => void
  * client-side routing.
  */
 class TransitionBus {
-  private listeners: Record<keyof TransitionEventMap, Handler[]> = {
-    start: [],
-    finish: [],
-    error: [],
+  private listeners: Record<TransitionEvent, Set<Handler>> = {
+    start: new Set(),
+    finish: new Set(),
   }
 
-  on<K extends keyof TransitionEventMap>(event: K, handler: Handler): void {
-    this.listeners[event].push(handler)
+  on(event: TransitionEvent, handler: Handler): void {
+    this.listeners[event].add(handler)
   }
 
-  off<K extends keyof TransitionEventMap>(event: K, handler: Handler): void {
-    this.listeners[event] = this.listeners[event].filter(h => h !== handler)
+  off(event: TransitionEvent, handler: Handler): void {
+    this.listeners[event].delete(handler)
   }
 
-  emit<K extends keyof TransitionEventMap>(event: K): void {
-    this.listeners[event].forEach(h => h())
+  emit(event: TransitionEvent): void {
+    this.listeners[event].forEach(handler => handler())
   }
 }
 

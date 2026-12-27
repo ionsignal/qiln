@@ -116,8 +116,8 @@
 
   provideCapsules({
     client: trpc.engine,
-    scope: () => pageContext.value,
-    read: () => trpc.engine.capsule.list.query(),
+    navigationSignal: () => pageContext.value.abortSignal,
+    read: signal => trpc.engine.capsule.list.query(undefined, { signal }),
     apply: next => {
       capsules.value = next
     },

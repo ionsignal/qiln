@@ -1,10 +1,10 @@
 <template>
   <n-flex vertical :size="20" class="capsule-page">
     <nav aria-label="Capsule navigation">
-      <a-link :href="capsulesHref" class="back-link">
+      <a :href="capsulesHref" class="back-link">
         <icon :path="mdiArrowLeft" :size="16" aria-hidden="true" />
         <span>Back to capsules</span>
-      </a-link>
+      </a>
     </nav>
     <capsule-detail-dashboard
       :key="page.detail.capsule.capsuleId"
@@ -18,7 +18,6 @@
   import { onMounted, ref, watch } from 'vue'
   import { NFlex } from 'naive-ui'
   import { mdiArrowLeft } from '@mdi/js'
-  import { ALink } from '@/components/ALink'
   import { Icon } from '@/components/Icon'
   import { useData } from '@/composables/useData'
   import { usePageContext } from '@/composables/usePageContext'
@@ -46,8 +45,8 @@
 
   provideCapsules({
     client: trpc.engine,
-    scope: () => pageContext.value,
-    read: () => readCapsule(trpc, capsuleId()),
+    navigationSignal: () => pageContext.value.abortSignal,
+    read: signal => readCapsule(trpc, capsuleId(), signal),
     apply: next => {
       page.value = next
     },

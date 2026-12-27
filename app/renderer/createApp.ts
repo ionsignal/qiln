@@ -1,34 +1,28 @@
-import { createSSRApp, h, shallowRef } from 'vue'
+import { computed, createSSRApp, h, shallowRef } from 'vue'
 import { setPageContext } from '@/composables/usePageContext'
 import { setData } from '@/composables/useData'
-import { objectAssign } from '@/renderer/utils/object'
-import LayoutQiln from '@/renderer/layout/LayoutQiln.vue'
-import type { PageContextServer, PageContextClient } from 'vike/types'
+import type { PageContext, PageContextClient } from 'vike/types'
 
-function createApp(pageContext: PageContextServer | PageContextClient) {
+function createApp(pageContext: PageContext) {
   const pageContextRef = shallowRef(pageContext)
-  const dataRef = shallowRef(pageContext.data)
-  const pageRef = shallowRef(pageContext.Page)
-  const layoutRef = shallowRef(pageContext.config.Layout || LayoutQiln)
   const RootComponent = () => {
-    const Layout = layoutRef.value
-    const content = pageRef.value
-    return h(Layout, null, () => h(content))
+    const { config, Page } = pageContextRef.value
+    const { Layout } = config
+    if (!Layout) {
+      throw new Error('No layout is configured for this page.')
+    }
+    return h(Layout, null, () => h(Page))
   }
   // create ssr vue app
   const app = createSSRApp(RootComponent)
   setPageContext(app, pageContextRef)
-  setData(app, dataRef)
+  setData(app, computed(() => pageContextRef.value.data))
   // app.changePage() is called upon navigation
-  objectAssign(app, {
+  return Object.assign(app, {
     changePage: (newPageContext: PageContextClient) => {
       pageContextRef.value = newPageContext
-      dataRef.value = newPageContext.data
-      pageRef.value = newPageContext.Page
-      layoutRef.value = newPageContext.config?.Layout || LayoutQiln
     },
   })
-  return app
 }
 
 export { createApp }

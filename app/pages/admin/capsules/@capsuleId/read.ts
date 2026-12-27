@@ -12,10 +12,12 @@ type Trpc = ReturnType<typeof useTRPC>
 async function readSshAccess(
   trpc: Trpc,
   capsuleId: string,
+  signal: AbortSignal,
 ): Promise<SshCapsuleAccessSummary | 'uninitialized' | 'unavailable'> {
   try {
-    return await trpc.ssh.access.get.query({ capsuleId })
+    return await trpc.ssh.access.get.query({ capsuleId }, { signal })
   } catch (error: unknown) {
+    signal.throwIfAborted()
     if (isTRPCClientError(error) && error.data?.code === 'NOT_FOUND') {
       return 'uninitialized'
     }
@@ -27,11 +29,11 @@ async function readSshAccess(
 /**
  * Reads everything the capsule page displays in one parallel pass.
  */
-export async function readCapsule(trpc: Trpc, capsuleId: string) {
+export async function readCapsule(trpc: Trpc, capsuleId: string, signal: AbortSignal) {
   const [detail, snapshots, sshAccess] = await Promise.all([
-    trpc.engine.capsule.detail.query({ capsuleId }),
-    trpc.engine.snapshot.list.query({ capsuleId }),
-    readSshAccess(trpc, capsuleId),
+    trpc.engine.capsule.detail.query({ capsuleId }, { signal }),
+    trpc.engine.snapshot.list.query({ capsuleId }, { signal }),
+    readSshAccess(trpc, capsuleId, signal),
   ])
   return { detail, snapshots, sshAccess }
 }

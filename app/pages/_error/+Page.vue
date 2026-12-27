@@ -1,14 +1,12 @@
 <template>
   <div class="center">
     <div class="error-card">
-      <n-result :status="is404 ? '404' : '500'" :title="abortTitle" :description="abortDescription">
+      <n-result :title="error.title" :description="error.description">
         <template #icon>
           <n-text type="warning"><icon size="72" :path="mdiAlertRhombus" /></n-text>
         </template>
         <template #footer>
-          <div class="action-buttons">
-            <n-button ghost size="small" type="default" @click="goHome">Go Home</n-button>
-          </div>
+          <n-button tag="a" :href="action.href" ghost size="small" type="default">{{ action.label }}</n-button>
         </template>
       </n-result>
     </div>
@@ -16,23 +14,28 @@
 </template>
 
 <script lang="ts" setup>
+  import { computed } from 'vue'
   import { usePageContext } from '@/composables/usePageContext'
+  import { capsulesHref } from '@/composables/useQilnNavigation'
   import { NText, NResult, NButton } from 'naive-ui'
-  import { navigate } from 'vike/client/router'
   import { Icon } from '@/components/Icon'
   import { mdiAlertRhombus } from '@mdi/js'
 
-  const pageContext = usePageContext()
-  const { is404, abortReason } = pageContext.value
-  const abortTitle = is404 ? 'Page Not Found' : 'Server Error'
-  const abortDescription = is404
-    ? "The page you're looking for doesn't exist."
-    : abortReason
-      ? (abortReason as string)
-      : 'Something unexpected went wrong. Please try again later.'
-  const goHome = () => {
-    navigate('/')
+  const errors = {
+    401: { title: 'Authentication required', description: 'Sign in to continue.' },
+    403: { title: 'Access denied', description: 'You do not have permission to view this page.' },
+    404: { title: 'Page not found', description: "The page you're looking for doesn't exist." },
+    410: { title: 'Resource no longer available', description: 'This resource has been removed.' },
+    429: { title: 'Too many requests', description: 'Wait a moment, then try again.' },
+    500: { title: 'Something went wrong', description: 'Please try again later.' },
+    503: { title: 'Service unavailable', description: 'Please try again shortly.' },
   }
+  const pageContext = usePageContext()
+  const status = computed(() => pageContext.value.abortStatusCode ?? (pageContext.value.is404 ? 404 : 500))
+  const error = computed(() => errors[status.value])
+  const action = computed(() =>
+    status.value === 401 ? { label: 'Sign in', href: '/login' } : { label: 'Back to capsules', href: capsulesHref },
+  )
 </script>
 
 <style scoped>

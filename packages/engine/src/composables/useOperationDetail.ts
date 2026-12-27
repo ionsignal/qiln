@@ -28,9 +28,12 @@ export function useTracedOperation(summary: () => CapsuleSummary) {
 /**
  * Live detail of one operation, without polling. A step hint re-reads it, as
  * does every authoritative page read, which replaces the summary object.
+ * Consumers key their component by operation ID.
  */
 export function useOperationDetail(summary: () => CapsuleOperationSummary) {
-  const { readOperation, onStepChange } = useCapsuleContext()
+  const { readOperation, onStepChange, navigationSignal } = useCapsuleContext()
+  const { id } = summary()
+  const disposal = new AbortController()
   const detail = shallowRef<CapsuleOperationDetail | null>(null)
   const clockOffset = ref(0)
   const readFailed = ref(false)
@@ -42,25 +45,31 @@ export function useOperationDetail(summary: () => CapsuleOperationSummary) {
       return
     }
     reading = true
-    while (readAgain) {
+    while (readAgain && !disposal.signal.aborted) {
       readAgain = false
+      const signal = AbortSignal.any([disposal.signal, navigationSignal()])
       try {
-        const next = await readOperation(summary().id)
-        clockOffset.value = Date.now() - Date.parse(next.observedAt)
-        detail.value = next
-        readFailed.value = false
+        const next = await readOperation(id, signal)
+        if (!signal.aborted) {
+          clockOffset.value = Date.now() - Date.parse(next.observedAt)
+          detail.value = next
+          readFailed.value = false
+        }
       } catch (error: unknown) {
-        readFailed.value = true
-        console.error('[useOperationDetail] Operation read failed.', error)
+        if (!signal.aborted) {
+          readFailed.value = true
+          console.error('[useOperationDetail] Operation read failed.', error)
+        }
       }
     }
     reading = false
   }
   onMounted(read)
   watch(summary, () => void read())
+  onUnmounted(() => disposal.abort())
   onUnmounted(
     onStepChange(operationId => {
-      if (operationId === summary().id) {
+      if (operationId === id) {
         void read()
       }
     }),

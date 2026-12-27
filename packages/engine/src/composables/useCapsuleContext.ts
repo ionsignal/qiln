@@ -1,4 +1,4 @@
-import { computed, inject, onMounted, onUnmounted, provide, readonly, ref } from 'vue'
+import { computed, inject, onMounted, onUnmounted, provide, readonly, ref, watch } from 'vue'
 import type { InjectionKey, Ref } from 'vue'
 import type { TRPCClient } from '@trpc/client'
 import type {
@@ -19,9 +19,9 @@ type SubmissionResult = Promise<CapsuleOperationReceipt | false>
 
 export interface ProvideCapsulesOptions<TState> {
   client: CapsuleClient
-  read: () => Promise<TState>
+  read: (signal: AbortSignal) => Promise<TState>
   apply: (state: TState) => void
-  scope?: () => unknown
+  navigationSignal: () => AbortSignal
   isEventRelevant?: (event: CapsuleInvalidation) => boolean
   onError?: (error: Error) => void
 }
@@ -39,7 +39,8 @@ export interface CapsuleContext {
   stop: (capsuleId: string) => SubmissionResult
   snapshot: (capsuleId: string) => SubmissionResult
   destroy: (capsuleId: string) => SubmissionResult
-  readOperation: (operationId: string) => Promise<CapsuleOperationDetail>
+  navigationSignal: () => AbortSignal
+  readOperation: (operationId: string, signal: AbortSignal) => Promise<CapsuleOperationDetail>
   onStepChange: (listener: StepListener) => () => void
 }
 
@@ -54,6 +55,9 @@ function toError(error: unknown, fallbackMessage: string): Error {
  * authoritative state on `resync`, which arrives whenever the stream becomes
  * live, and on relevant invalidations. A Host predicate narrows invalidations
  * for detail pages. Step invalidations reach only the views of that operation.
+ *
+ * The Host supplies the current navigation's signal, which bounds reads only.
+ * Submissions are never cancelled.
  *
  * There is no polling: a hint lost without an interruption cannot be detected,
  * so an explicit refresh remains available.
@@ -85,8 +89,8 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
     }
   }
 
-  function isCurrentScope(scope: unknown): boolean {
-    return !disposed && options.scope?.() === scope
+  function isCurrentScope(signal: AbortSignal): boolean {
+    return !disposed && !signal.aborted && options.navigationSignal() === signal
   }
 
   /**
@@ -117,15 +121,18 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
     try {
       while (refreshPending && !disposed) {
         refreshPending = false
-        const scope = options.scope?.()
+        const signal = options.navigationSignal()
+        if (signal.aborted) {
+          continue
+        }
         try {
-          const state = await options.read()
-          if (isCurrentScope(scope)) {
+          const state = await options.read(signal)
+          if (isCurrentScope(signal)) {
             options.apply(state)
             refreshError.value = null
           }
         } catch (error: unknown) {
-          if (!isCurrentScope(scope)) {
+          if (!isCurrentScope(signal)) {
             continue
           }
           const failure = toError(error, 'Failed to refresh capsule state.')
@@ -204,6 +211,10 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
     })
   }
 
+  watch(options.navigationSignal, () => {
+    refreshError.value = null
+  })
+
   onMounted(openStream)
 
   onUnmounted(() => {
@@ -232,7 +243,8 @@ export function provideCapsules<TState>(options: ProvideCapsulesOptions<TState>)
     stop: capsuleId => submit('stop', capsuleId, idempotencyKey => capsule.stop.mutate({ capsuleId, idempotencyKey })),
     snapshot: capsuleId => submit('snapshot', capsuleId, idempotencyKey => snapshot.create.mutate({ capsuleId, idempotencyKey })),
     destroy: capsuleId => submit('destroy', capsuleId, idempotencyKey => capsule.destroy.mutate({ capsuleId, idempotencyKey, force: false })),
-    readOperation: operationId => operation.detail.query({ operationId }),
+    navigationSignal: options.navigationSignal,
+    readOperation: (operationId, signal) => operation.detail.query({ operationId }, { signal }),
     onStepChange,
   }
 

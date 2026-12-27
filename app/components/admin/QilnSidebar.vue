@@ -33,7 +33,6 @@
 <script setup lang="ts">
   import { computed, h } from 'vue'
   import { NLayoutSider, NMenu, NTag, NText, type MenuNodeProps, type MenuOption } from 'naive-ui'
-  import { ALink } from '@/components/ALink'
   import { Icon } from '@/components/Icon'
   import { capsulesHref, useQilnNavigation, type NavigationItem } from '@/composables/useQilnNavigation'
   import { sidebarMenuOverrides } from '@/renderer/layout/adminThemeOverrides'
@@ -74,12 +73,7 @@
       key: href ?? label,
       disabled: !href,
       label: href
-        ? () =>
-            h(
-              ALink,
-              { href, title: label, 'aria-current': href === activeHref.value ? 'page' : undefined },
-              () => label,
-            )
+        ? () => h('a', { href, title: label, 'aria-current': href === activeHref.value ? 'page' : undefined }, label)
         : label,
       icon: icon ? () => h(Icon, { path: icon, size: 16, 'aria-hidden': true }) : undefined,
     }

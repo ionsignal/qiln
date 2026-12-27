@@ -4,35 +4,6 @@ import vue from '@vitejs/plugin-vue'
 import { defineConfig, type UserConfig, type Plugin } from 'vite'
 
 /**
- * Resolves the conflict between Vike's legacy `manualChunks` and our modern
- * Rolldown `codeSplitting` configuration. This is a temporary solution until
- * Vike completely supports Vite v8/v9 out-of-the-box.
- */
-function silenceVikeManualChunksWarning(): Plugin {
-  return {
-    name: 'qiln:silence-vike-manual-chunks',
-    enforce: 'post',
-    configResolved(config) {
-      const rolldownOutput = config.build?.rolldownOptions?.output
-      const rollupOutput = config.build?.rollupOptions?.output
-      const isOutput = (value: unknown): value is Record<string, unknown> =>
-        typeof value === 'object' && value !== null && !Array.isArray(value)
-      const stripManualChunks = (output: unknown) => {
-        if (!output) return
-        const outputs: unknown[] = Array.isArray(output) ? output : [output]
-        for (const options of outputs) {
-          if (isOutput(options) && options.codeSplitting && options.manualChunks) {
-            delete options.manualChunks
-          }
-        }
-      }
-      stripManualChunks(rolldownOutput)
-      stripManualChunks(rollupOutput)
-    },
-  }
-}
-
-/**
  * Intercepts explicit CSS imports from our local packages during development
  * and serves an empty string. This prevents CSS duplication without needing
  * dummy files.
@@ -60,7 +31,7 @@ function ignorePackageCssInDev(isDev: boolean): Plugin {
 export default defineConfig(({ isSsrBuild, command }): UserConfig => {
   const isDev = command === 'serve'
   return {
-    plugins: [!process.env.VITEST && vike(), vue(), silenceVikeManualChunksWarning(), ignorePackageCssInDev(isDev)],
+    plugins: [!process.env.VITEST && vike(), vue(), ignorePackageCssInDev(isDev)],
     build: {
       target: 'esnext',
       chunkSizeWarningLimit: isSsrBuild ? 1500 : 900,

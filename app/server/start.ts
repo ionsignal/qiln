@@ -90,12 +90,9 @@ async function createFastifyServer(config: EnvironmentConfig) {
     const pageContext = await renderPage({
       trpc,
       user,
-      redirectTo: null,
       urlOriginal: request.raw.url ?? '/',
+      abortSignal: request.signal,
     })
-    if (!pageContext.httpResponse) {
-      return reply.callNotFound()
-    }
     const { statusCode, headers, getReadableNodeStream } = pageContext.httpResponse
     headers.forEach(([name, value]) => reply.header(name, value))
     reply.status(statusCode)

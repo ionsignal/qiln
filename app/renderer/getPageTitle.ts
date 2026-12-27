@@ -1,17 +1,12 @@
 import type { PageContext } from 'vike/types'
 
 function getPageTitle(pageContext: PageContext): string {
-  const titleConfig = pageContext.config.title
-  if (typeof (pageContext.data as any)?.title === 'string') {
-    return (pageContext.data as any).title
+  const { data } = pageContext
+  if (typeof data === 'object' && data !== null && 'title' in data && typeof data.title === 'string') {
+    return data.title
   }
-  if (typeof titleConfig === 'string') {
-    return titleConfig
-  }
-  if (typeof titleConfig === 'function') {
-    return titleConfig(pageContext)
-  }
-  return 'Qiln'
+  const { title = 'Qiln' } = pageContext.config
+  return typeof title === 'function' ? title(pageContext) : title
 }
 
 export { getPageTitle }

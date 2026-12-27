@@ -13,8 +13,9 @@ export async function data(pageContext: PageContextServer | PageContextClient): 
     throw render(404)
   }
   try {
-    return await readCapsule(useTRPC(pageContext), capsuleId.data)
+    return await readCapsule(useTRPC(pageContext), capsuleId.data, pageContext.abortSignal)
   } catch (error: unknown) {
+    pageContext.abortSignal.throwIfAborted()
     if (isTRPCClientError(error) && error.data?.code === 'NOT_FOUND') {
       throw render(404)
     }

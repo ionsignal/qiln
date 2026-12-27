@@ -46,10 +46,12 @@
                 <qiln-rail />
                 <qiln-sidebar />
                 <n-layout-content
+                  ref="contentRef"
                   :style="{ borderColor: adminThemeOverrides.common?.dividerColor }"
                   class="qiln-content"
                   native-scrollbar
-                  content-style="padding: 32px;">
+                  content-style="padding: 32px;"
+                  @scroll="rememberScroll">
                   <slot />
                 </n-layout-content>
               </n-layout>
@@ -64,7 +66,7 @@
 <script lang="ts" setup>
   import 'vfonts/Roboto.css'
   import 'vfonts/FiraCode.css'
-  import { h, computed, ref, onMounted, onUnmounted, defineComponent } from 'vue'
+  import { h, computed, ref, watch, onMounted, onUnmounted, defineComponent } from 'vue'
   import { navigate } from 'vike/client/router'
   import { mdiChevronDown, mdiLogout, mdiMagnify } from '@mdi/js'
   import {
@@ -87,6 +89,7 @@
     type AutoCompleteInst,
     type AutoCompleteOption,
     type DropdownOption,
+    type LayoutInst,
   } from 'naive-ui'
   import { Icon } from '@/components/Icon'
   import { usePageContext } from '@/composables/usePageContext'
@@ -96,6 +99,7 @@
   import { adminThemeOverrides } from '@/renderer/layout/adminThemeOverrides'
   import QilnRail from '@/components/admin/QilnRail.vue'
   import QilnSidebar from '@/components/admin/QilnSidebar.vue'
+  import type { PageContext } from 'vike/types'
 
   const TransitionDispatcher = defineComponent({
     name: 'TransitionDispatcher',
@@ -103,18 +107,15 @@
       const loadingBar = useLoadingBar()
       const onStart = () => loadingBar.start()
       const onFinish = () => loadingBar.finish()
-      const onError = () => loadingBar.error()
 
       onMounted(() => {
         transitionBus.on('start', onStart)
         transitionBus.on('finish', onFinish)
-        transitionBus.on('error', onError)
       })
 
       onUnmounted(() => {
         transitionBus.off('start', onStart)
         transitionBus.off('finish', onFinish)
-        transitionBus.off('error', onError)
       })
 
       return () => null
@@ -131,6 +132,36 @@
   const isSearchFocused = ref(false)
   const username = computed(() => pageContext.value.user?.username ?? '')
   const initials = computed(() => username.value.slice(0, 2).toUpperCase() || '?')
+  const contentRef = ref<LayoutInst | null>(null)
+  const scrollPositions = new Map<string, number>()
+
+  function scrollKey({ urlParsed }: PageContext): string {
+    return `${urlParsed.pathname}${urlParsed.searchOriginal ?? ''}`
+  }
+
+  function rememberScroll(event: Event): void {
+    if (event.target instanceof Element) {
+      scrollPositions.set(scrollKey(pageContext.value), event.target.scrollTop)
+    }
+  }
+
+  watch(
+    pageContext,
+    (next, previous) => {
+      if (next.isHistoryNavigation) {
+        contentRef.value?.scrollTo({ top: scrollPositions.get(scrollKey(next)) ?? 0 })
+      } else if (next.urlParsed.pathname !== previous.urlParsed.pathname) {
+        contentRef.value?.scrollTo({ top: 0 })
+      }
+    },
+    { flush: 'post' },
+  )
+
+  watch(
+    () => pageContext.value.user?.id,
+    () => scrollPositions.clear(),
+    { flush: 'sync' },
+  )
 
   const focusSearchOnShortcut = (event: KeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {

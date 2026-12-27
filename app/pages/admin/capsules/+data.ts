@@ -9,9 +9,11 @@ export type Data = {
 
 export async function data(pageContext: PageContextServer | PageContextClient): Promise<Data> {
   const trpc = useTRPC(pageContext)
+  const { abortSignal: signal } = pageContext
   const [capsules, manifest] = await Promise.all([
-    trpc.engine.capsule.list.query(),
-    trpc.engine.blueprint.list.query().catch((error: unknown) => {
+    trpc.engine.capsule.list.query(undefined, { signal }),
+    trpc.engine.blueprint.list.query(undefined, { signal }).catch((error: unknown) => {
+      signal.throwIfAborted()
       console.error('[Qiln Admin] Blueprint catalog unavailable:', error)
       return null
     }),
