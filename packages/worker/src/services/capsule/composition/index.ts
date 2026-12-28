@@ -19,7 +19,8 @@ import { composeDestroyCapability } from './destroy'
 import { composeRoutingCapability } from './routing'
 import { composeRuntimeCapability } from './runtime'
 import { composeCreateSnapshotCapability, composeSnapshotCapability } from './snapshot'
-import type { SeedCache, SeedRecipeCatalog } from '../../seed'
+import type { RecipeCatalog } from '../../recipe/catalog'
+import type { SeedCache } from '../../seed'
 import type { CaddyClient } from '../../../caddy'
 import type { WorkerRoutingConfig } from '../../../types'
 import type { ProjectService } from '../../project'
@@ -49,25 +50,13 @@ export interface ComposeCapsuleServiceOptions<
   routing: WorkerRoutingConfig
   bindings: HostBindings
   blueprints: CapsuleBlueprintRegistry
-  recipes: SeedRecipeCatalog
+  recipes: RecipeCatalog
   seeds: SeedCache<TDatabase, TTables>
   supervisor: OperationSupervisor
 }
 
 /**
  * Composes the complete capsule-domain dependency graph for one Worker runtime.
- *
- * The runtime owns the shared seed cache and waiter lifecycle. Every create
- * executor uses that cache. Destroy receives only its transactional publication
- * guard, never a shared-artifact mutation capability.
- *
- * Operation-specific acceptance, execution, provider fencing, compensation,
- * terminal classification, and abandonment policy remain inside their vertical
- * slices.
- *
- * Composition is synchronous and performs no database access, provider
- * mutation, command registration, reconciliation, event publication, or
- * operation scheduling.
  */
 export function composeCapsuleService<TDatabase extends PostgresJsDatabase, TTables extends CapsuleTables>(
   options: ComposeCapsuleServiceOptions<TDatabase, TTables>,

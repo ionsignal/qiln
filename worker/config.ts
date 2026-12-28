@@ -29,7 +29,7 @@ const environment = z.object({
  * No Web dotenv loading. A configured credential file replaces, rather than
  * supplements, the process environment as the source of service secrets.
  *
- * The catalog root is the only catalog setting. Its blueprint and seed
+ * The catalog root is the only catalog setting. Its blueprint and recipe
  * directories are derived here, so no other layer assumes the layout.
  */
 export async function loadWorkerConfig(): Promise<WorkerRuntimeConfig> {
@@ -46,7 +46,7 @@ export async function loadWorkerConfig(): Promise<WorkerRuntimeConfig> {
     nats: { servers: env.NATS_SERVERS, token: credential.natsToken },
     catalog: {
       blueprints: path.join(catalog, 'blueprints'),
-      seeds: path.join(catalog, 'seeds'),
+      recipes: path.join(catalog, 'recipes'),
     },
     bindings: await readHostBindings(env.QILN_HOST_BINDINGS_PATH),
     incus: {

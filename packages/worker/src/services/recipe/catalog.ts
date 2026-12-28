@@ -15,19 +15,11 @@ import { IncusError } from '../../errors'
 const MAX_RECIPE_FILE_BYTES = 4 * 1024 * 1024
 
 /**
- * Reads reviewed seed recipes from the catalog on demand.
- *
- * Only recipes that loaded Blueprints require are ever read, so a host without
- * recipe-backed Blueprints still starts. Recipe names are Blueprint identifiers
- * and cannot traverse outside the catalog.
+ * Reads reviewed recipes from the catalog on demand.
  */
-export class SeedRecipeCatalog {
+export class RecipeCatalog {
   constructor(private readonly directory: string) {}
 
-  /**
-   * Proves every loaded Blueprint's recipe requirement matches the catalog, so
-   * a stale pin fails at boot instead of at the first create.
-   */
   public async verify(blueprints: readonly CapsuleBlueprint[]): Promise<void> {
     for (const { recipe } of blueprints) {
       if (recipe) {

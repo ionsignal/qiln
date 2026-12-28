@@ -1,0 +1,27 @@
+schema_version: 1
+name: comfyui
+revision: 1
+
+platform:
+  architecture: amd64
+
+sources:
+  - name: comfyui
+    repository: https://github.com/Comfy-Org/ComfyUI.git
+    commit: 0df3a9ad36e5b8edd36cda568a3a2475a9b3f7fd
+    destination: '.'
+  - name: comfyui-manager
+    repository: https://github.com/Comfy-Org/ComfyUI-Manager.git
+    commit: a5713b530a14b777863d78c2896e7c9ba0cc53bf
+    destination: custom_nodes/comfyui-manager
+
+  - name: comfyui-model-linker
+    repository: https://github.com/kianxyzw/comfyui-model-linker.git
+    commit: 0e40963c007a702de292aa5af6b4ffdd1b821dcb
+    destination: custom_nodes/comfyui-model-linker
+
+uv:
+  version: '0.13.16'
+  sha256: 26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806
+
+timeout_seconds: 3600

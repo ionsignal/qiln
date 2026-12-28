@@ -25,12 +25,12 @@ const catalog = {
     guidance: 'Submit the operation again.',
   },
   RECIPE_INSTALLATION_FAILED: {
-    message: 'The recipe installation script failed.',
+    message: 'The recipe could not check out its repositories or install the application.',
     guidance: 'Review the recipe revision before creating another capsule from this Blueprint.',
   },
   SEED_UNAVAILABLE: {
     message: 'The shared installation this capsule waited for was not published.',
-    guidance: 'Create the capsule again to start a new installation.',
+    guidance: 'Create the capsule again. Contact an operator if the shared installation remains unavailable.',
   },
   SOURCE_CHANGED: {
     message: 'A pinned volume source changed after the capsule was accepted.',

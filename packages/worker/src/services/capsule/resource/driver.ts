@@ -5,8 +5,6 @@ import {
   type CapsuleVolumeSourcePin,
 } from '@qiln/core/server'
 import { IncusError } from '../../../errors'
-import type { IncusClient } from '../../../incus/client/index'
-import type { ProjectService } from '../../project'
 import type {
   InstanceCreateInput,
   ProvisioningFileWriteInput,
@@ -14,15 +12,11 @@ import type {
   VolumeDeleteInput,
   VolumeSourceRef,
 } from './types'
+import type { IncusClient } from '../../../incus/client/index'
+import type { ProjectService } from '../../project'
 
 /**
  * Provider capability for capsule-owned resources.
- *
- * Snapshot sources may belong to another project, including the shared seed
- * project. Every destination and compensation target must belong to a capsule
- * namespace. Shared artifact mutations belong exclusively to SeedProvider.
- *
- * The operation executor owns mutation ordering, durable intent and accounting.
  */
 export class CapsuleResourceDriver {
   constructor(
@@ -38,9 +32,6 @@ export class CapsuleResourceDriver {
     await this.incus.images.verify(pin)
   }
 
-  /**
-   * Observes the provider's creation time for one exact snapshot.
-   */
   public async pinSnapshot(ref: VolumeSourceRef): Promise<CapsuleVolumeSourcePin> {
     const { project, pool, volume, snapshot } = ref
     const { created_at: createdAt } = await this.incus.project(project).storage.snapshots.get(pool, volume, snapshot)
@@ -53,9 +44,6 @@ export class CapsuleResourceDriver {
     })
   }
 
-  /**
-   * A snapshot recreated under the same name has a different creation time.
-   */
   public async verifySource(pin: CapsuleVolumeSourcePin): Promise<void> {
     const current = await this.pinSnapshot(pin)
     if (current.createdAt !== pin.createdAt) {
@@ -86,11 +74,6 @@ export class CapsuleResourceDriver {
     await storage.delete(volume.pool, volume.volumeName)
   }
 
-  /**
-   * Instance configuration is complete before submission. Inherited profiles
-   * must not introduce additional devices or configuration into either an
-   * installation boot or a personalized capsule.
-   */
   public async createInstance(namespace: string, instance: InstanceCreateInput): Promise<void> {
     const { instances } = this.capsuleProject(namespace)
     await instances.create({
@@ -104,6 +87,19 @@ export class CapsuleResourceDriver {
       config: instance.config,
       devices: instance.devices,
     })
+  }
+
+  public async configureInstance(
+    namespace: string,
+    initial: InstanceCreateInput,
+    desired: InstanceCreateInput,
+  ): Promise<void> {
+    const { instances } = this.capsuleProject(namespace)
+    await instances.configureOffline(
+      desired.instanceName,
+      { config: initial.config, devices: initial.devices },
+      { config: desired.config, devices: desired.devices },
+    )
   }
 
   public async deleteInstance(namespace: string, instanceName: string): Promise<void> {
@@ -125,10 +121,6 @@ export class CapsuleResourceDriver {
     await project.files.write(instanceName, file.path, content, options)
   }
 
-  /**
-   * The caller derives the namespace from the authenticated owner's durable
-   * identity. Reject an empty or shared destination before provider dispatch.
-   */
   private capsuleProject(namespace: string) {
     if (namespace.trim() === '' || namespace !== namespace.trim() || namespace === SEED_BUILD_PROJECT) {
       throw new IncusError('Capsule resource mutations require an owner project.', 'CONFLICT')

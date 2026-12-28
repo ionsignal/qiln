@@ -18,6 +18,7 @@ import {
   type SeedPublishedSource,
 } from '@qiln/core/server'
 import { IncusError } from '../../errors'
+import { checkoutDigest } from '../recipe/checkout'
 import type { SeedBuild, SeedRequirement, SeedUse } from './types'
 
 /**
@@ -56,6 +57,7 @@ export function seedRequirement(
     identity: SeedBuildIdentitySchema.parse({
       policyVersion: SEED_BUILD_POLICY_VERSION,
       recipeDigest: recipe.digest,
+      checkoutDigest,
       imageFingerprint: rootfsImagePin.fingerprint,
       architecture: 'amd64',
       mountPath: volume.mount_path,

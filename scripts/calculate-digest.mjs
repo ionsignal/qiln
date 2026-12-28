@@ -36,7 +36,7 @@ function main() {
     throw new Error('Usage: node scripts/calculate-digest.mjs <name> [revision]')
   }
   const name = CapsuleBlueprintIdentifierSchema.parse(recipe)
-  const directory = path.resolve(import.meta.dirname, '../catalog/seeds', name)
+  const directory = path.resolve(import.meta.dirname, '../catalog/recipes', name)
   if (!lstatSync(directory).isDirectory()) {
     throw new Error(`Recipe '${name}' must be a regular catalog directory.`)
   }

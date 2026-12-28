@@ -11,6 +11,7 @@ import type { CapsuleEventDefinition } from '../definitions'
 export const CapsuleOperationEventName = {
   OPERATION_CHANGED: 'capsule.operation.changed',
   OPERATION_STEP_CHANGED: 'capsule.operation.step.changed',
+  OPERATION_PROGRESS_CHANGED: 'capsule.operation.progress.changed',
 } as const
 
 export type CapsuleOperationEventName = (typeof CapsuleOperationEventName)[keyof typeof CapsuleOperationEventName]
@@ -18,6 +19,7 @@ export type CapsuleOperationEventName = (typeof CapsuleOperationEventName)[keyof
 export const CapsuleOperationEventNameValues = [
   CapsuleOperationEventName.OPERATION_CHANGED,
   CapsuleOperationEventName.OPERATION_STEP_CHANGED,
+  CapsuleOperationEventName.OPERATION_PROGRESS_CHANGED,
 ] as const
 
 export const CapsuleOperationChangedEventSchema = z
@@ -42,12 +44,23 @@ export const CapsuleOperationStepChangedEventSchema = z
   })
   .strict()
 
+export const CapsuleOperationProgressChangedEventSchema = z
+  .object({
+    type: z.literal(CapsuleOperationEventName.OPERATION_PROGRESS_CHANGED),
+    target: TargetOwnerSchema,
+    capsuleId: z.uuid(),
+    operationId: z.uuid(),
+  })
+  .strict()
+
 export type CapsuleOperationChangedEvent = z.infer<typeof CapsuleOperationChangedEventSchema>
 export type CapsuleOperationStepChangedEvent = z.infer<typeof CapsuleOperationStepChangedEventSchema>
+export type CapsuleOperationProgressChangedEvent = z.infer<typeof CapsuleOperationProgressChangedEventSchema>
 
 export const CapsuleOperationEventSchemas = [
   CapsuleOperationChangedEventSchema,
   CapsuleOperationStepChangedEventSchema,
+  CapsuleOperationProgressChangedEventSchema,
 ] as const
 
 export const CapsuleOperationEventDefinitions = {
@@ -69,6 +82,17 @@ export const CapsuleOperationEventDefinitions = {
     target: {
       type: TargetType.OWNER,
       resolve(payload: CapsuleOperationStepChangedEvent) {
+        return payload.target
+      },
+    },
+  }),
+  [CapsuleOperationEventName.OPERATION_PROGRESS_CHANGED]: defineCapsuleEvent({
+    kind: 'capsule.event',
+    name: CapsuleOperationEventName.OPERATION_PROGRESS_CHANGED,
+    schema: CapsuleOperationProgressChangedEventSchema,
+    target: {
+      type: TargetType.OWNER,
+      resolve(payload: CapsuleOperationProgressChangedEvent) {
         return payload.target
       },
     },

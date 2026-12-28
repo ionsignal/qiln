@@ -234,5 +234,5 @@ applications:
 recipe:
   name: comfyui
   revision: 1
-  digest: sha256:648575fb479e5211d972c71c2236dc63a64b864e9e34d308fe5c53bb3adc2931
+  digest: sha256:049528240841fcc0357927b4c429ac2e93269a8287e66e4d9d03315fae1060bb
   volume: app

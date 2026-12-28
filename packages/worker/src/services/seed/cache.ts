@@ -1,5 +1,5 @@
 import { IncusError } from '../../errors'
-import { consumerSource, publishedSource } from './identity'
+import { consumerSource } from './identity'
 import { SeedWaiters } from './waiters'
 import type { SeedProvider } from './provider'
 import type { SeedStore } from './store'
@@ -11,9 +11,6 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
  * Coordinates publication and consumer availability inside supervised create
  * executors. It owns no scheduler, database connection or independent job.
  *
- * Executors use this cache exclusively. `store` stays public only for
- * participants that run inside their own transactions (acceptance evidence and
- * destroy planning).
  */
 export class SeedCache<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -66,17 +63,25 @@ export class SeedCache<
   /**
    * Publication becomes independent of the builder at the ready transaction.
    * The caller must not compensate the source while publication is uncertain.
+   *
+   * `onPublishing` runs once the build has durably entered publication. It is a
+   * progress hint and must not throw.
    */
-  public async publish(operationId: string, buildId: string, installedBuild: SeedBuild): Promise<void> {
+  public async publish(
+    operationId: string,
+    buildId: string,
+    installedBuild: SeedBuild,
+    onPublishing: () => Promise<void>,
+  ): Promise<void> {
     const origin = await this.store.source(operationId, buildId)
     const source = await this.provider.inspectSource(installedBuild, origin)
     const copying = await this.store.record(operationId, buildId, { kind: 'copy_intent', source })
+    await onPublishing()
     const volumeCreatedAt = await this.provider.copy(copying, origin)
     await this.store.record(operationId, buildId, { kind: 'copied', volumeCreatedAt })
     const snapshotting = await this.store.record(operationId, buildId, { kind: 'snapshot_intent' })
     const snapshot = await this.provider.snapshot(snapshotting)
-    const published = await this.store.record(operationId, buildId, { kind: 'published', source: snapshot })
-    publishedSource(published)
+    await this.store.record(operationId, buildId, { kind: 'published', source: snapshot })
     this.waiters.notify(operationId)
   }
 

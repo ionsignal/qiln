@@ -5,18 +5,13 @@ import {
   type CapsulePersistence,
   type CapsuleTables,
 } from '@qiln/core/server'
-import type { PersistedCapsuleOperation } from './types'
+import type { CapsuleOperationTransitionOutput, PersistedCapsuleOperation } from './types'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+
+export type WaitingCapsuleOperation = Pick<CapsuleOperationTransitionOutput, 'ownerId' | 'capsuleId' | 'operationId'>
 
 /**
  * Generic read-only access to durable capsule operations.
- *
- * This reader loads base-ledger fields, including persisted destroy force
- * policy. Operation-specific repositories are responsible for joining and
- * validating their extension rows and applying the recorded policy.
- *
- * This reader does not make idempotency decisions, mutate durable state,
- * classify abandoned operations, or construct operation-specific receipts.
  */
 export class CapsuleOperationReader<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -54,6 +49,26 @@ export class CapsuleOperationReader<
       .where(inArray(persistence.status, CapsuleOperationNonterminalStatusValues))
       .orderBy(asc(persistence.acceptedAt), asc(persistence.id))
     return operations.map(operation => this.toPersistedOperation(operation))
+  }
+
+  public async listWaiting(builderOperationId: string): Promise<WaitingCapsuleOperation[]> {
+    const { capsuleOperations, capsuleSeedBindings, seedBuilds } = this.persistence.tables
+    return await this.persistence.db
+      .select({
+        ownerId: capsuleOperations.ownerId,
+        capsuleId: capsuleOperations.capsuleId,
+        operationId: capsuleOperations.id,
+      })
+      .from(seedBuilds)
+      .innerJoin(capsuleSeedBindings, eq(capsuleSeedBindings.buildId, seedBuilds.id))
+      .innerJoin(capsuleOperations, eq(capsuleOperations.id, capsuleSeedBindings.operationId))
+      .where(
+        and(
+          eq(seedBuilds.builderOperationId, builderOperationId),
+          eq(capsuleSeedBindings.role, 'waiter'),
+          inArray(capsuleOperations.status, CapsuleOperationNonterminalStatusValues),
+        ),
+      )
   }
 
   private toPersistedOperation(

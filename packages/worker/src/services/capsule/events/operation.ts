@@ -4,19 +4,12 @@ import {
   type CapsuleChannel,
   type CapsuleEventInput,
 } from '@qiln/core/server'
+import type { WaitingCapsuleOperation } from '../operations/shared/operationReader'
 import type { CapsuleOperationStepTransition, CapsuleOperationTransitionOutput } from '../operations/shared/types'
 
 /**
  * Publishes best-effort invalidation hints for committed capsule operation and
  * operation-step transitions.
- *
- * Inputs must come from committed repository output or a fresh durable read
- * after commit. The publisher deliberately accepts no operation-specific
- * domain references, provider data, failure diagnostics, request context, or
- * original command payload.
- *
- * Consumers must refetch PostgreSQL-authoritative operation state after
- * receiving an event. Event delivery and ordering are not guaranteed.
  */
 export class CapsuleOperationEventPublisher {
   constructor(private readonly channel: CapsuleChannel) {}
@@ -54,6 +47,22 @@ export class CapsuleOperationEventPublisher {
         stepStatus: step.stepStatus,
       },
       `committed step '${step.stepKey}' of operation '${step.operationId}' status '${step.stepStatus}'`,
+    )
+  }
+
+  public publishProgressChanged(operation: WaitingCapsuleOperation): void {
+    this.send(
+      CapsuleOperationEventName.OPERATION_PROGRESS_CHANGED,
+      {
+        type: CapsuleOperationEventName.OPERATION_PROGRESS_CHANGED,
+        target: {
+          type: TargetType.OWNER,
+          id: operation.ownerId,
+        },
+        capsuleId: operation.capsuleId,
+        operationId: operation.operationId,
+      },
+      `shared installation progress for operation '${operation.operationId}'`,
     )
   }
 

@@ -4,9 +4,10 @@ import { OperationSupervisor, WorkerAuthority } from './coordination'
 import { CaddyClient } from './caddy'
 import { IncusClient } from './incus/client'
 import { ProjectService } from './services/project'
-import { composeCapsuleService, type CapsuleService } from './services/capsule'
-import { SeedCache, SeedProvider, SeedRecipeCatalog, SeedStore } from './services/seed'
+import { RecipeCatalog } from './services/recipe/catalog'
 import { SshAuthorizedKeysSyncService } from './services/ssh'
+import { SeedCache, SeedProvider, SeedStore } from './services/seed'
+import { composeCapsuleService, type CapsuleService } from './services/capsule'
 import { validatePreviewConfig } from './services/capsule/routing/preview/config'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { WorkerRuntimeOptions } from './types'
@@ -49,7 +50,7 @@ export class QilnWorkerRuntime<
 
   private readonly incus: IncusClient
   private readonly caddy: CaddyClient
-  private readonly recipes: SeedRecipeCatalog
+  private readonly recipes: RecipeCatalog
   private readonly supervisor: OperationSupervisor
   private readonly authority: WorkerAuthority
   private readonly seedCache: SeedCache<TDatabase, TTables>
@@ -66,7 +67,7 @@ export class QilnWorkerRuntime<
     validatePreviewConfig(config.routing)
 
     this.blueprintDirectory = config.catalog.blueprints
-    this.recipes = new SeedRecipeCatalog(config.catalog.seeds)
+    this.recipes = new RecipeCatalog(config.catalog.recipes)
     this.supervisor = new OperationSupervisor()
     this.incus = new IncusClient(config.incus)
     this.caddy = new CaddyClient(config.caddy)

@@ -1,3 +1,5 @@
+import type { RecipeStepKey } from '../../../../recipe/steps'
+
 /**
  * Execution phases include durable accounting steps and work that has no step
  * row. Values also identify diagnostics and accounting records.
@@ -12,8 +14,6 @@ export const CapsuleCreatePhase = {
   ENSURE_NAMESPACE: 'ensure_namespace',
   CREATE_INSTALLATION_VOLUME: 'create_installation_volume',
   CREATE_INSTALLATION_INSTANCE: 'create_installation_instance',
-  INSTALL_RECIPE: 'install_recipe',
-  PUBLISH_SEED: 'publish_seed',
   BEGIN_PERSONALIZATION: 'begin_personalization',
   RECORD_BIND_MOUNTS: 'record_bind_mounts',
   CREATE_VOLUMES: 'create_volumes',
@@ -29,4 +29,4 @@ export const CapsuleCreatePhase = {
   CLASSIFY_ABANDONED: 'startup_abandoned_operation_classification',
 } as const
 
-export type CapsuleCreatePhase = (typeof CapsuleCreatePhase)[keyof typeof CapsuleCreatePhase]
+export type CapsuleCreatePhase = (typeof CapsuleCreatePhase)[keyof typeof CapsuleCreatePhase] | RecipeStepKey

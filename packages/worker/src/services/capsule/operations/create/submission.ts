@@ -13,7 +13,7 @@ import type { CapsuleCreateExecutor } from './executor'
 import type { CapsuleCreateAcceptance } from './persistence/acceptance'
 import type { OperationSupervisor } from '../../../../coordination'
 import type { IncusImagesClient } from '../../../../incus/client/images'
-import type { SeedRecipeCatalog } from '../../../seed'
+import type { RecipeCatalog } from '../../../recipe/catalog'
 import type { PlacementService } from '../../placement'
 import type { CapsuleResourceDriver } from '../../resource/driver'
 import type { CapsuleSnapshotStore } from '../../snapshot/store'
@@ -32,7 +32,7 @@ export interface CapsuleCreateSubmissionDependencies<
   executor: CapsuleCreateExecutor<TDatabase, TTables>
   supervisor: OperationSupervisor
   blueprints: CapsuleBlueprintRegistry
-  recipes: SeedRecipeCatalog
+  recipes: RecipeCatalog
   images: IncusImagesClient
   driver: CapsuleResourceDriver
   placement: PlacementService<TDatabase, TTables>
@@ -44,10 +44,6 @@ export interface CapsuleCreateSubmissionDependencies<
 /**
  * Accepts or replays capsule creation and forking, and schedules only newly
  * accepted work.
- *
- * Mutable Blueprint and recipe catalog state is consulted only after the
- * acceptance boundary has confirmed that no durable idempotent replay exists.
- * Once accepted, the executor reloads immutable evidence from PostgreSQL.
  */
 export class CapsuleCreateSubmissionService<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -142,11 +138,7 @@ export class CapsuleCreateSubmissionService<
     operationEvents.publishChanged(accepted.operation)
     stateEvents.publishChanged(accepted.operation.ownerId, accepted.capsule)
     const operationId = accepted.receipt.operationId
-
-    // A false result leaves the durable operation accepted. The next Worker
-    // startup will classify it without issuing provider mutations.
     supervisor.schedule(operationId, () => executor.execute(operationId))
-
     return accepted.receipt
   }
 }

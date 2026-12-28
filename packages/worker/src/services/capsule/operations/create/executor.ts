@@ -7,14 +7,14 @@ import {
   type CapsuleTables,
 } from '@qiln/core/server'
 import { IncusError } from '../../../../errors'
+import { RecipeStepKey } from '../../../recipe/steps'
 import { CapsuleOperationStepRunner } from '../shared'
 import { CapsuleCreatePhase } from './execution/phases'
 import { CapsuleCreateCompensationScope, type CapsuleCreateExecutionState } from './execution/state'
-import { CapsuleCreateStepKey } from './execution/steps'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+import type { RecipeInstaller, RecipeStepRecorder } from '../../../recipe/installer'
 import type { SeedCache, SeedUse } from '../../../seed'
-import type { CapsuleOperationOutcome, CapsuleOperationStepStore } from '../shared'
-import type { CapsuleCreateRecipeInstaller } from './execution/recipe'
+import type { CapsuleOperationOutcome, CapsuleOperationReader, CapsuleOperationStepStore } from '../shared'
 import type { CapsuleCreateClassification } from './persistence/classification'
 import type { CapsuleCreateCompletion } from './persistence/completion'
 import type { CapsuleCreateExecution } from './persistence/execution'
@@ -32,9 +32,10 @@ export interface CapsuleCreateExecutorDependencies<
   execution: CapsuleCreateExecution<TDatabase, TTables>
   completion: CapsuleCreateCompletion<TDatabase, TTables>
   classification: CapsuleCreateClassification<TDatabase, TTables>
+  operations: CapsuleOperationReader<TDatabase, TTables>
   steps: CapsuleOperationStepStore<TDatabase, TTables>
   provisioner: CapsuleCreateProvisioner<TDatabase, TTables>
-  installer: CapsuleCreateRecipeInstaller
+  installer: RecipeInstaller
   seeds: SeedCache<TDatabase, TTables>
   compensator: CapsuleCreateCompensation<TDatabase, TTables>
   project: ProjectService
@@ -46,6 +47,7 @@ export interface CapsuleCreateExecutorDependencies<
 interface CreateExecution {
   context: CapsuleCreateOperationContext
   state: CapsuleCreateExecutionState
+  failedPhase: CapsuleCreatePhase | null
 }
 
 /**
@@ -91,14 +93,14 @@ export class CapsuleCreateExecutor<
         name: input.name,
         namespace: this.dependencies.project.getNamespace(input.ownerId),
       }
-      run = { context, state }
+      run = { context, state, failedPhase: null }
       operationEvents.publishChanged(claimed.operation)
 
       const acceptedSeed = input.seed
       if (acceptedSeed && acceptedSeed.binding.role !== 'builder') {
         await this.step(
           run,
-          CapsuleCreateStepKey.RESOLVE_SEED,
+          CapsuleCreatePhase.RESOLVE_SEED,
           {
             buildId: acceptedSeed.build.id,
             role: acceptedSeed.binding.role,
@@ -109,14 +111,14 @@ export class CapsuleCreateExecutor<
 
       await this.step(
         run,
-        CapsuleCreateStepKey.INITIALIZE_SSH_ACCESS_FENCE,
+        CapsuleCreatePhase.INITIALIZE_SSH_ACCESS_FENCE,
         { reason: SshAccessBlockReason.CAPSULE_CREATED },
         () => this.initializeAccess(context),
       )
 
       const materialized = await this.step(
         run,
-        CapsuleCreateStepKey.MATERIALIZE_RESOURCES,
+        CapsuleCreatePhase.MATERIALIZE_RESOURCES,
         {
           blueprintName: input.blueprintPin.name,
           blueprintDigest: input.blueprintPin.digest,
@@ -128,7 +130,7 @@ export class CapsuleCreateExecutor<
 
       await this.step(
         run,
-        CapsuleCreateStepKey.VERIFY_SOURCES,
+        CapsuleCreatePhase.VERIFY_SOURCES,
         {
           provider: rootfsImagePin.provider,
           project: rootfsImagePin.project,
@@ -144,7 +146,7 @@ export class CapsuleCreateExecutor<
 
       await this.step(
         run,
-        CapsuleCreateStepKey.ENSURE_NAMESPACE,
+        CapsuleCreatePhase.ENSURE_NAMESPACE,
         {
           namespace: context.namespace,
           resourceKey: plan.project.resourceKey,
@@ -164,7 +166,7 @@ export class CapsuleCreateExecutor<
       state.completionAttempted = true
       await this.step(
         run,
-        CapsuleCreateStepKey.COMPLETE_CREATE,
+        CapsuleCreatePhase.COMPLETE_CREATE,
         {
           lifecycleStatus: 'active',
           runtimeStatus: 'offline',
@@ -183,15 +185,11 @@ export class CapsuleCreateExecutor<
         )
         return
       }
-      // An unsuccessful claim cannot prove that this invocation owns the
-      // executor. Startup abandonment classifies any accepted work left behind.
       if (run) {
         await this.fail(run, error)
       }
       throw error
     } finally {
-      // Publication normally wakes consumers immediately. This also releases
-      // waiters after failure or an unsuccessful terminal accounting write.
       seeds.notify(operationId)
     }
   }
@@ -227,47 +225,31 @@ export class CapsuleCreateExecutor<
     const { context, state } = run
     const { operationId, namespace } = context
     const buildId = seed.build.id
+    const record = this.recorder(run, buildId)
 
     await this.step(
       run,
-      CapsuleCreateStepKey.CREATE_INSTALLATION_VOLUME,
+      CapsuleCreatePhase.CREATE_INSTALLATION_VOLUME,
       { buildId, volumeName: plan.volume.blueprintVolumeName },
       () => provisioner.createVolumes(context, [plan.volume], state),
     )
 
     await this.step(
       run,
-      CapsuleCreateStepKey.CREATE_INSTALLATION_INSTANCE,
+      CapsuleCreatePhase.CREATE_INSTALLATION_INSTANCE,
       { buildId, instanceName: plan.instance.instanceName },
       () => provisioner.createInstance(context, plan.instance, state),
     )
 
-    const installed = await this.step(
-      run,
-      CapsuleCreateStepKey.INSTALL_RECIPE,
-      {
-        buildId,
-        buildDigest: seed.build.digest,
-        recipeDigest: seed.build.identity.recipeDigest,
-      },
-      () =>
-        seeds.install(operationId, buildId, installation =>
-          installer.install({ namespace, instance: plan.instance, installation }, state),
-        ),
+    const installed = await seeds.install(operationId, buildId, installation =>
+      installer.install({ namespace, instance: plan.instance, installation }, state, record),
     )
 
-    await this.step(
-      run,
-      CapsuleCreateStepKey.PUBLISH_SEED,
-      { buildId, buildDigest: installed.digest },
-      async () => {
-        // Set before publication begins. An acknowledgement failure may hide
-        // committed provider intent or an already published shared artifact.
-        state.publicationUncertain = true
-        await seeds.publish(operationId, buildId, installed)
-        state.publicationUncertain = false
-      },
-    )
+    await record(RecipeStepKey.PUBLISH, async () => {
+      state.publicationUncertain = true
+      await seeds.publish(operationId, buildId, installed, () => this.notifyWaiters(operationId))
+      state.publicationUncertain = false
+    })
   }
 
   /**
@@ -280,9 +262,9 @@ export class CapsuleCreateExecutor<
     plan: CapsuleCreateResourcePlan,
     seed: SeedUse | null,
   ): Promise<void> {
-    const { provisioner, installer, seeds } = this.dependencies
+    const { provisioner, seeds } = this.dependencies
     const { context, state } = run
-    const { operationId, namespace } = context
+    const { operationId } = context
     const installation = plan.installation
 
     if (seed) {
@@ -292,7 +274,7 @@ export class CapsuleCreateExecutor<
 
     await this.step(
       run,
-      CapsuleCreateStepKey.RECORD_BIND_MOUNTS,
+      CapsuleCreatePhase.RECORD_BIND_MOUNTS,
       { count: plan.bindMounts.length },
       () => provisioner.recordBindMounts(context, plan.bindMounts),
     )
@@ -303,7 +285,7 @@ export class CapsuleCreateExecutor<
 
     await this.step(
       run,
-      CapsuleCreateStepKey.CREATE_VOLUMES,
+      CapsuleCreatePhase.CREATE_VOLUMES,
       { count: volumes.length },
       () => provisioner.createVolumes(context, volumes, state, seed),
     )
@@ -311,14 +293,14 @@ export class CapsuleCreateExecutor<
     if (installation) {
       await this.step(
         run,
-        CapsuleCreateStepKey.CONFIGURE_INSTANCE,
+        CapsuleCreatePhase.CONFIGURE_INSTANCE,
         { instanceName: plan.instance.instanceName },
-        () => installer.personalize(namespace, installation.instance, plan.instance, state),
+        () => provisioner.configureInstance(context, installation.instance, plan.instance, state),
       )
     } else {
       await this.step(
         run,
-        CapsuleCreateStepKey.CREATE_INSTANCE,
+        CapsuleCreatePhase.CREATE_INSTANCE,
         {
           instanceName: plan.instance.instanceName,
           imageProject: plan.instance.rootfsImagePin.project,
@@ -331,7 +313,7 @@ export class CapsuleCreateExecutor<
 
     await this.step(
       run,
-      CapsuleCreateStepKey.WRITE_PROVISIONING_FILES,
+      CapsuleCreatePhase.WRITE_PROVISIONING_FILES,
       { count: plan.files.length },
       () => provisioner.writeFiles(context, plan.instance.instanceName, plan.files, state),
     )
@@ -342,7 +324,7 @@ export class CapsuleCreateExecutor<
     }
   }
 
-  private async fail({ context, state }: CreateExecution, error: unknown): Promise<void> {
+  private async fail({ context, state, failedPhase }: CreateExecution, error: unknown): Promise<void> {
     const { classification, compensator } = this.dependencies
     const providerUncertain = state.providerOwnershipUncertain || state.runtimeUncertain
     let compensation: CapsuleCreateCompensationResult | null = null
@@ -364,7 +346,7 @@ export class CapsuleCreateExecutor<
     const classified = await classification.fail({
       operationId: context.operationId,
       error,
-      phase: state.phase,
+      phase: failedPhase ?? state.phase,
       providerIntentConfirmed: state.providerIntentConfirmed,
       providerOwnershipUncertain: providerUncertain,
       publicationUncertain: state.publicationUncertain,
@@ -376,27 +358,69 @@ export class CapsuleCreateExecutor<
     }
   }
 
-  private step<TResult>(
-    { context, state }: CreateExecution,
-    stepKey: CapsuleCreateStepKey,
+  private async step<TResult>(
+    run: CreateExecution,
+    stepKey: CapsuleCreatePhase,
     metadata: Record<string, unknown>,
     action: () => Promise<TResult>,
   ): Promise<TResult> {
+    const { context, state } = run
     state.phase = stepKey
-    return this.stepRunner.run(
-      {
-        operationId: context.operationId,
-        capsuleId: context.capsuleId,
-        ownerId: context.ownerId,
-        stepKey,
-        metadata,
-        failureContext: {
-          operationType: CapsuleOperationType.CREATE,
-          action: 'execute_create_step',
+    try {
+      return await this.stepRunner.run(
+        {
+          operationId: context.operationId,
+          capsuleId: context.capsuleId,
+          ownerId: context.ownerId,
+          stepKey,
+          metadata,
+          failureContext: {
+            operationType: CapsuleOperationType.CREATE,
+            action: 'execute_create_step',
+          },
         },
-      },
-      action,
-    )
+        action,
+      )
+    } catch (error: unknown) {
+      run.failedPhase ??= stepKey
+      throw error
+    }
+  }
+
+  /**
+   * Accounts installation phases as ordinary steps of the builder's operation
+   * and tells waiting creates after each committed transition.
+   */
+  private recorder(run: CreateExecution, buildId: string): RecipeStepRecorder {
+    const notify = () => this.notifyWaiters(run.context.operationId)
+    return async (key, action) => {
+      try {
+        return await this.step(run, key, { buildId }, async () => {
+          await notify()
+          return await action()
+        })
+      } finally {
+        await notify()
+      }
+    }
+  }
+
+  /**
+   * Publishes progress hints only. It never wakes the waiting executors, and a
+   * failure here must not change the installation outcome.
+   */
+  private async notifyWaiters(operationId: string): Promise<void> {
+    const { operations, operationEvents } = this.dependencies
+    try {
+      for (const waiting of await operations.listWaiting(operationId)) {
+        operationEvents.publishProgressChanged(waiting)
+      }
+    } catch (error: unknown) {
+      console.warn(
+        `[CapsuleCreateExecutor] Could not notify creates waiting for operation '${operationId}' of its progress.`,
+        error,
+      )
+    }
   }
 
   private publishTerminalResult(result: CapsuleOperationOutcome): void {

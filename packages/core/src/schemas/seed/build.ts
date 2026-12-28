@@ -13,6 +13,10 @@ export const SeedBuildDigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/, {
   message: "Seed build digests must use the format 'sha256:<64 lowercase hex characters>'.",
 })
 
+export const SeedCheckoutDigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/, {
+  message: "Seed checkout digests must use the format 'sha256:<64 lowercase hex characters>'.",
+})
+
 export const SeedBuildStatusValues = ['building', 'publishing', 'ready', 'failed', 'cleanup_required'] as const
 export const SeedBuildStatusSchema = z.enum(SeedBuildStatusValues)
 export const CapsuleSeedRoleValues = ['builder', 'waiter', 'hit'] as const
@@ -40,11 +44,15 @@ export const SeedInstallationPolicySchema = z
  * The mount path is significant because virtual environments and generated
  * executables may contain absolute paths. Storage placement is recorded
  * separately and never selected again during execution.
+ *
+ * `checkoutDigest` binds the Worker-owned checkout helper, which is not part of
+ * the reviewed recipe files.
  */
 export const SeedBuildIdentitySchema = z
   .object({
     policyVersion: z.literal(SEED_BUILD_POLICY_VERSION),
     recipeDigest: SeedRecipeDigestSchema,
+    checkoutDigest: SeedCheckoutDigestSchema,
     imageFingerprint: CapsuleRootfsImageFingerprintSchema,
     architecture: SeedRecipeArchitectureSchema,
     mountPath: CapsuleBlueprintAbsolutePathSchema,

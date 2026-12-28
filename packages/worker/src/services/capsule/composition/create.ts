@@ -8,17 +8,18 @@ import {
   CapsuleCreateExecutor,
   CapsuleCreateInventoryPolicy,
   CapsuleCreateProvisioner,
-  CapsuleCreateRecipeInstaller,
   CapsuleCreateResourcePlanner,
   CapsuleCreateResourceStore,
   CapsuleCreateSubmissionService,
 } from '../operations/create'
+import { RecipeInstaller } from '../../recipe/installer'
 import { CapsuleResourceDriver } from '../resource/driver'
 import { CapsuleSnapshotStore } from '../snapshot/store'
 import type { OperationSupervisor } from '../../../coordination/supervisor'
 import type { IncusClient } from '../../../incus/client/index'
 import type { ProjectService } from '../../project'
-import type { SeedCache, SeedRecipeCatalog } from '../../seed'
+import type { RecipeCatalog } from '../../recipe/catalog'
+import type { SeedCache } from '../../seed'
 import type { CapsuleOperationEventPublisher, CapsuleStateEventPublisher } from '../events'
 import type { AbandonedOperationClassifier } from '../operations/abandonment'
 import type { CapsuleOperationReader } from '../operations/shared/operationReader'
@@ -35,7 +36,7 @@ export interface ComposeCapsuleCreateCapabilityOptions<
   channel: CapsuleChannel
   project: ProjectService
   blueprints: CapsuleBlueprintRegistry
-  recipes: SeedRecipeCatalog
+  recipes: RecipeCatalog
   seeds: SeedCache<TDatabase, TTables>
   supervisor: OperationSupervisor
   placement: PlacementService<TDatabase, TTables>
@@ -58,9 +59,6 @@ export interface ComposedCapsuleCreateCapability<
  * Composes the create operation vertical slice, which also serves shared seed
  * installation, publication, consumption and fork. The cache is supplied by
  * Worker composition so every create executor shares the same waiter registry.
- *
- * Construction performs no SQL, provider mutation, operation scheduling, event
- * publication, or command registration.
  */
 export function composeCapsuleCreateCapability<TDatabase extends PostgresJsDatabase, TTables extends CapsuleTables>(
   options: ComposeCapsuleCreateCapabilityOptions<TDatabase, TTables>,
@@ -76,9 +74,10 @@ export function composeCapsuleCreateCapability<TDatabase extends PostgresJsDatab
     execution: new CapsuleCreateExecution(persistence, inventory, evidence),
     completion: new CapsuleCreateCompletion(persistence, inventory, evidence),
     classification,
+    operations: options.operationReader,
     steps: options.operationSteps,
     provisioner: new CapsuleCreateProvisioner({ resources, driver, seeds }),
-    installer: new CapsuleCreateRecipeInstaller(incus),
+    installer: new RecipeInstaller(incus),
     seeds,
     compensator: new CapsuleCreateCompensation({ resources, driver }),
     project,

@@ -7,7 +7,7 @@ export interface WorkerDatabaseConfig {
 
 export interface WorkerCatalogConfig {
   blueprints: string
-  seeds: string
+  recipes: string
 }
 
 export interface WorkerIncusConfig {

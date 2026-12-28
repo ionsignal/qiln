@@ -1,10 +1,5 @@
 import { IncusError } from '../../../../../errors'
 import { isObservedTerminalProviderFailure } from '../../../../../incus/client/transport/response'
-import type { CapsuleRootfsImagePin, CapsuleTables, CapsuleVolumeSourcePins } from '@qiln/core/server'
-import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
-import type { SeedCache, SeedUse } from '../../../../seed'
-import type { CapsuleCreateExecutionState } from '../execution/state'
-import type { CapsuleCreateOperationContext } from '../types'
 import type {
   CapsuleCreateResourceInput,
   CapsuleCreateBindMountResource,
@@ -14,6 +9,11 @@ import type {
   CapsuleCreateProvisioningFileResource,
   CapsuleCreateVolumeResource,
 } from './types'
+import type { CapsuleRootfsImagePin, CapsuleTables, CapsuleVolumeSourcePins } from '@qiln/core/server'
+import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+import type { SeedCache, SeedUse } from '../../../../seed'
+import type { CapsuleCreateExecutionState } from '../execution/state'
+import type { CapsuleCreateOperationContext } from '../types'
 import type { CapsuleResourceDriver } from '../../../resource/driver'
 import type { CapsuleCreateResourceStore } from './store'
 
@@ -28,10 +28,6 @@ export interface CapsuleCreateProvisionerDependencies<
 
 /**
  * Owns create-specific resource accounting around the injected provider driver.
- *
- * The executor retains ordering, step accounting, compensation eligibility, and
- * submission of failure evidence to classification. Missing planned rows are
- * errors; provisioning never inserts or repairs inventory.
  */
 export class CapsuleCreateProvisioner<
   TDatabase extends PostgresJsDatabase = PostgresJsDatabase,
@@ -142,6 +138,28 @@ export class CapsuleCreateProvisioner<
     } catch (error: unknown) {
       state.providerOwnershipUncertain = true
       await this.recordFailure(resource, state, 'create_instance', error)
+      throw error
+    }
+  }
+
+  /**
+   * Personalizes a builder's stopped installation instance. A failed
+   * conditional update or readback must not authorize compensation against an
+   * instance whose configuration can no longer be proven.
+   */
+  public async configureInstance(
+    context: CapsuleCreateOperationContext,
+    initial: CapsuleCreateInstanceResource,
+    desired: CapsuleCreateInstanceResource,
+    state: CapsuleCreateExecutionState,
+  ): Promise<void> {
+    if (initial.instanceName !== desired.instanceName) {
+      throw new IncusError('Personalization cannot replace the installation instance.', 'CONFLICT')
+    }
+    try {
+      await this.dependencies.driver.configureInstance(context.namespace, initial, desired)
+    } catch (error: unknown) {
+      state.providerOwnershipUncertain = true
       throw error
     }
   }
