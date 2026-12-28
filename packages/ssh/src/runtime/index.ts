@@ -14,10 +14,6 @@ export * from './types'
 
 /**
  * Composes one standalone-capable SSH authority.
- *
- * Singleton acquisition and relay recovery precede command registration and
- * public gateway admission. Normal shutdown closes admission, drains accepted
- * work, and releases the lock last. Fatal loss requires process termination.
  */
 export class SshRuntime {
   public readonly policy: SshPolicy
@@ -32,7 +28,6 @@ export class SshRuntime {
   private disposed = false
   private booting: Promise<void> | null = null
   private stopping: Promise<void> | null = null
-  private channelShutdown: Promise<void> | null = null
   private fatalError: Error | null = null
 
   constructor(private readonly options: SshRuntimeOptions) {
@@ -152,26 +147,18 @@ export class SshRuntime {
   }
 
   private async cleanup(): Promise<void> {
-    // Closing the channel stops new RPC intake. Detached key synchronization
-    // may fail during shutdown; it is never authorization authority.
-    const closures = await Promise.allSettled([this.gateway?.stop() ?? Promise.resolve(), this.closeChannel()])
+    const intake = await Promise.allSettled([this.gateway?.stop(), this.channel.stopCommands()])
     await this.policy.drain()
-    await this.synchronization.stop()
-    if (closures.some(result => result.status === 'rejected')) {
-      throw new Error('SSH gateway or channel shutdown could not be completed.')
+    await this.synchronization.drain()
+    await this.channel.shutdown()
+    if (intake.some(result => result.status === 'rejected')) {
+      throw new Error('SSH gateway or command responder shutdown could not be completed.')
     }
     if (this.fatalError || this.authority.isLost) {
       throw this.fatalError ?? new Error('SSH authority was lost during shutdown.')
     }
     await this.authority.release()
     this.options.logger.info({}, '[SSH] SSH authority stopped.')
-  }
-
-  private closeChannel(): Promise<void> {
-    if (!this.channelShutdown) {
-      this.channelShutdown = this.channel.shutdown()
-    }
-    return this.channelShutdown
   }
 
   private fail(error: Error): void {
@@ -181,8 +168,6 @@ export class SshRuntime {
     this.fatalError = error
     this.accepting = false
     this.started = false
-    // Gateway stop closes existing sockets before its first await. The process
-    // callback must still terminate because accepted promises cannot be cancelled.
     void this.gateway?.stop().catch(() => undefined)
     void this.shutdown().catch(() => undefined)
     this.options.logger.error(

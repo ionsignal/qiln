@@ -86,10 +86,6 @@ function assertPositiveSafeInteger(value: number, field: string): void {
 
 /**
  * Extracts only fixed error categories and allowlisted codes.
- *
- * Drizzle may wrap the useful PostgreSQL code in a cause. Inspecting a bounded
- * cause chain preserves that code without forwarding SQL, parameters, messages,
- * stacks, or nested error objects.
  */
 function describeError(error: unknown): SshGatewayDiagnosticError {
   if (error instanceof TypeError) {
@@ -162,10 +158,6 @@ function validateGatewayConfig(config: SshGatewayConfig): void {
 
 /**
  * Fail-closed ssh2 gateway for one SSH authority process.
- *
- * The outer SSH connection terminates here. The accepted shell channel carries
- * the untouched inner SSH byte stream to exactly one policy-authorized capsule
- * destination.
  */
 export class QilnSshGateway {
   private readonly registry: SshRelayRegistry
@@ -180,6 +172,7 @@ export class QilnSshGateway {
   private stopPromise: Promise<void> | null = null
   private started = false
   private stopping = false
+  private shutdownClosureFailed = false
   private authenticatedConnections = 0
   private authRejections = 0
   private dialFailures = 0
@@ -303,8 +296,6 @@ export class QilnSshGateway {
         })
       })
     }
-    // Redemption may finish after sockets close. Its resulting relay must be
-    // durably closed before the runtime can release singleton authority.
     while (this.setupTasks.size > 0) {
       await Promise.allSettled([...this.setupTasks])
     }
@@ -558,8 +549,6 @@ export class QilnSshGateway {
         },
         state,
       )
-      // ssh2 omits reply callbacks when the client sends wantReply=false.
-      // Ignoring the request still denies the capability without ending SSH.
       reject?.()
     }
     session.on('pty', (_accept, reject) => deny('pty', reject))
@@ -663,8 +652,6 @@ export class QilnSshGateway {
         )
       }
     }
-    // Closure may happen while redemption is awaiting SSH persistence.
-    // ssh2's Channel.destroy() is protocol closure, not Node's destroyed flag.
     channel.on('error', (error: Error) => {
       this.report(
         {
@@ -777,8 +764,6 @@ export class QilnSshGateway {
     let connected = false
     upstream.setNoDelay(true)
     upstream.setKeepAlive(true)
-    // The temporary dial listener is removed after connect. Stream errors must
-    // still be handled for the entire lifetime of the established relay.
     upstream.on('error', (error: Error) => {
       if (!connected) {
         return
@@ -875,25 +860,31 @@ export class QilnSshGateway {
     this.setupTasks.add(completion)
   }
 
+  /**
+   * A closure can fail and settle before shutdown starts waiting for closures,
+   * so a failure during shutdown is recorded rather than left on the promise.
+   * Relays left open by an earlier failure are recovered at the next startup.
+   */
   private trackDurableClosure(operation: Promise<unknown>, relayId: string, state: GatewayConnectionState): void {
-    const completion = operation
+    const completion: Promise<void> = operation
       .then(() => {
         this.report({ stage: 'closure', outcome: 'succeeded', relayId }, state)
       })
       .catch((error: unknown) => {
+        this.shutdownClosureFailed ||= this.stopping
         this.report({ stage: 'closure', outcome: 'failed', relayId }, state, error)
-        throw new Error(`Failed to persist closure for SSH relay '${relayId}'.`)
       })
       .finally(() => {
         this.durableClosureTasks.delete(completion)
       })
     this.durableClosureTasks.add(completion)
-    void completion.catch(() => undefined)
   }
 
   private async waitForDurableClosures(): Promise<void> {
-    const results = await Promise.allSettled([...this.durableClosureTasks])
-    if (results.some(result => result.status === 'rejected')) {
+    while (this.durableClosureTasks.size > 0) {
+      await Promise.all([...this.durableClosureTasks])
+    }
+    if (this.shutdownClosureFailed) {
       throw new Error('One or more SSH relay closures could not be persisted during gateway shutdown.')
     }
   }

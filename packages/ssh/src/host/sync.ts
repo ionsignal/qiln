@@ -10,21 +10,13 @@ import { sshInternal } from './errors'
 import type { SshPersistence } from '../db/persistence'
 import type { SshSyncLogger } from './types'
 
-// Must finish inside the Worker's access-command budget, unlike the channel's
-// own 60 second synchronization timeout.
 const AWAITED_SYNC_TIMEOUT_MS = 15_000
 
 /**
  * Non-authoritative SSH-to-Worker capsule authorized-key dispatcher.
- *
- * The key set is derived only from active grants joined to active registered
- * keys while the capsule's access fence is enabled, so a blocked capsule always
- * synchronizes an empty set. Delivery affects capsule-local SSH availability
- * only and never changes SSH grant, fence, ticket, or relay authority.
  */
 export class SshAuthorizedKeysSyncDispatcher {
-  private readonly deliveries = new Set<Promise<void>>()
-  private stopped = false
+  private readonly deliveries = new Map<string, Promise<void>>()
 
   constructor(
     private readonly persistence: SshPersistence,
@@ -35,38 +27,20 @@ export class SshAuthorizedKeysSyncDispatcher {
   /**
    * Schedules one best-effort capsule key-file synchronization after its source
    * policy transaction has committed.
-   *
-   * The call intentionally cannot affect the mutation that triggered it. A
-   * failed Worker delivery is logged without including canonical key material,
-   * payload bytes, or digests.
    */
   public scheduleCapsule(ownerId: string, capsuleId: string): void {
-    if (this.stopped) {
-      return
-    }
-    const delivery = this.dispatch(ownerId, capsuleId)
-      .catch((error: unknown) => {
-        this.logger.warn(
-          {
-            ownerId,
-            capsuleId,
-            failureKind: this.failureKind(error),
-          },
-          '[SSH] Best-effort capsule authorized-key synchronization delivery failed.',
-        )
-      })
-      .finally(() => {
-        this.deliveries.delete(delivery)
-      })
-    this.deliveries.add(delivery)
+    void this.deliver(ownerId, capsuleId).catch((error: unknown) => {
+      this.logger.warn(
+        {
+          ownerId,
+          capsuleId,
+          failureKind: this.failureKind(error),
+        },
+        '[SSH] Best-effort capsule authorized-key synchronization delivery failed.',
+      )
+    })
   }
 
-  /**
-   * Delivers one synchronization within a bounded budget and reports failure.
-   *
-   * Reserved for lifecycle paths that must not proceed while a running capsule
-   * may still hold keys it is no longer authorized to expose.
-   */
   public async syncCapsule(ownerId: string, capsuleId: string): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<never>((_, reject) => {
@@ -80,7 +54,7 @@ export class SshAuthorizedKeysSyncDispatcher {
       }, AWAITED_SYNC_TIMEOUT_MS)
     })
     try {
-      await Promise.race([this.dispatch(ownerId, capsuleId), timeout])
+      await Promise.race([this.deliver(ownerId, capsuleId), timeout])
     } finally {
       if (timer !== undefined) {
         clearTimeout(timer)
@@ -88,13 +62,24 @@ export class SshAuthorizedKeysSyncDispatcher {
     }
   }
 
-  /**
-   * The runtime drains policy calls first so committed mutations have already
-   * scheduled their detached deliveries before this dispatcher stops.
-   */
-  public async stop(): Promise<void> {
-    this.stopped = true
-    await Promise.allSettled([...this.deliveries])
+  public async drain(): Promise<void> {
+    while (this.deliveries.size > 0) {
+      await Promise.allSettled([...this.deliveries.values()])
+    }
+  }
+
+  private deliver(ownerId: string, capsuleId: string): Promise<void> {
+    const predecessor = this.deliveries.get(capsuleId) ?? Promise.resolve()
+    const delivery: Promise<void> = predecessor
+      .catch(() => undefined)
+      .then(() => this.dispatch(ownerId, capsuleId))
+      .finally(() => {
+        if (this.deliveries.get(capsuleId) === delivery) {
+          this.deliveries.delete(capsuleId)
+        }
+      })
+    this.deliveries.set(capsuleId, delivery)
+    return delivery
   }
 
   private async dispatch(ownerId: string, capsuleId: string): Promise<void> {
