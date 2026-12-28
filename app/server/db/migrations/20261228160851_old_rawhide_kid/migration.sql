@@ -396,7 +396,6 @@ CREATE TABLE "capsule_operations" (
 	"completed_at" timestamp(3) with time zone,
 	"failed_at" timestamp(3) with time zone,
 	"failure_code" text,
-	"failure_message" text,
 	"failure_details" jsonb,
 	"created_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp(3) with time zone DEFAULT now() NOT NULL,
@@ -932,7 +931,7 @@ CREATE INDEX "ssh_capsule_grants_capsule_owner_idx" ON "ssh_capsule_grants" ("ca
 CREATE INDEX "ssh_capsule_grants_capsule_idx" ON "ssh_capsule_grants" ("capsule_id");--> statement-breakpoint
 CREATE INDEX "ssh_capsule_grants_admin_idx" ON "ssh_capsule_grants" ("bound_by_admin_user_id");--> statement-breakpoint
 CREATE INDEX "ssh_capsule_grants_status_idx" ON "ssh_capsule_grants" ("status");--> statement-breakpoint
-CREATE UNIQUE INDEX "ssh_capsule_grants_active_key_unique_idx" ON "ssh_capsule_grants" ("public_key_id") WHERE "status" = 'active';--> statement-breakpoint
+CREATE UNIQUE INDEX "ssh_capsule_grants_active_key_capsule_unique_idx" ON "ssh_capsule_grants" ("public_key_id","capsule_id") WHERE "status" = 'active';--> statement-breakpoint
 CREATE UNIQUE INDEX "ssh_public_keys_blob_unique_idx" ON "ssh_public_keys" ("public_key_blob");--> statement-breakpoint
 CREATE INDEX "ssh_public_keys_owner_status_idx" ON "ssh_public_keys" ("owner_user_id","status");--> statement-breakpoint
 CREATE INDEX "ssh_public_keys_fingerprint_idx" ON "ssh_public_keys" ("fingerprint");--> statement-breakpoint

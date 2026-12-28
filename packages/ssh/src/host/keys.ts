@@ -1,14 +1,13 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import {
-  SshGrantStatus,
   SshPublicKeyStatus,
   SshPublicKeySummarySchema,
-  SshTicketStatus,
   type SshPublicKeyRegistration,
   type SshPublicKeySummary,
 } from '@qiln/core/server'
 import { parseOpenSshPublicKey, SshPublicKeyError } from '../key'
 import { sshBadRequest, sshConflict, sshNotFound, toIsoTimestamp, toNullableIsoTimestamp } from './errors'
+import { lockKey, revokeGrants, revokeTickets } from './locks'
 import type { SshPersistence } from '../db/persistence'
 import type { SshRelayCoordinator } from './relays'
 import type { SshAuthorizedKeysSyncDispatcher } from './sync'
@@ -16,12 +15,6 @@ import type { SshAuthorizedKeysSyncDispatcher } from './sync'
 const KEY_REVOCATION_RELAY_REASON = 'public_key_revoked'
 
 type PublicKeyRow = SshPersistence['tables']['sshPublicKeys']['$inferSelect']
-
-interface SshPublicKeyRevocation {
-  key: PublicKeyRow
-  relayIds: string[]
-  capsuleTarget: { ownerUserId: string; capsuleId: string } | null
-}
 
 export class SshPublicKeyService {
   private readonly db: SshPersistence['db']
@@ -95,78 +88,29 @@ export class SshPublicKeyService {
 
   public async revoke(ownerUserId: string, publicKeyId: string): Promise<SshPublicKeySummary> {
     const { sshPublicKeys, sshCapsuleGrants, sshTickets } = this.tables
-    const revocation: SshPublicKeyRevocation = await this.db.transaction(async tx => {
-      const [key] = await tx
-        .select()
-        .from(sshPublicKeys)
-        .where(and(eq(sshPublicKeys.id, publicKeyId), eq(sshPublicKeys.ownerUserId, ownerUserId)))
-        .for('update')
-        .limit(1)
-      if (!key) {
+    const { key, grants, relayIds } = await this.db.transaction(async tx => {
+      const registered = await lockKey(tx, this.tables, publicKeyId)
+      if (!registered || registered.ownerUserId !== ownerUserId) {
         throw sshNotFound('SSH public key not found.')
       }
-      if (key.status === SshPublicKeyStatus.REVOKED) {
-        return {
-          key,
-          relayIds: [],
-          capsuleTarget: null,
-        }
-      }
-      // A key has at most one active grant, enforced by a partial unique index.
-      const [activeGrant] = await tx
-        .select({
-          ownerUserId: sshCapsuleGrants.capsuleOwnerUserId,
-          capsuleId: sshCapsuleGrants.capsuleId,
-        })
-        .from(sshCapsuleGrants)
-        .where(and(eq(sshCapsuleGrants.publicKeyId, key.id), eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE)))
-        .for('update')
-        .limit(1)
-      const now = new Date()
-      const [revokedKey] = await tx
+      const [revoked] = await tx
         .update(sshPublicKeys)
         .set({
           status: SshPublicKeyStatus.REVOKED,
-          revokedAt: now,
+          revokedAt: new Date(),
         })
-        .where(and(eq(sshPublicKeys.id, key.id), eq(sshPublicKeys.status, SshPublicKeyStatus.ACTIVE)))
+        .where(and(eq(sshPublicKeys.id, publicKeyId), eq(sshPublicKeys.status, SshPublicKeyStatus.ACTIVE)))
         .returning()
-
-      if (!revokedKey) {
-        throw sshConflict('SSH public-key revocation conflicted with another state transition.')
-      }
-      await tx
-        .update(sshCapsuleGrants)
-        .set({
-          status: SshGrantStatus.REVOKED,
-          revokedByUserId: ownerUserId,
-          revokedAt: now,
-        })
-        .where(and(eq(sshCapsuleGrants.publicKeyId, key.id), eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE)))
-      await tx
-        .update(sshTickets)
-        .set({
-          status: SshTicketStatus.REVOKED,
-          revokedAt: now,
-        })
-        .where(
-          and(
-            eq(sshTickets.publicKeyId, key.id),
-            inArray(sshTickets.status, [SshTicketStatus.ISSUED, SshTicketStatus.REDEEMED]),
-          ),
-        )
-      const relayIds = await this.relays.markPublicKeyRelaysClosing(tx, key.id, KEY_REVOCATION_RELAY_REASON)
-      return {
-        key: revokedKey,
-        relayIds,
-        capsuleTarget: activeGrant ?? null,
-      }
+      const grants = await revokeGrants(tx, this.tables, eq(sshCapsuleGrants.publicKeyId, publicKeyId), ownerUserId)
+      await revokeTickets(tx, this.tables, eq(sshTickets.publicKeyId, publicKeyId))
+      const relayIds = await this.relays.markPublicKeyRelaysClosing(tx, publicKeyId, KEY_REVOCATION_RELAY_REASON)
+      return { key: revoked ?? registered, grants, relayIds }
     })
-    if (revocation.capsuleTarget !== null) {
-      this.authorizedKeysSync.scheduleCapsule(revocation.capsuleTarget.ownerUserId, revocation.capsuleTarget.capsuleId)
+    for (const grant of grants) {
+      this.authorizedKeysSync.scheduleCapsule(grant.capsuleOwnerUserId, grant.capsuleId)
     }
-    await this.relays.confirmRelayClosures(revocation.relayIds)
-    return this.summary(revocation.key)
+    await this.relays.confirmRelayClosures(relayIds)
+    return this.summary(key)
   }
 
   private summary(key: PublicKeyRow): SshPublicKeySummary {

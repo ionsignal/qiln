@@ -1,25 +1,38 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, type SQL } from 'drizzle-orm'
 import {
   SshAccessState,
   SshGrantStatus,
   SshGrantSummarySchema,
-  SshOpenSshConfigOutputSchema,
   SshPublicKeyStatus,
-  SshTicketStatus,
   type SshGrantSummary,
   type SshOpenSshConfigOutput,
 } from '@qiln/core/server'
+import { renderOpenSshConfig } from '../openssh'
 import { sshConflict, sshForbidden, sshNotFound, toIsoTimestamp, toNullableIsoTimestamp } from './errors'
-import type { SshDatabaseTransaction, SshPersistence } from '../db/persistence'
+import { lockAccess, lockCapsule, lockKey, revokeGrants, revokeTickets } from './locks'
+import type { SshDatabaseTransaction, SshPersistence, SshPersistenceTables } from '../db/persistence'
 import type { SshRelayCoordinator } from './relays'
 import type { SshAuthorizedKeysSyncDispatcher } from './sync'
 import type { SshPolicyConfig } from './types'
 
 const GRANT_REVOCATION_RELAY_REASON = 'capsule_grant_revoked'
-const SSH_CONFIG_TOKEN_PATTERN = /^[^\s\u0000-\u001f\u007f]+$/
 
-type GrantRow = SshPersistence['tables']['sshCapsuleGrants']['$inferSelect']
-type PublicKeyRow = SshPersistence['tables']['sshPublicKeys']['$inferSelect']
+/**
+ * Durable conditions under which a grant currently permits access. Callers join
+ * the grant's public key, capsule, and access fence.
+ */
+export function eligibleGrant(tables: SshPersistenceTables): SQL | undefined {
+  const { sshPublicKeys, sshCapsuleGrants, sshCapsuleAccess, capsules } = tables
+  return and(
+    eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE),
+    eq(sshPublicKeys.status, SshPublicKeyStatus.ACTIVE),
+    eq(sshPublicKeys.ownerUserId, sshCapsuleGrants.keyOwnerUserId),
+    eq(sshCapsuleAccess.state, SshAccessState.ENABLED),
+    eq(capsules.ownerId, sshCapsuleGrants.capsuleOwnerUserId),
+    eq(capsules.lifecycleStatus, 'active'),
+    eq(capsules.runtimeStatus, 'online'),
+  )
+}
 
 export class SshGrantService {
   private readonly db: SshPersistence['db']
@@ -36,39 +49,18 @@ export class SshGrantService {
   }
 
   public async bind(adminUserId: string, publicKeyId: string, capsuleId: string): Promise<SshGrantSummary> {
-    const { sshPublicKeys, capsules, sshCapsuleAccess, sshCapsuleGrants } = this.tables
+    const { sshCapsuleGrants } = this.tables
     const summary = await this.db.transaction(async tx => {
-      const admin = await this.lockAdmin(tx, adminUserId, 'bind an SSH key')
-      const [key] = await tx
-        .select()
-        .from(sshPublicKeys)
-        .where(eq(sshPublicKeys.id, publicKeyId))
-        .for('update')
-        .limit(1)
+      await this.lockAdmin(tx, adminUserId, 'bind an SSH key')
+      const key = await lockKey(tx, this.tables, publicKeyId)
       if (!key || key.status !== SshPublicKeyStatus.ACTIVE) {
         throw sshNotFound('An active SSH public key was not found.')
       }
-      const [capsule] = await tx
-        .select({
-          id: capsules.id,
-          ownerId: capsules.ownerId,
-          name: capsules.name,
-          lifecycleStatus: capsules.lifecycleStatus,
-          runtimeStatus: capsules.runtimeStatus,
-        })
-        .from(capsules)
-        .where(eq(capsules.id, capsuleId))
-        .for('update')
-        .limit(1)
+      const capsule = await lockCapsule(tx, this.tables, capsuleId)
       if (!capsule) {
         throw sshNotFound('Capsule not found.')
       }
-      const [access] = await tx
-        .select()
-        .from(sshCapsuleAccess)
-        .where(eq(sshCapsuleAccess.capsuleId, capsule.id))
-        .for('update')
-        .limit(1)
+      const access = await lockAccess(tx, this.tables, capsule.id)
       if (
         capsule.lifecycleStatus !== 'active' ||
         capsule.runtimeStatus !== 'online' ||
@@ -81,21 +73,7 @@ export class SshGrantService {
           accessState: access?.state ?? null,
         })
       }
-      const [existingActiveGrant] = await tx
-        .select({
-          id: sshCapsuleGrants.id,
-          capsuleId: sshCapsuleGrants.capsuleId,
-        })
-        .from(sshCapsuleGrants)
-        .where(and(eq(sshCapsuleGrants.publicKeyId, key.id), eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE)))
-        .for('update')
-        .limit(1)
-      if (existingActiveGrant) {
-        throw sshConflict('This SSH key already has an active capsule grant.', {
-          grantId: existingActiveGrant.id,
-          capsuleId: existingActiveGrant.capsuleId,
-        })
-      }
+      // The partial unique index is the authority on duplicate active grants.
       const [grant] = await tx
         .insert(sshCapsuleGrants)
         .values({
@@ -103,110 +81,114 @@ export class SshGrantService {
           keyOwnerUserId: key.ownerUserId,
           capsuleOwnerUserId: capsule.ownerId,
           capsuleId: capsule.id,
-          boundByAdminUserId: admin.id,
-          revokedByUserId: null,
+          boundByAdminUserId: adminUserId,
           status: SshGrantStatus.ACTIVE,
         })
-        .returning()
+        .onConflictDoNothing()
+        .returning({ id: sshCapsuleGrants.id })
       if (!grant) {
-        throw sshConflict('Failed to create the SSH capsule grant.')
+        throw sshConflict('This SSH key already has an active grant for this capsule.', {
+          publicKeyId: key.id,
+          capsuleId: capsule.id,
+        })
       }
-      return this.summary(grant, key, capsule.name)
+      const [created] = await this.summaries(tx, eq(sshCapsuleGrants.id, grant.id))
+      if (!created) {
+        throw sshConflict('The SSH capsule grant has incomplete durable identity.')
+      }
+      return created
     })
     this.authorizedKeysSync.scheduleCapsule(summary.capsuleOwnerUserId, summary.capsuleId)
     return summary
   }
 
+  /**
+   * Repeating a revocation preserves its original evidence but still confirms
+   * relay closures that an earlier attempt left outstanding.
+   */
   public async revoke(adminUserId: string, grantId: string): Promise<SshGrantSummary> {
-    const { sshCapsuleGrants, sshPublicKeys, capsules, sshTickets } = this.tables
-    const revocation = await this.db.transaction(async tx => {
-      const admin = await this.lockAdmin(tx, adminUserId, 'revoke an SSH capsule grant')
-      const [grant] = await tx
-        .select()
-        .from(sshCapsuleGrants)
-        .where(eq(sshCapsuleGrants.id, grantId))
-        .for('update')
-        .limit(1)
-      if (!grant) {
+    const { sshCapsuleGrants, sshTickets } = this.tables
+    const { summary, relayIds } = await this.db.transaction(async tx => {
+      await this.lockAdmin(tx, adminUserId, 'revoke an SSH capsule grant')
+      await revokeGrants(tx, this.tables, eq(sshCapsuleGrants.id, grantId), adminUserId)
+      const [summary] = await this.summaries(tx, eq(sshCapsuleGrants.id, grantId))
+      if (!summary) {
         throw sshNotFound('SSH capsule grant not found.')
       }
-      const [key] = await tx
-        .select()
-        .from(sshPublicKeys)
-        .where(eq(sshPublicKeys.id, grant.publicKeyId))
-        .for('update')
-        .limit(1)
-      // The capsule row is read unlocked: only its name is projected, and
-      // locking it after the grant would invert the capsule-first lock order.
-      const [capsule] = await tx
-        .select({
-          name: capsules.name,
-        })
-        .from(capsules)
-        .where(eq(capsules.id, grant.capsuleId))
-        .limit(1)
-      if (!key || !capsule) {
-        throw sshConflict('The SSH capsule grant has incomplete durable identity.')
-      }
-      if (grant.status === SshGrantStatus.REVOKED) {
-        return {
-          grant,
-          key,
-          capsuleName: capsule.name,
-          relayIds: [],
-        }
-      }
-      const now = new Date()
-      const [revokedGrant] = await tx
-        .update(sshCapsuleGrants)
-        .set({
-          status: SshGrantStatus.REVOKED,
-          revokedByUserId: admin.id,
-          revokedAt: now,
-        })
-        .where(and(eq(sshCapsuleGrants.id, grant.id), eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE)))
-        .returning()
-      if (!revokedGrant) {
-        throw sshConflict('SSH capsule-grant revocation conflicted with another state transition.')
-      }
-      await tx
-        .update(sshTickets)
-        .set({
-          status: SshTicketStatus.REVOKED,
-          revokedAt: now,
-        })
-        .where(
-          and(
-            eq(sshTickets.grantId, grant.id),
-            inArray(sshTickets.status, [SshTicketStatus.ISSUED, SshTicketStatus.REDEEMED]),
-          ),
-        )
-      const relayIds = await this.relays.markGrantRelaysClosing(tx, revokedGrant, GRANT_REVOCATION_RELAY_REASON)
-      return {
-        grant: revokedGrant,
-        key,
-        capsuleName: capsule.name,
-        relayIds,
-      }
+      await revokeTickets(tx, this.tables, eq(sshTickets.grantId, grantId))
+      const relayIds = await this.relays.markGrantRelaysClosing(tx, grantId, GRANT_REVOCATION_RELAY_REASON)
+      return { summary, relayIds }
     })
-    this.authorizedKeysSync.scheduleCapsule(revocation.grant.capsuleOwnerUserId, revocation.grant.capsuleId)
-    await this.relays.confirmRelayClosures(revocation.relayIds)
-    return this.summary(revocation.grant, revocation.key, revocation.capsuleName)
+    this.authorizedKeysSync.scheduleCapsule(summary.capsuleOwnerUserId, summary.capsuleId)
+    await this.relays.confirmRelayClosures(relayIds)
+    return summary
   }
 
   public async listAll(adminUserId: string): Promise<SshGrantSummary[]> {
-    const { users, sshCapsuleGrants, sshPublicKeys, capsules } = this.tables
-    const [admin] = await this.db
+    return await this.db.transaction(async tx => {
+      await this.lockAdmin(tx, adminUserId, 'list SSH capsule grants')
+      return await this.summaries(tx)
+    })
+  }
+
+  /**
+   * Projects every currently eligible grant of one key. The document is a
+   * convenience for the workstation and never authorizes a connection.
+   */
+  public async generateOpenSshConfig(userId: string, publicKeyId: string): Promise<SshOpenSshConfigOutput> {
+    const { sshCapsuleGrants, sshPublicKeys, capsules, sshCapsuleAccess } = this.tables
+    const [key] = await this.db
+      .select({ id: sshPublicKeys.id })
+      .from(sshPublicKeys)
+      .where(
+        and(
+          eq(sshPublicKeys.id, publicKeyId),
+          eq(sshPublicKeys.ownerUserId, userId),
+          eq(sshPublicKeys.status, SshPublicKeyStatus.ACTIVE),
+        ),
+      )
+      .limit(1)
+    if (!key) {
+      throw sshNotFound('An active SSH public key was not found.')
+    }
+    const grants = await this.db
+      .select({
+        grantId: sshCapsuleGrants.id,
+        capsuleId: capsules.id,
+        capsuleName: capsules.name,
+      })
+      .from(sshCapsuleGrants)
+      .innerJoin(sshPublicKeys, eq(sshPublicKeys.id, sshCapsuleGrants.publicKeyId))
+      .innerJoin(capsules, eq(capsules.id, sshCapsuleGrants.capsuleId))
+      .innerJoin(sshCapsuleAccess, eq(sshCapsuleAccess.capsuleId, sshCapsuleGrants.capsuleId))
+      .where(and(eq(sshCapsuleGrants.publicKeyId, key.id), eligibleGrant(this.tables)))
+      .orderBy(asc(capsules.name), asc(capsules.id))
+    return renderOpenSshConfig(this.config, grants)
+  }
+
+  /**
+   * A shared lock keeps administrator state stable. An exclusive lock would
+   * conflict with the foreign-key check of a grant revocation that already
+   * holds its grant, inverting the lock order.
+   */
+  private async lockAdmin(tx: SshDatabaseTransaction, adminUserId: string, action: string): Promise<void> {
+    const { users } = this.tables
+    const [admin] = await tx
       .select({
         isAdmin: users.isAdmin,
       })
       .from(users)
       .where(eq(users.id, adminUserId))
+      .for('share')
       .limit(1)
     if (!admin?.isAdmin) {
-      throw sshForbidden('Administrator access is required to list SSH capsule grants.')
+      throw sshForbidden(`Administrator access is required to ${action}.`)
     }
-    const grants = await this.db
+  }
+
+  private async summaries(tx: SshDatabaseTransaction, scope?: SQL): Promise<SshGrantSummary[]> {
+    const { sshCapsuleGrants, sshPublicKeys, capsules } = this.tables
+    const records = await tx
       .select({
         grant: sshCapsuleGrants,
         key: sshPublicKeys,
@@ -215,129 +197,25 @@ export class SshGrantService {
       .from(sshCapsuleGrants)
       .innerJoin(sshPublicKeys, eq(sshPublicKeys.id, sshCapsuleGrants.publicKeyId))
       .innerJoin(capsules, eq(capsules.id, sshCapsuleGrants.capsuleId))
+      .where(scope)
       .orderBy(asc(sshCapsuleGrants.createdAt), asc(sshCapsuleGrants.id))
-    return grants.map(record => this.summary(record.grant, record.key, record.capsuleName))
-  }
-
-  public async generateOpenSshConfig(userId: string, publicKeyId: string): Promise<SshOpenSshConfigOutput> {
-    const { sshCapsuleGrants, sshPublicKeys, capsules, sshCapsuleAccess } = this.tables
-    const [record] = await this.db
-      .select({
-        capsuleId: capsules.id,
-        capsuleName: capsules.name,
-        keyStatus: sshPublicKeys.status,
-        accessState: sshCapsuleAccess.state,
-        runtimeStatus: capsules.runtimeStatus,
-        lifecycleStatus: capsules.lifecycleStatus,
-      })
-      .from(sshCapsuleGrants)
-      .innerJoin(sshPublicKeys, eq(sshPublicKeys.id, sshCapsuleGrants.publicKeyId))
-      .innerJoin(capsules, eq(capsules.id, sshCapsuleGrants.capsuleId))
-      .innerJoin(sshCapsuleAccess, eq(sshCapsuleAccess.capsuleId, sshCapsuleGrants.capsuleId))
-      .where(
-        and(
-          eq(sshCapsuleGrants.publicKeyId, publicKeyId),
-          eq(sshCapsuleGrants.keyOwnerUserId, userId),
-          eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE),
-        ),
-      )
-      .limit(1)
-    if (!record) {
-      throw sshNotFound('An active SSH capsule grant was not found for this public key.')
-    }
-    if (
-      record.keyStatus !== SshPublicKeyStatus.ACTIVE ||
-      record.accessState !== SshAccessState.ENABLED ||
-      record.runtimeStatus !== 'online' ||
-      record.lifecycleStatus !== 'active'
-    ) {
-      throw sshConflict('The SSH capsule grant is not currently eligible for an OpenSSH configuration.')
-    }
-    const gatewayHostAlias = this.assertConfigToken(this.config.gatewayHostAlias, 'gateway host alias')
-    const publicHost = this.assertConfigToken(this.config.publicHost, 'public SSH host')
-    const defaultIdentityFile = this.assertConfigToken(this.config.defaultIdentityFile, 'default identity file')
-    const capsuleHostAlias = this.capsuleAlias(record.capsuleName, record.capsuleId)
-    const config = [
-      `Host ${gatewayHostAlias}`,
-      `  HostName ${publicHost}`,
-      `  Port ${this.config.publicPort}`,
-      '  User qiln-gateway',
-      `  IdentityFile ${defaultIdentityFile}`,
-      '  IdentitiesOnly yes',
-      '  RequestTTY no',
-      '  ControlMaster no',
-      '  LogLevel ERROR',
-      '',
-      `Host ${capsuleHostAlias}`,
-      `  HostName ${capsuleHostAlias}`,
-      `  HostKeyAlias ${capsuleHostAlias}`,
-      '  User qiln',
-      `  IdentityFile ${defaultIdentityFile}`,
-      '  IdentitiesOnly yes',
-      '  ForwardAgent no',
-      `  ProxyCommand ssh -T -o RequestTTY=no -o LogLevel=ERROR ${gatewayHostAlias}`,
-      '',
-    ].join('\n')
-    return SshOpenSshConfigOutputSchema.parse({
-      gatewayHostAlias,
-      capsuleHostAlias,
-      capsuleName: record.capsuleName,
-      config,
-    })
-  }
-
-  private async lockAdmin(tx: SshDatabaseTransaction, adminUserId: string, action: string) {
-    const { users } = this.tables
-    const [admin] = await tx
-      .select({
-        id: users.id,
-        isAdmin: users.isAdmin,
-      })
-      .from(users)
-      .where(eq(users.id, adminUserId))
-      .for('update')
-      .limit(1)
-    if (!admin?.isAdmin) {
-      throw sshForbidden(`Administrator access is required to ${action}.`)
-    }
-    return admin
-  }
-
-  private summary(grant: GrantRow, key: PublicKeyRow, capsuleName: string): SshGrantSummary {
-    return SshGrantSummarySchema.parse({
-      id: grant.id,
-      publicKeyId: grant.publicKeyId,
-      keyOwnerUserId: grant.keyOwnerUserId,
-      capsuleOwnerUserId: grant.capsuleOwnerUserId,
-      capsuleId: grant.capsuleId,
-      capsuleName,
-      boundByAdminUserId: grant.boundByAdminUserId,
-      revokedByUserId: grant.revokedByUserId,
-      keyAlgorithm: key.algorithm,
-      keyFingerprint: key.fingerprint,
-      keyLabel: key.label,
-      status: grant.status,
-      createdAt: toIsoTimestamp(grant.createdAt, 'createdAt', grant.id),
-      revokedAt: toNullableIsoTimestamp(grant.revokedAt, 'revokedAt', grant.id),
-    })
-  }
-
-  private capsuleAlias(capsuleName: string, capsuleId: string): string {
-    const normalizedName = capsuleName
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]+/g, '-')
-      .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '')
-    const safeName = normalizedName || 'capsule'
-    return this.assertConfigToken(
-      `${this.config.capsuleHostAliasPrefix}-${safeName}-${capsuleId.slice(0, 8)}`,
-      'capsule host alias',
+    return records.map(({ grant, key, capsuleName }) =>
+      SshGrantSummarySchema.parse({
+        id: grant.id,
+        publicKeyId: grant.publicKeyId,
+        keyOwnerUserId: grant.keyOwnerUserId,
+        capsuleOwnerUserId: grant.capsuleOwnerUserId,
+        capsuleId: grant.capsuleId,
+        capsuleName,
+        boundByAdminUserId: grant.boundByAdminUserId,
+        revokedByUserId: grant.revokedByUserId,
+        keyAlgorithm: key.algorithm,
+        keyFingerprint: key.fingerprint,
+        keyLabel: key.label,
+        status: grant.status,
+        createdAt: toIsoTimestamp(grant.createdAt, 'createdAt', grant.id),
+        revokedAt: toNullableIsoTimestamp(grant.revokedAt, 'revokedAt', grant.id),
+      }),
     )
-  }
-
-  private assertConfigToken(value: string, field: string): string {
-    if (!SSH_CONFIG_TOKEN_PATTERN.test(value)) {
-      throw sshConflict(`Configured SSH ${field} cannot be rendered safely in an OpenSSH configuration.`)
-    }
-    return value
   }
 }

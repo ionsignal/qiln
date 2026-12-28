@@ -4,6 +4,7 @@ import type {
   SshAccessRevokeInput,
   SshCanonicalPublicKey,
   SshCapsuleAccessSummary,
+  SshGatewayAuthentication,
   SshGatewayKeyEligibilityOutput,
   SshGrantSummary,
   SshOpenSshConfigOutput,
@@ -50,7 +51,7 @@ export class SshPolicy {
     this.keys = new SshPublicKeyService(persistence, this.relays, authorizedKeysSync)
     this.grants = new SshGrantService(persistence, this.relays, config, authorizedKeysSync)
     this.access = new SshAccessService(persistence, this.relays, authorizedKeysSync)
-    this.tickets = new SshTicketService(persistence, this.relays, config.ticketTtlMs)
+    this.tickets = new SshTicketService(persistence, config.ticketTtlMs)
   }
 
   public setRelayCloser(closer: SshRelayCloser): void {
@@ -109,12 +110,12 @@ export class SshPolicy {
     return this.run(() => this.access.revoke(ownerUserId, input))
   }
 
-  public checkGatewayKeyEligibility(key: SshCanonicalPublicKey): Promise<SshGatewayKeyEligibilityOutput> {
-    return this.run(() => this.tickets.checkEligibility(key), true)
+  public checkGatewayKeyEligibility(authentication: SshGatewayAuthentication): Promise<SshGatewayKeyEligibilityOutput> {
+    return this.run(() => this.tickets.checkEligibility(authentication), true)
   }
 
-  public issueGatewayTicket(key: SshCanonicalPublicKey): Promise<SshTicketIssueOutput> {
-    return this.run(() => this.tickets.issue(key), true)
+  public issueGatewayTicket(authentication: SshGatewayAuthentication): Promise<SshTicketIssueOutput> {
+    return this.run(() => this.tickets.issue(authentication), true)
   }
 
   public redeemGatewayTicket(

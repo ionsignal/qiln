@@ -17,6 +17,8 @@ import {
   SshTicketIssueOutputSchema,
   SshTicketStatus,
   type SshCanonicalPublicKey,
+  type SshDestination,
+  type SshGatewayAuthentication,
   type SshGatewayKeyEligibilityOutput,
   type SshRelayActivationOutput,
   type SshRelayCloseOutput,
@@ -24,17 +26,43 @@ import {
   type SshTicketIssueOutput,
 } from '@qiln/core/server'
 import { sshConflict, sshForbidden, sshNotFound, toIsoTimestamp } from './errors'
+import { eligibleGrant } from './grants'
+import { lockAccess, lockCapsule, lockGrant, lockKey, lockRelay, lockTicket } from './locks'
 import type { SshDatabaseTransaction, SshPersistence } from '../db/persistence'
-import type { SshRelayCoordinator } from './relays'
 
 type PublicKeyRow = SshPersistence['tables']['sshPublicKeys']['$inferSelect']
 type GrantRow = SshPersistence['tables']['sshCapsuleGrants']['$inferSelect']
+type TicketRow = SshPersistence['tables']['sshTickets']['$inferSelect']
 
-interface SshAuthorizedBinding {
-  userId: string
-  capsuleId: string
-  registeredKey: PublicKeyRow
+interface LockedBinding {
+  key: PublicKeyRow
   grant: GrantRow
+  destination: SshDestination
+}
+
+function hashTicket(ticket: string): `sha256:${string}` {
+  return `sha256:${createHash('sha256').update(ticket, 'utf8').digest('hex')}`
+}
+
+function assertOfferedKey(registered: PublicKeyRow, offered: SshCanonicalPublicKey): void {
+  if (
+    registered.algorithm !== offered.algorithm ||
+    registered.publicKeyBlob !== offered.publicKeyBlob ||
+    registered.fingerprint !== offered.fingerprint
+  ) {
+    throw sshForbidden('The offered SSH public key does not match the key registered for this grant.')
+  }
+}
+
+function assertTicketBinding(ticket: TicketRow, grant: GrantRow): void {
+  if (
+    ticket.grantId !== grant.id ||
+    ticket.publicKeyId !== grant.publicKeyId ||
+    ticket.userId !== grant.keyOwnerUserId ||
+    ticket.capsuleId !== grant.capsuleId
+  ) {
+    throw sshConflict('The SSH ticket does not match its durable key and capsule grant.')
+  }
 }
 
 export class SshTicketService {
@@ -43,7 +71,6 @@ export class SshTicketService {
 
   constructor(
     persistence: SshPersistence,
-    private readonly relays: SshRelayCoordinator,
     private readonly ticketTtlMs: number,
   ) {
     this.db = persistence.db
@@ -53,43 +80,23 @@ export class SshTicketService {
     }
   }
 
-  public async checkEligibility(key: SshCanonicalPublicKey): Promise<SshGatewayKeyEligibilityOutput> {
+  public async checkEligibility({ grantId, key }: SshGatewayAuthentication): Promise<SshGatewayKeyEligibilityOutput> {
     const { sshPublicKeys, sshCapsuleGrants, sshCapsuleAccess, capsules } = this.tables
     const eligible = await this.db
       .select({
-        keyId: sshPublicKeys.id,
+        grantId: sshCapsuleGrants.id,
       })
-      .from(sshPublicKeys)
-      .innerJoin(
-        sshCapsuleGrants,
-        and(
-          eq(sshCapsuleGrants.publicKeyId, sshPublicKeys.id),
-          eq(sshCapsuleGrants.keyOwnerUserId, sshPublicKeys.ownerUserId),
-          eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE),
-        ),
-      )
-      .innerJoin(
-        sshCapsuleAccess,
-        and(
-          eq(sshCapsuleAccess.capsuleId, sshCapsuleGrants.capsuleId),
-          eq(sshCapsuleAccess.state, SshAccessState.ENABLED),
-        ),
-      )
-      .innerJoin(
-        capsules,
-        and(
-          eq(capsules.id, sshCapsuleGrants.capsuleId),
-          eq(capsules.ownerId, sshCapsuleGrants.capsuleOwnerUserId),
-          eq(capsules.lifecycleStatus, 'active'),
-          eq(capsules.runtimeStatus, 'online'),
-        ),
-      )
+      .from(sshCapsuleGrants)
+      .innerJoin(sshPublicKeys, eq(sshPublicKeys.id, sshCapsuleGrants.publicKeyId))
+      .innerJoin(sshCapsuleAccess, eq(sshCapsuleAccess.capsuleId, sshCapsuleGrants.capsuleId))
+      .innerJoin(capsules, eq(capsules.id, sshCapsuleGrants.capsuleId))
       .where(
         and(
+          eq(sshCapsuleGrants.id, grantId),
           eq(sshPublicKeys.algorithm, key.algorithm),
           eq(sshPublicKeys.publicKeyBlob, key.publicKeyBlob),
           eq(sshPublicKeys.fingerprint, key.fingerprint),
-          eq(sshPublicKeys.status, SshPublicKeyStatus.ACTIVE),
+          eligibleGrant(this.tables),
         ),
       )
       .limit(1)
@@ -99,99 +106,64 @@ export class SshTicketService {
     })
   }
 
-  public async issue(key: SshCanonicalPublicKey): Promise<SshTicketIssueOutput> {
+  public async issue({ grantId, key: offeredKey }: SshGatewayAuthentication): Promise<SshTicketIssueOutput> {
     const { sshTickets } = this.tables
-    const opaqueTicket = SshOpaqueTicketSchema.parse(randomBytes(32).toString('base64url'))
-    const ticketHash = this.hashTicket(opaqueTicket)
-    const result = await this.db.transaction(async tx => {
-      const eligibleBinding = await this.lockEligibleBinding(tx, key)
+    const ticket = SshOpaqueTicketSchema.parse(randomBytes(32).toString('base64url'))
+    const expiresAt = await this.db.transaction(async tx => {
+      const { key, grant } = await this.lockBinding(tx, grantId)
+      assertOfferedKey(key, offeredKey)
       const issuedAt = new Date()
       const expiresAt = new Date(issuedAt.getTime() + this.ticketTtlMs)
-      const [ticket] = await tx
-        .insert(sshTickets)
-        .values({
-          ticketHash,
-          publicKeyId: eligibleBinding.key.id,
-          grantId: eligibleBinding.grant.id,
-          userId: eligibleBinding.key.ownerUserId,
-          capsuleId: eligibleBinding.grant.capsuleId,
-          status: SshTicketStatus.ISSUED,
-          expiresAt,
-          issuedAt,
-        })
-        .returning({
-          id: sshTickets.id,
-          expiresAt: sshTickets.expiresAt,
-        })
-      if (!ticket) {
-        throw sshConflict('Failed to issue the SSH gateway ticket.')
-      }
-      return ticket
+      await tx.insert(sshTickets).values({
+        ticketHash: hashTicket(ticket),
+        publicKeyId: key.id,
+        grantId: grant.id,
+        userId: key.ownerUserId,
+        capsuleId: grant.capsuleId,
+        status: SshTicketStatus.ISSUED,
+        expiresAt,
+        issuedAt,
+      })
+      return expiresAt
     })
     return SshTicketIssueOutputSchema.parse({
-      ticket: opaqueTicket,
-      expiresAt: toIsoTimestamp(result.expiresAt, 'expiresAt', result.id),
+      ticket,
+      expiresAt: expiresAt.toISOString(),
     })
   }
 
   public async redeem(
     opaqueTicket: string,
-    key: SshCanonicalPublicKey,
+    offeredKey: SshCanonicalPublicKey,
     gatewayInstanceId: string,
   ): Promise<SshRelayOpening> {
-    const { sshTickets, sshPublicKeys, sshCapsuleGrants, sshRelays } = this.tables
-    const ticketHash = this.hashTicket(SshOpaqueTicketSchema.parse(opaqueTicket))
+    const { sshTickets, sshRelays } = this.tables
+    const ticketHash = hashTicket(SshOpaqueTicketSchema.parse(opaqueTicket))
     const parsedGatewayInstanceId = SshGatewayInstanceIdSchema.parse(gatewayInstanceId)
     return await this.db.transaction(async tx => {
-      const [ticket] = await tx
-        .select()
+      const [identity] = await tx
+        .select({ id: sshTickets.id, grantId: sshTickets.grantId })
         .from(sshTickets)
         .where(eq(sshTickets.ticketHash, ticketHash))
-        .for('update')
         .limit(1)
-      if (!ticket) {
+      if (!identity) {
         throw sshNotFound('SSH gateway ticket not found.')
       }
-      if (ticket.status !== SshTicketStatus.ISSUED || ticket.expiresAt.getTime() <= Date.now()) {
+      const { key, grant, destination } = await this.lockBinding(tx, identity.grantId)
+      assertOfferedKey(key, offeredKey)
+      const ticket = await lockTicket(tx, this.tables, identity.id)
+      if (!ticket || ticket.status !== SshTicketStatus.ISSUED || ticket.expiresAt.getTime() <= Date.now()) {
         throw sshForbidden('SSH gateway ticket is expired, revoked, redeemed, or otherwise ineligible.')
       }
-      const [registeredKey] = await tx
-        .select()
-        .from(sshPublicKeys)
-        .where(eq(sshPublicKeys.id, ticket.publicKeyId))
-        .for('update')
-        .limit(1)
-      const [grant] = await tx
-        .select()
-        .from(sshCapsuleGrants)
-        .where(eq(sshCapsuleGrants.id, ticket.grantId))
-        .for('update')
-        .limit(1)
-      if (!registeredKey || !grant) {
-        throw sshConflict('SSH gateway ticket has incomplete durable key or grant identity.')
-      }
-      this.relays.assertCanonicalKeyMatches(registeredKey, key)
-      this.relays.assertTicketBinding(ticket, grant)
-      const destination = await this.lockAndValidateDestination(tx, {
-        userId: ticket.userId,
-        capsuleId: ticket.capsuleId,
-        registeredKey,
-        grant,
-      })
+      assertTicketBinding(ticket, grant)
       const now = new Date()
-      const [redeemed] = await tx
+      await tx
         .update(sshTickets)
         .set({
           status: SshTicketStatus.REDEEMED,
           redeemedAt: now,
         })
-        .where(and(eq(sshTickets.id, ticket.id), eq(sshTickets.status, SshTicketStatus.ISSUED)))
-        .returning({
-          id: sshTickets.id,
-        })
-      if (!redeemed) {
-        throw sshConflict('SSH gateway ticket redemption conflicted with another request.')
-      }
+        .where(eq(sshTickets.id, ticket.id))
       const [relay] = await tx
         .insert(sshRelays)
         .values({
@@ -205,7 +177,6 @@ export class SshTicketService {
         })
         .returning({
           id: sshRelays.id,
-          openedAt: sshRelays.openedAt,
         })
       if (!relay) {
         throw sshConflict('Failed to create the opening SSH relay record.')
@@ -213,87 +184,56 @@ export class SshTicketService {
       return SshRelayOpeningSchema.parse({
         relayId: relay.id,
         destination,
-        openedAt: toIsoTimestamp(relay.openedAt, 'openedAt', relay.id),
+        openedAt: now.toISOString(),
       })
     })
   }
 
   public async activate(relayId: string, gatewayInstanceId: string): Promise<SshRelayActivationOutput> {
-    const { sshRelays, sshTickets, sshPublicKeys, sshCapsuleGrants } = this.tables
+    const { sshRelays, sshTickets } = this.tables
     const parsedGatewayInstanceId = SshGatewayInstanceIdSchema.parse(gatewayInstanceId)
     return await this.db.transaction(async tx => {
-      const [relay] = await tx
-        .select()
+      const [identity] = await tx
+        .select({ ticketId: sshTickets.id, grantId: sshTickets.grantId })
         .from(sshRelays)
-        .where(and(eq(sshRelays.id, relayId), eq(sshRelays.gatewayInstanceId, parsedGatewayInstanceId)))
-        .for('update')
+        .innerJoin(sshTickets, eq(sshTickets.id, sshRelays.ticketId))
+        .where(eq(sshRelays.id, relayId))
         .limit(1)
-      if (!relay || relay.status !== SshRelayStatus.OPENING) {
-        throw sshConflict('SSH relay is not eligible for activation.', {
+      if (!identity) {
+        throw sshNotFound('SSH relay not found.', {
           relayId,
         })
       }
-      const [ticket] = await tx
-        .select()
-        .from(sshTickets)
-        .where(eq(sshTickets.id, relay.ticketId))
-        .for('update')
-        .limit(1)
-      const [key] = await tx
-        .select()
-        .from(sshPublicKeys)
-        .where(eq(sshPublicKeys.id, relay.publicKeyId))
-        .for('update')
-        .limit(1)
-      const [grant] = ticket
-        ? await tx
-            .select()
-            .from(sshCapsuleGrants)
-            .where(eq(sshCapsuleGrants.id, ticket.grantId))
-            .for('update')
-            .limit(1)
-        : []
+      const { grant, destination } = await this.lockBinding(tx, identity.grantId)
+      const ticket = await lockTicket(tx, this.tables, identity.ticketId)
+      const relay = await lockRelay(tx, this.tables, relayId, parsedGatewayInstanceId)
       if (
         !ticket ||
-        !key ||
-        !grant ||
+        !relay ||
         ticket.status !== SshTicketStatus.REDEEMED ||
+        relay.status !== SshRelayStatus.OPENING ||
+        relay.ticketId !== ticket.id ||
         relay.publicKeyId !== ticket.publicKeyId ||
         relay.userId !== ticket.userId ||
         relay.capsuleId !== ticket.capsuleId
       ) {
-        throw sshConflict('SSH relay activation has inconsistent durable ticket identity.', {
+        throw sshConflict('SSH relay is not eligible for activation.', {
           relayId,
         })
       }
-      this.relays.assertTicketBinding(ticket, grant)
-      const destination = await this.lockAndValidateDestination(tx, {
-        userId: relay.userId,
-        capsuleId: relay.capsuleId,
-        registeredKey: key,
-        grant,
-      })
-      const now = new Date()
-      const [activated] = await tx
+      assertTicketBinding(ticket, grant)
+      const activatedAt = new Date()
+      await tx
         .update(sshRelays)
         .set({
           status: SshRelayStatus.ACTIVE,
-          activatedAt: now,
+          activatedAt,
         })
-        .where(and(eq(sshRelays.id, relay.id), eq(sshRelays.status, SshRelayStatus.OPENING)))
-        .returning({
-          id: sshRelays.id,
-          activatedAt: sshRelays.activatedAt,
-        })
-      if (!activated?.activatedAt) {
-        throw sshConflict('SSH relay activation conflicted with access revocation.', {
-          relayId,
-        })
-      }
+        .where(eq(sshRelays.id, relay.id))
       return SshRelayActivationOutputSchema.parse({
         relayId: relay.id,
         destination,
-        activatedAt: toIsoTimestamp(activated.activatedAt, 'activatedAt', relay.id),
+        activatedAt: activatedAt.toISOString(),
       })
     })
   }
@@ -303,138 +243,83 @@ export class SshTicketService {
     const parsedGatewayInstanceId = SshGatewayInstanceIdSchema.parse(gatewayInstanceId)
     const parsedReason = SshRelayClosureReasonSchema.parse(reason)
     return await this.db.transaction(async tx => {
-      const [relay] = await tx
-        .select()
-        .from(sshRelays)
-        .where(and(eq(sshRelays.id, relayId), eq(sshRelays.gatewayInstanceId, parsedGatewayInstanceId)))
-        .for('update')
-        .limit(1)
+      const relay = await lockRelay(tx, this.tables, relayId, parsedGatewayInstanceId)
       if (!relay) {
         throw sshNotFound('SSH relay not found.', {
           relayId,
         })
       }
-      if (relay.status === SshRelayStatus.CLOSED && relay.closedAt !== null) {
-        return SshRelayCloseOutputSchema.parse({
-          relayId: relay.id,
-          closedAt: toIsoTimestamp(relay.closedAt, 'closedAt', relay.id),
-        })
-      }
-      const now = new Date()
-      const closingAt = relay.closingAt ?? now
-      const closureReason = relay.closureReason ?? parsedReason
-      const [closed] = await tx
-        .update(sshRelays)
-        .set({
-          status: SshRelayStatus.CLOSED,
-          closingAt,
-          closedAt: now,
-          closureReason,
-        })
-        .where(and(eq(sshRelays.id, relayId), eq(sshRelays.gatewayInstanceId, parsedGatewayInstanceId)))
-        .returning({
-          id: sshRelays.id,
-          closedAt: sshRelays.closedAt,
-        })
-      if (!closed?.closedAt) {
-        throw sshConflict('Failed to persist SSH relay closure.', {
-          relayId,
-        })
+      let closedAt = relay.closedAt
+      if (closedAt === null) {
+        closedAt = new Date()
+        await tx
+          .update(sshRelays)
+          .set({
+            status: SshRelayStatus.CLOSED,
+            closingAt: relay.closingAt ?? closedAt,
+            closedAt,
+            closureReason: relay.closureReason ?? parsedReason,
+          })
+          .where(eq(sshRelays.id, relay.id))
       }
       return SshRelayCloseOutputSchema.parse({
-        relayId: closed.id,
-        closedAt: toIsoTimestamp(closed.closedAt, 'closedAt', closed.id),
+        relayId: relay.id,
+        closedAt: toIsoTimestamp(closedAt, 'closedAt', relay.id),
       })
     })
   }
 
-  private async lockEligibleBinding(tx: SshDatabaseTransaction, key: SshCanonicalPublicKey) {
-    const { sshPublicKeys, sshCapsuleGrants } = this.tables
-    const [registeredKey] = await tx
-      .select()
-      .from(sshPublicKeys)
-      .where(
-        and(
-          eq(sshPublicKeys.algorithm, key.algorithm),
-          eq(sshPublicKeys.publicKeyBlob, key.publicKeyBlob),
-          eq(sshPublicKeys.fingerprint, key.fingerprint),
-        ),
-      )
-      .for('update')
-      .limit(1)
-
-    if (!registeredKey || registeredKey.status !== SshPublicKeyStatus.ACTIVE) {
-      throw sshForbidden('The offered SSH public key is not eligible.')
-    }
-    this.relays.assertCanonicalKeyMatches(registeredKey, key)
-    const grants = await tx
-      .select()
+  /**
+   * Locks one grant with its key, capsule, and access fence, then proves that
+   * together they currently permit access. Grant identity columns never change,
+   * so reading them unlocked only selects which rows to lock.
+   */
+  private async lockBinding(tx: SshDatabaseTransaction, grantId: string): Promise<LockedBinding> {
+    const { sshCapsuleGrants } = this.tables
+    const [identity] = await tx
+      .select({ publicKeyId: sshCapsuleGrants.publicKeyId, capsuleId: sshCapsuleGrants.capsuleId })
       .from(sshCapsuleGrants)
-      .where(
-        and(eq(sshCapsuleGrants.publicKeyId, registeredKey.id), eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE)),
-      )
-      .for('update')
-      .limit(2)
-    if (grants.length !== 1) {
-      throw sshForbidden('The offered SSH public key does not have exactly one active capsule grant.')
-    }
-    const grant = grants[0]!
-    await this.lockAndValidateDestination(tx, {
-      userId: registeredKey.ownerUserId,
-      capsuleId: grant.capsuleId,
-      registeredKey,
-      grant,
-    })
-    return {
-      key: registeredKey,
-      grant,
-    }
-  }
-
-  private async lockAndValidateDestination(tx: SshDatabaseTransaction, binding: SshAuthorizedBinding) {
-    const { capsules, sshCapsuleAccess } = this.tables
-    const [capsule] = await tx.select().from(capsules).where(eq(capsules.id, binding.capsuleId)).for('update').limit(1)
-    const [access] = await tx
-      .select()
-      .from(sshCapsuleAccess)
-      .where(eq(sshCapsuleAccess.capsuleId, binding.capsuleId))
-      .for('update')
+      .where(eq(sshCapsuleGrants.id, grantId))
       .limit(1)
+    if (!identity) {
+      throw sshForbidden('SSH capsule grant is not eligible.', { grantId })
+    }
+    const key = await lockKey(tx, this.tables, identity.publicKeyId)
+    const capsule = await lockCapsule(tx, this.tables, identity.capsuleId)
+    const access = await lockAccess(tx, this.tables, identity.capsuleId)
+    const grant = await lockGrant(tx, this.tables, grantId)
     if (
-      binding.registeredKey.status !== SshPublicKeyStatus.ACTIVE ||
-      binding.grant.status !== SshGrantStatus.ACTIVE ||
-      binding.registeredKey.ownerUserId !== binding.userId ||
-      binding.grant.publicKeyId !== binding.registeredKey.id ||
-      binding.grant.keyOwnerUserId !== binding.userId ||
-      binding.grant.capsuleId !== binding.capsuleId ||
+      !key ||
       !capsule ||
       !access ||
-      capsule.ownerId !== binding.grant.capsuleOwnerUserId ||
+      !grant ||
+      key.status !== SshPublicKeyStatus.ACTIVE ||
+      grant.status !== SshGrantStatus.ACTIVE ||
+      grant.publicKeyId !== key.id ||
+      grant.keyOwnerUserId !== key.ownerUserId ||
+      grant.capsuleId !== capsule.id ||
+      grant.capsuleOwnerUserId !== capsule.ownerId ||
       capsule.lifecycleStatus !== 'active' ||
       capsule.runtimeStatus !== 'online' ||
       access.state !== SshAccessState.ENABLED
     ) {
       throw sshForbidden('SSH access is not currently eligible for this capsule.', {
-        userId: binding.userId,
-        capsuleId: binding.capsuleId,
+        grantId,
+        capsuleId: identity.capsuleId,
         lifecycleStatus: capsule?.lifecycleStatus ?? null,
         runtimeStatus: capsule?.runtimeStatus ?? null,
         accessState: access?.state ?? null,
       })
     }
-    const runtimeIp = capsule.runtimeIp
-    if (runtimeIp === null || isIP(runtimeIp) === 0) {
+    if (capsule.runtimeIp === null || isIP(capsule.runtimeIp) === 0) {
       throw sshConflict('The online capsule has no valid Host-authorized private SSH destination.', {
-        capsuleId: binding.capsuleId,
+        capsuleId: capsule.id,
       })
     }
-    return SshDestinationSchema.parse({
-      host: runtimeIp,
+    const destination = SshDestinationSchema.parse({
+      host: capsule.runtimeIp,
       port: 22,
     })
-  }
-
-  private hashTicket(ticket: string): `sha256:${string}` {
-    return `sha256:${createHash('sha256').update(ticket, 'utf8').digest('hex')}`
+    return { key, grant, destination }
   }
 }

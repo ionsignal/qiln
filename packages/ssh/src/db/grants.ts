@@ -12,10 +12,6 @@ interface GrantBindings {
 
 /**
  * Admin-created binding between one registered SSH key and one capsule.
- *
- * Key-owner, capsule-owner, and binding-admin columns are immutable audit
- * evidence. Host policy must transactionally prove that they still agree with
- * the current key and capsule relations before ticket issue or redemption.
  */
 export function createGrantsTable(bindings: GrantBindings) {
   return pgTable(
@@ -62,8 +58,8 @@ export function createGrantsTable(bindings: GrantBindings) {
       index('ssh_capsule_grants_capsule_idx').on(table.capsuleId),
       index('ssh_capsule_grants_admin_idx').on(table.boundByAdminUserId),
       index('ssh_capsule_grants_status_idx').on(table.status),
-      uniqueIndex('ssh_capsule_grants_active_key_unique_idx')
-        .on(table.publicKeyId)
+      uniqueIndex('ssh_capsule_grants_active_key_capsule_unique_idx')
+        .on(table.publicKeyId, table.capsuleId)
         .where(sql`${table.status} = 'active'`),
       check(
         'ssh_capsule_grants_state_check',

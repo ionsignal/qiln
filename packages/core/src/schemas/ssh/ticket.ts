@@ -7,9 +7,6 @@ const TICKET_HASH_PATTERN = /^sha256:[a-f0-9]{64}$/
 /**
  * Short-lived opaque bearer ticket returned only after signed gateway
  * authentication succeeds.
- *
- * The plaintext value must never be persisted or logged. Host persistence
- * stores only `SshTicketHash`.
  */
 export const SshOpaqueTicketSchema = z.string().regex(OPAQUE_TICKET_PATTERN, {
   message: 'SSH tickets must use bounded unpadded base64url encoding.',
@@ -36,35 +33,21 @@ export const SshTicketStatusValues = [
 export const SshTicketStatusSchema = z.enum(SshTicketStatusValues)
 
 /**
- * Gateway eligibility request derived from the actually offered key.
- *
- * No capsule, grant, destination, username, or authorization decision is
- * accepted from the SSH client.
+ * Grant selected by the outer SSH username and the key actually offered.
  */
-export const SshGatewayKeyEligibilityInputSchema = z
+export const SshGatewayAuthenticationSchema = z
   .object({
+    grantId: z.uuid(),
     key: SshCanonicalPublicKeySchema,
   })
   .strict()
 
 /**
  * An unsigned SSH public-key probe may receive only this eligibility result.
- *
- * Eligibility does not authenticate the connection and does not issue a ticket.
  */
 export const SshGatewayKeyEligibilityOutputSchema = z
   .object({
     eligible: z.boolean(),
-  })
-  .strict()
-
-/**
- * Ticket issuance input used only after `@qiln/ssh` verifies the signed
- * user-authentication request for the exact offered key.
- */
-export const SshTicketIssueInputSchema = z
-  .object({
-    key: SshCanonicalPublicKeySchema,
   })
   .strict()
 
@@ -85,9 +68,6 @@ export const SshTicketRedemptionInputSchema = z
 
 /**
  * Server-side durable ticket projection.
- *
- * This shape contains only a cryptographic ticket hash and binding identities.
- * The raw opaque ticket is intentionally absent.
  */
 export const SshTicketRecordSchema = z
   .object({
@@ -132,9 +112,8 @@ export const SshTicketRecordSchema = z
 
 export type SshOpaqueTicket = z.infer<typeof SshOpaqueTicketSchema>
 export type SshTicketHash = z.infer<typeof SshTicketHashSchema>
-export type SshGatewayKeyEligibilityInput = z.infer<typeof SshGatewayKeyEligibilityInputSchema>
+export type SshGatewayAuthentication = z.infer<typeof SshGatewayAuthenticationSchema>
 export type SshGatewayKeyEligibilityOutput = z.infer<typeof SshGatewayKeyEligibilityOutputSchema>
-export type SshTicketIssueInput = z.infer<typeof SshTicketIssueInputSchema>
 export type SshTicketIssueOutput = z.infer<typeof SshTicketIssueOutputSchema>
 export type SshTicketRedemptionInput = z.infer<typeof SshTicketRedemptionInputSchema>
 export type SshTicketRecord = z.infer<typeof SshTicketRecordSchema>

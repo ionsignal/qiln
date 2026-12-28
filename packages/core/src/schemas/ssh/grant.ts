@@ -7,6 +7,8 @@ import {
   SshTimestampSchema,
 } from './key'
 
+export const MAX_SSH_CONFIG_LENGTH = 256 * 1024
+
 const SSH_CONFIG_ALIAS_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9._-]{0,126}[a-zA-Z0-9])?$/
 
 export const SshGrantStatus = {
@@ -21,10 +23,6 @@ export const SshGrantStatusSchema = z.enum(SshGrantStatusValues)
 
 /**
  * Client-safe admin and user projection of one SSH public-key binding.
- *
- * Owner identities are denormalized audit evidence in Host persistence.
- * Authorization must still prove current key, capsule, and access-fence
- * relationships transactionally.
  */
 export const SshGrantSummarySchema = z
   .object({
@@ -84,21 +82,25 @@ export const SshConfigAliasSchema = z.string().min(1).max(128).regex(SSH_CONFIG_
   message: 'Generated SSH config aliases contain unsupported characters.',
 })
 
+export const SshOpenSshCapsuleSchema = z
+  .object({
+    grantId: z.uuid(),
+    capsuleId: z.uuid(),
+    capsuleName: CapsuleNameSchema,
+    capsuleHostAlias: SshConfigAliasSchema,
+  })
+  .strict()
+
 /**
- * Stock OpenSSH configuration generated for one active user key and grant.
- *
- * `config` contains no private key, ticket, destination IP, capsule credential,
- * or callback credential.
+ * Complete replaceable OpenSSH document for one active user key, covering every
+ * grant that is currently eligible. Both `capsules` and `config` are empty when
+ * no grant qualifies.
  */
 export const SshOpenSshConfigOutputSchema = z
   .object({
     gatewayHostAlias: SshConfigAliasSchema,
-    capsuleHostAlias: SshConfigAliasSchema,
-    capsuleName: CapsuleNameSchema,
-    config: z
-      .string()
-      .min(1)
-      .max(16 * 1024),
+    capsules: z.array(SshOpenSshCapsuleSchema),
+    config: z.string().max(MAX_SSH_CONFIG_LENGTH),
   })
   .strict()
 
@@ -107,4 +109,5 @@ export type SshGrantBindInput = z.infer<typeof SshGrantBindInputSchema>
 export type SshGrantRevokeInput = z.infer<typeof SshGrantRevokeInputSchema>
 export type SshOpenSshConfigInput = z.infer<typeof SshOpenSshConfigInputSchema>
 export type SshConfigAlias = z.infer<typeof SshConfigAliasSchema>
+export type SshOpenSshCapsule = z.infer<typeof SshOpenSshCapsuleSchema>
 export type SshOpenSshConfigOutput = z.infer<typeof SshOpenSshConfigOutputSchema>

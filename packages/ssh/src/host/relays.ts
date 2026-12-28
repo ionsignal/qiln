@@ -18,10 +18,6 @@ export class UnavailableSshRelayCloser implements SshRelayCloser {
   }
 }
 
-type SshPublicKeyRow = SshPersistence['tables']['sshPublicKeys']['$inferSelect']
-type SshGrantRow = SshPersistence['tables']['sshCapsuleGrants']['$inferSelect']
-type SshTicketRow = SshPersistence['tables']['sshTickets']['$inferSelect']
-
 const REVOCABLE_RELAY_STATUSES = [SshRelayStatus.OPENING, SshRelayStatus.ACTIVE, SshRelayStatus.CLOSING] as const
 const GATEWAY_STARTUP_RECOVERY_REASON = 'gateway_startup_recovery'
 
@@ -48,9 +44,6 @@ export class SshRelayCoordinator {
   /**
    * Closes durable relays left opening, active, or closing by a prior process
    * using the same stable gateway instance identity.
-   *
-   * The local registry starts empty, so unknown relay IDs become tombstones
-   * before the public gateway listener starts.
    */
   public async recoverGatewayRelays(gatewayInstanceId: string): Promise<number> {
     const { sshRelays } = this.tables
@@ -82,22 +75,22 @@ export class SshRelayCoordinator {
     return await this.markRelaysClosing(tx, eq(sshRelays.publicKeyId, publicKeyId), reason)
   }
 
+  /**
+   * Selects relays through their redeemed tickets, which record the exact grant.
+   * A key and capsule pair can have several grants over time.
+   */
   public async markGrantRelaysClosing(
     tx: SshDatabaseTransaction,
-    grant: Pick<SshGrantRow, 'publicKeyId' | 'capsuleId'>,
+    grantId: string,
     reason: SshRelayClosureReason,
   ): Promise<string[]> {
-    const { sshRelays } = this.tables
-    const scope = and(eq(sshRelays.publicKeyId, grant.publicKeyId), eq(sshRelays.capsuleId, grant.capsuleId))
-    return await this.markRelaysClosing(tx, scope!, reason)
+    const { sshRelays, sshTickets } = this.tables
+    const ticketIds = tx.select({ id: sshTickets.id }).from(sshTickets).where(eq(sshTickets.grantId, grantId))
+    return await this.markRelaysClosing(tx, inArray(sshRelays.ticketId, ticketIds), reason)
   }
 
   /**
    * Confirms local closure and records durable closed state.
-   *
-   * A concurrent natural disconnect may already have transitioned a selected
-   * relay from closing to closed. That is accepted after the row is locked and
-   * proven closed.
    */
   public async confirmRelayClosures(relayIds: readonly string[]): Promise<number> {
     const { sshRelays } = this.tables
@@ -163,37 +156,6 @@ export class SshRelayCoordinator {
       }
       return uniqueRelayIds.length
     })
-  }
-
-  public assertCanonicalKeyMatches(
-    registeredKey: Pick<SshPublicKeyRow, 'algorithm' | 'publicKeyBlob' | 'fingerprint'>,
-    offeredKey: {
-      algorithm: string
-      publicKeyBlob: string
-      fingerprint: string
-    },
-  ): void {
-    if (
-      registeredKey.algorithm !== offeredKey.algorithm ||
-      registeredKey.publicKeyBlob !== offeredKey.publicKeyBlob ||
-      registeredKey.fingerprint !== offeredKey.fingerprint
-    ) {
-      throw sshConflict('The offered SSH public key does not match its registered canonical key identity.')
-    }
-  }
-
-  public assertTicketBinding(
-    ticket: Pick<SshTicketRow, 'publicKeyId' | 'grantId' | 'userId' | 'capsuleId'>,
-    grant: Pick<SshGrantRow, 'id' | 'publicKeyId' | 'keyOwnerUserId' | 'capsuleId'>,
-  ): void {
-    if (
-      ticket.grantId !== grant.id ||
-      ticket.publicKeyId !== grant.publicKeyId ||
-      ticket.userId !== grant.keyOwnerUserId ||
-      ticket.capsuleId !== grant.capsuleId
-    ) {
-      throw sshConflict('The SSH ticket does not match its durable key and capsule grant.')
-    }
   }
 
   /**

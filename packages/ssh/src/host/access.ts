@@ -1,16 +1,15 @@
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import {
   SshAccessBlockReason,
   SshAccessState,
   SshCapsuleAccessSummarySchema,
-  SshGrantStatus,
-  SshTicketStatus,
   type SshAccessInitializationReason,
   type SshAccessMutationOutput,
   type SshAccessRevokeInput,
   type SshCapsuleAccessSummary,
 } from '@qiln/core/server'
 import { sshConflict, sshNotFound, toIsoTimestamp, toNullableIsoTimestamp } from './errors'
+import { lockAccess, lockCapsule, revokeGrants, revokeTickets } from './locks'
 import type { SshDatabaseTransaction, SshPersistence } from '../db/persistence'
 import type { SshRelayCoordinator } from './relays'
 import type { SshAuthorizedKeysSyncDispatcher } from './sync'
@@ -38,7 +37,7 @@ export class SshAccessService {
   ): Promise<SshAccessMutationOutput> {
     return await this.db.transaction(async tx => {
       const capsule = await this.lockOwnedCapsule(tx, ownerUserId, capsuleId)
-      const existing = await this.lockAccess(tx, capsuleId)
+      const existing = await lockAccess(tx, this.tables, capsuleId)
       if (existing) {
         if (existing.state !== SshAccessState.BLOCKED || existing.blockReason !== reason) {
           throw sshConflict('The capsule SSH access fence has already been initialized with different state.', {
@@ -66,7 +65,7 @@ export class SshAccessService {
     const { sshCapsuleAccess } = this.tables
     const output = await this.db.transaction(async tx => {
       const capsule = await this.lockOwnedCapsule(tx, ownerUserId, capsuleId)
-      const access = await this.lockAccess(tx, capsuleId)
+      const access = await lockAccess(tx, this.tables, capsuleId)
       if (!access) {
         throw sshConflict('The capsule SSH access fence has not been initialized.', {
           capsuleId,
@@ -108,8 +107,6 @@ export class SshAccessService {
         revocation: null,
       }
     })
-    // Keys are published only while the fence is enabled, so enabling must
-    // deliver them. Synchronization is idempotent and never authorizes access.
     this.authorizedKeysSync.scheduleCapsule(ownerUserId, capsuleId)
     return output
   }
@@ -127,61 +124,28 @@ export class SshAccessService {
       if (input.reason === SshAccessBlockReason.CAPSULE_DESTROY) {
         await this.assertRunningDestroy(tx, capsule, input.operationId)
       }
-      const existing = await this.lockAccess(tx, capsuleId)
+      const existing = await lockAccess(tx, this.tables, capsuleId)
       const access =
         existing?.state === SshAccessState.BLOCKED && existing.blockReason === reason
           ? existing
           : await this.block(tx, capsuleId, reason)
-      const now = new Date()
-      // Grants are administrator authorization and survive a stop or snapshot,
-      // which only block access. Only capsule destruction retires them here.
       const revokedGrants =
         reason === SshAccessBlockReason.CAPSULE_DESTROY
-          ? await tx
-              .update(sshCapsuleGrants)
-              .set({
-                status: SshGrantStatus.REVOKED,
-                revokedByUserId: null,
-                revokedAt: now,
-              })
-              .where(
-                and(eq(sshCapsuleGrants.capsuleId, capsuleId), eq(sshCapsuleGrants.status, SshGrantStatus.ACTIVE)),
-              )
-              .returning({
-                id: sshCapsuleGrants.id,
-              })
+          ? await revokeGrants(tx, this.tables, eq(sshCapsuleGrants.capsuleId, capsuleId), null)
           : []
-      const revokedTickets = await tx
-        .update(sshTickets)
-        .set({
-          status: SshTicketStatus.REVOKED,
-          revokedAt: now,
-        })
-        .where(
-          and(
-            eq(sshTickets.capsuleId, capsuleId),
-            inArray(sshTickets.status, [SshTicketStatus.ISSUED, SshTicketStatus.REDEEMED]),
-          ),
-        )
-        .returning({
-          id: sshTickets.id,
-        })
-      // A prior attempt may have committed blocking but failed to confirm
-      // closure. Repeated revocation must still select outstanding relays.
+      const revokedTicketCount = await revokeTickets(tx, this.tables, eq(sshTickets.capsuleId, capsuleId))
       const relayIds = await this.relays.markCapsuleRelaysClosing(tx, capsuleId, reason)
       return {
         capsule,
         access,
         relayIds,
         revokedGrantCount: revokedGrants.length,
-        revokedTicketCount: revokedTickets.length,
-        changed: access !== existing || revokedGrants.length > 0 || revokedTickets.length > 0 || relayIds.length > 0,
+        revokedTicketCount,
+        changed: access !== existing || revokedGrants.length > 0 || revokedTicketCount > 0 || relayIds.length > 0,
       }
     })
     const closedRelayCount = await this.relays.confirmRelayClosures(committed.relayIds)
     if (reason === SshAccessBlockReason.CAPSULE_STOP) {
-      // The still-running capsule would otherwise keep every bound key. A
-      // failure here leaves access blocked and fails the stop before provider work.
       await this.authorizedKeysSync.syncCapsule(ownerUserId, capsuleId)
     }
     return {
@@ -294,26 +258,13 @@ export class SshAccessService {
     return access
   }
 
-  private async lockAccess(tx: SshDatabaseTransaction, capsuleId: string): Promise<AccessRow | undefined> {
-    const { sshCapsuleAccess } = this.tables
-    const [access] = await tx
-      .select()
-      .from(sshCapsuleAccess)
-      .where(eq(sshCapsuleAccess.capsuleId, capsuleId))
-      .for('update')
-      .limit(1)
-    return access
-  }
-
-  private async lockOwnedCapsule(tx: SshDatabaseTransaction, ownerUserId: string, capsuleId: string) {
-    const { capsules } = this.tables
-    const [capsule] = await tx
-      .select()
-      .from(capsules)
-      .where(and(eq(capsules.id, capsuleId), eq(capsules.ownerId, ownerUserId)))
-      .for('update')
-      .limit(1)
-    if (!capsule) {
+  private async lockOwnedCapsule(
+    tx: SshDatabaseTransaction,
+    ownerUserId: string,
+    capsuleId: string,
+  ): Promise<CapsuleRow> {
+    const capsule = await lockCapsule(tx, this.tables, capsuleId)
+    if (!capsule || capsule.ownerId !== ownerUserId) {
       throw sshNotFound('Capsule not found or access denied.', {
         capsuleId,
       })

@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "ea727e9c-383e-413c-856f-5d3ec348f688",
+  "id": "158704e2-d06a-484c-ade6-6f13ad581d60",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -950,18 +950,19 @@
         "index",
         "public",
         "ssh_capsule_grants",
-        "ssh_capsule_grants_active_key_unique_idx"
+        "ssh_capsule_grants_active_key_capsule_unique_idx"
       ],
       "writes": [
-        "s|idx|public.ssh_capsule_grants_active_key_unique_idx",
-        "n|idx|public.ssh_capsule_grants_active_key_unique_idx",
-        "e|idx|public.ssh_capsule_grants_active_key_unique_idx",
-        "n|rel|public.ssh_capsule_grants_active_key_unique_idx"
+        "s|idx|public.ssh_capsule_grants_active_key_capsule_unique_idx",
+        "n|idx|public.ssh_capsule_grants_active_key_capsule_unique_idx",
+        "e|idx|public.ssh_capsule_grants_active_key_capsule_unique_idx",
+        "n|rel|public.ssh_capsule_grants_active_key_capsule_unique_idx"
       ],
       "reads": [
         "n|tbl|public.ssh_capsule_grants",
         "n|sch|public",
-        "n|col|public.ssh_capsule_grants.public_key_id"
+        "n|col|public.ssh_capsule_grants.public_key_id",
+        "n|col|public.ssh_capsule_grants.capsule_id"
       ]
     },
     {
@@ -5464,19 +5465,6 @@
     {
       "schema": "public",
       "table": "capsule_operations",
-      "name": "failure_message",
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "entityType": "columns"
-    },
-    {
-      "schema": "public",
-      "table": "capsule_operations",
       "name": "failure_details",
       "type": "jsonb",
       "typeSchema": null,
@@ -7339,11 +7327,18 @@
     {
       "schema": "public",
       "table": "ssh_capsule_grants",
-      "name": "ssh_capsule_grants_active_key_unique_idx",
+      "name": "ssh_capsule_grants_active_key_capsule_unique_idx",
       "nameExplicit": true,
       "columns": [
         {
           "value": "public_key_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "capsule_id",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,

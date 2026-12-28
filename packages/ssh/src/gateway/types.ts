@@ -1,5 +1,6 @@
 import type {
   SshCanonicalPublicKey,
+  SshGatewayAuthentication,
   SshGatewayDiagnostic,
   SshGatewayKeyEligibilityOutput,
   SshRelayActivationOutput,
@@ -9,8 +10,8 @@ import type {
 } from '@qiln/core/server'
 
 export interface SshGatewayPolicy {
-  checkGatewayKeyEligibility(key: SshCanonicalPublicKey): Promise<SshGatewayKeyEligibilityOutput>
-  issueGatewayTicket(key: SshCanonicalPublicKey): Promise<SshTicketIssueOutput>
+  checkGatewayKeyEligibility(authentication: SshGatewayAuthentication): Promise<SshGatewayKeyEligibilityOutput>
+  issueGatewayTicket(authentication: SshGatewayAuthentication): Promise<SshTicketIssueOutput>
   redeemGatewayTicket(ticket: string, key: SshCanonicalPublicKey, gatewayInstanceId: string): Promise<SshRelayOpening>
   activateRelay(relayId: string, gatewayInstanceId: string): Promise<SshRelayActivationOutput>
   closeRelay(relayId: string, gatewayInstanceId: string, reason: string): Promise<SshRelayCloseOutput>
