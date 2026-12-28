@@ -1,15 +1,12 @@
 import { z } from 'zod'
+import { CapsuleBlueprintIdentifierSchema } from '../blueprint/provision'
+import { CapsuleSeedRoleSchema, SeedBuildStatusSchema } from '../seed/build'
 import { CapsuleActorReferenceSchema } from './actor'
 import { CapsuleFailureSchema } from './failure'
 import { CapsuleNameSchema } from './state'
 
 /**
  * Durable control-plane mutation types for a capsule.
- *
- * `create` initializes the capsule. `snapshot_create` creates immutable
- * committed history from one durably fenced capsule. `start` and `stop`
- * coordinate the runtime of an existing capsule. All operations share the
- * capsule-wide nonterminal fence.
  */
 export const CapsuleOperationType = {
   CREATE: 'create',
@@ -199,12 +196,29 @@ export const CapsuleOperationStepSummarySchema = z
   .strict()
 
 /**
+ * Shared installation progress of a recipe-backed create.
+ */
+export const CapsuleSeedProgressSchema = z
+  .object({
+    role: CapsuleSeedRoleSchema,
+    status: SeedBuildStatusSchema,
+    phases: z.array(
+      CapsuleOperationStepSummarySchema.extend({
+        source: CapsuleBlueprintIdentifierSchema.nullable(),
+      }).strict(),
+    ),
+  })
+  .strict()
+
+/**
  * The operation status is authoritative. Steps are accounting records, so a
  * terminal operation may retain a step that never finished.
  */
 export const CapsuleOperationDetailSchema = CapsuleOperationSummarySchema.extend({
   observedAt: CapsuleOperationTimestampSchema,
   steps: z.array(CapsuleOperationStepSummarySchema),
+  isFork: z.boolean(),
+  seedProgress: CapsuleSeedProgressSchema.nullable(),
 }).strict()
 
 /**
@@ -230,5 +244,6 @@ export type CapsuleDestroyReceipt = z.infer<typeof CapsuleDestroyReceiptSchema>
 export type CapsuleSnapshotCreateReceipt = z.infer<typeof CapsuleSnapshotCreateReceiptSchema>
 export type CapsuleOperationSummary = z.infer<typeof CapsuleOperationSummarySchema>
 export type CapsuleOperationStepSummary = z.infer<typeof CapsuleOperationStepSummarySchema>
+export type CapsuleSeedProgress = z.infer<typeof CapsuleSeedProgressSchema>
 export type CapsuleOperationDetail = z.infer<typeof CapsuleOperationDetailSchema>
 export type CapsuleOperationPage = z.infer<typeof CapsuleOperationPageSchema>

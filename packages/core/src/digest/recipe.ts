@@ -11,7 +11,11 @@ import { digestCanonicalJsonValue } from './canonical'
 import { GlobalError, GlobalErrorCode } from '../errors'
 import { deepFreeze, detailsFromUnknown, validationDetails } from '../utils/value'
 
-function parseManifest(text: string): SeedRecipeManifest {
+/**
+ * Parses `recipe.yaml` alone. Execution authority requires the complete bundle;
+ * this also serves reads that only need the accepted manifest.
+ */
+export function parseSeedRecipeManifest(text: string): SeedRecipeManifest {
   let value: unknown
   try {
     value = parse(text)
@@ -49,7 +53,7 @@ export function createSeedRecipeBundle(value: unknown): SeedRecipeBundle {
   )
   return deepFreeze({
     digest,
-    manifest: parseManifest(files.data['recipe.yaml']),
+    manifest: parseSeedRecipeManifest(files.data['recipe.yaml']),
     files: files.data,
   })
 }

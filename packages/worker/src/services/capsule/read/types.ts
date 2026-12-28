@@ -1,18 +1,30 @@
-import type { CapsuleOperationsList, CapsuleTables } from '@qiln/core/server'
+import type { CapsuleOperationsList, CapsuleSeedRole, CapsuleTables, SeedBuildStatus } from '@qiln/core/server'
 
 export type CapsuleRow = CapsuleTables['capsules']['$inferSelect']
 export type OperationRow = CapsuleTables['capsuleOperations']['$inferSelect']
-export type StepRow = CapsuleTables['capsuleOperationSteps']['$inferSelect']
 export type PreviewRow = CapsuleTables['capsulePreviews']['$inferSelect']
 
 export type OperationPageRequest = Omit<CapsuleOperationsList, 'target'>
 
-/**
- * Internal rows stay inside the Worker. Public projections explicitly select
- * safe fields rather than spreading persistence records. `operation` is the
- * nonterminal fence holder; `outcome` is the most recently accepted terminal
- * operation.
- */
+export type StepRow = Pick<
+  CapsuleTables['capsuleOperationSteps']['$inferSelect'],
+  'stepKey' | 'status' | 'startedAt' | 'completedAt' | 'failedAt'
+>
+
+export interface SeedRow {
+  role: CapsuleSeedRole
+  status: SeedBuildStatus
+  builderOperationId: string
+  manifest: string
+}
+
+export interface OperationScope {
+  operation: OperationRow
+  isFork: boolean
+  seed: SeedRow | null
+}
+
+
 export interface CapsuleReadScope {
   capsule: CapsuleRow
   operation: OperationRow | null

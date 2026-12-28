@@ -1,13 +1,22 @@
-import { and, asc, desc, eq, inArray, lt, notInArray, or, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lt, notInArray, or, sql, type SQL } from 'drizzle-orm'
 import {
   CapsuleOperationNonterminalStatusValues as nonterminalStatuses,
+  CapsuleOperationType,
   type CapsulePersistence,
   type CapsuleTables,
   type CapsuleTransaction,
 } from '@qiln/core/server'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { IncusError } from '../../../errors'
-import type { CapsuleReadScope, CapsuleRow, OperationPageRequest, OperationRow, PreviewRow, StepRow } from './types'
+import type {
+  CapsuleReadScope,
+  CapsuleRow,
+  OperationPageRequest,
+  OperationRow,
+  OperationScope,
+  PreviewRow,
+  StepRow,
+} from './types'
 
 /**
  * Dashboard reads share one statement snapshot across their batched queries
@@ -107,12 +116,16 @@ export class CapsuleReadStore<
     }
   }
 
+  /**
+   * One owned operation and how its capsule originated. Only a create can carry
+   * fork provenance or a seed binding.
+   */
   public async operation(
     tx: CapsuleTransaction<TDatabase>,
     ownerId: string,
     operationId: string,
-  ): Promise<{ operation: OperationRow; steps: StepRow[] }> {
-    const { capsuleOperations: operations, capsuleOperationSteps: steps } = this.persistence.tables
+  ): Promise<OperationScope> {
+    const { capsuleOperations: operations, capsuleForks, capsuleSeedBindings, seedBuilds } = this.persistence.tables
     const [operation] = await tx
       .select()
       .from(operations)
@@ -121,14 +134,52 @@ export class CapsuleReadStore<
     if (!operation) {
       throw new IncusError('Operation not found or access denied.', 'NOT_FOUND', { operationId })
     }
-    return {
-      operation,
-      steps: await tx
-        .select()
-        .from(steps)
-        .where(eq(steps.operationId, operation.id))
-        .orderBy(asc(steps.createdAt), asc(steps.id)),
+    if (operation.type !== CapsuleOperationType.CREATE) {
+      return { operation, isFork: false, seed: null }
     }
+    const [fork] = await tx
+      .select({ capsuleId: capsuleForks.capsuleId })
+      .from(capsuleForks)
+      .where(eq(capsuleForks.capsuleId, operation.capsuleId))
+      .limit(1)
+    const [seed = null] = await tx
+      .select({
+        role: capsuleSeedBindings.role,
+        status: seedBuilds.status,
+        builderOperationId: seedBuilds.builderOperationId,
+        manifest: sql<string>`${seedBuilds.files} ->> 'recipe.yaml'`,
+      })
+      .from(capsuleSeedBindings)
+      .innerJoin(seedBuilds, eq(seedBuilds.id, capsuleSeedBindings.buildId))
+      .where(eq(capsuleSeedBindings.operationId, operation.id))
+      .limit(1)
+    if (seed && (fork || (seed.role === 'builder') !== (seed.builderOperationId === operation.id))) {
+      throw new IncusError('Operation seed binding contradicts its creation path.', 'CONFLICT', { operationId })
+    }
+    return { operation, isFork: fork !== undefined, seed }
+  }
+
+  /**
+   * Callers must already have proven that the requesting owner may observe this
+   * operation. A shared builder's steps additionally require allowlisted keys.
+   */
+  public async steps(
+    tx: CapsuleTransaction<TDatabase>,
+    operationId: string,
+    keys?: readonly string[],
+  ): Promise<StepRow[]> {
+    const steps = this.persistence.tables.capsuleOperationSteps
+    return await tx
+      .select({
+        stepKey: steps.stepKey,
+        status: steps.status,
+        startedAt: steps.startedAt,
+        completedAt: steps.completedAt,
+        failedAt: steps.failedAt,
+      })
+      .from(steps)
+      .where(and(eq(steps.operationId, operationId), keys === undefined ? undefined : inArray(steps.stepKey, [...keys])))
+      .orderBy(asc(steps.createdAt), asc(steps.id))
   }
 
   private async current(tx: CapsuleTransaction<TDatabase>, capsuleIds: string[]): Promise<OperationRow[]> {
