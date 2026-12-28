@@ -19,24 +19,25 @@ interface Tls {
 /**
  * The generated ingress of one installation. `values` is what the stopped
  * instance must hold beside its credentials, and `digest` identifies it
- * without the private key. `origin`, `name` and the leaf `fingerprint` are for
- * display. A null fingerprint means TLS is terminated outside Qiln.
+ * without the private key. `origin`, the advertised SSH `gateway` endpoint and
+ * the leaf `fingerprint` are for display. A null fingerprint means TLS is
+ * terminated outside Qiln.
  */
 export interface Ingress {
-  name: string
   origin: string
+  gateway: string
   fingerprint: string | null
   digest: string
   values: IncusConfigMap
 }
 
-function overlay(origin: string, name: string): string {
+function overlay(origin: string, domain: string): string {
   const lines = [
     `QILN_DEV_PUBLIC_ORIGIN=${origin}`,
     `QILN_ROUTING_PUBLIC_ORIGIN=${origin}`,
-    `QILN_ROUTE_BASE_DOMAIN=${name}`,
-    `QILN_SSH_PUBLIC_HOST=${name}`,
-    `QILN_SSH_PUBLIC_PORT=${ports.gateway}`,
+    `QILN_ROUTE_BASE_DOMAIN=${domain}`,
+    `QILN_SSH_PUBLIC_HOST=${domain}`,
+    `QILN_SSH_PUBLIC_PORT=${ports.gateway.host}`,
   ]
   return `${lines.join('\n')}\n`
 }
@@ -46,16 +47,16 @@ function overlay(origin: string, name: string): string {
  * The origin is always https: a registered name is served with Qiln's own
  * certificate, and a local name is served behind the root edge, which owns TLS.
  */
-function ingressOf(name: string, tls: Tls | null): Ingress {
-  const origin = `https://${name}`
+function ingressOf(domain: string, tls: Tls | null): Ingress {
+  const origin = `https://${domain}`
   const shared: IncusConfigMap = {
-    [keys.environment]: overlay(origin, name),
-    [keys.caddy]: caddyConfig(name, tls !== null),
+    [keys.environment]: overlay(origin, domain),
+    [keys.caddy]: caddyConfig(domain, tls !== null),
     ...(tls === null ? {} : { [keys.certificate]: tls.chain }),
   }
   return {
-    name,
     origin,
+    gateway: `${domain}:${ports.gateway.host}`,
     fingerprint: tls?.fingerprint ?? null,
     digest: createHash('sha256').update(canonical(shared)).digest('hex'),
     values: tls === null ? shared : { ...shared, [keys.key]: keyPem(tls.key) },
@@ -71,10 +72,10 @@ export function deliveredOrigin(config: Readonly<IncusConfigMap>): string | null
 }
 
 /**
- * A public name supplied by the operator (a local target) is served as given.
- * Without one, the ingress is derived from retained registration evidence, so a
- * renewed certificate changes the result without touching the credential set.
- * Null means the registration evidence holds no certificate yet.
+ * Web and SSH share the public domain supplied by the operator for a local
+ * target or derived from retained registration evidence for an AWS target.
+ * A renewed certificate changes the ingress without touching the credential
+ * set. Null means the registration evidence holds no certificate yet.
  */
 export async function loadIngress(directory: Dir, publicName: string | null, retry: string): Promise<Ingress | null> {
   if (publicName !== null) {

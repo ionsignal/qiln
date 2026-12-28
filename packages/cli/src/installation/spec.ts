@@ -202,10 +202,12 @@ export const INSTALLER_SPEC = Object.freeze({
     keys: INGRESS_KEYS,
     suffixes: INGRESS_SUFFIXES,
     ports: {
-      http: 80,
-      https: 443,
-      gateway: 2222,
+      http: { host: 80, guest: 80 },
+      https: { host: 443, guest: 443 },
+      admin: { host: 2222, guest: 22 },
+      gateway: { host: 2224, guest: 2222 },
     },
+    localSshListenAddress: '0.0.0.0',
     web: '127.0.0.1:3002',
     admin: '127.0.0.1:2019',
     router: {

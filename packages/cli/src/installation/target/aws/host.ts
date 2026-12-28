@@ -43,15 +43,6 @@ const LIMITS: Readonly<IncusConfigMap> = Object.freeze({
 const RELAY_SIGNAL = new AbortController().signal
 
 /**
- * Proposed AWS policy: the TCP ports that the orchestrator publishes on the
- * host address through NAT proxy devices, each connecting to the same port of
- * the orchestrator. The ingress spec owns the ports, because the generated
- * configuration listens on them. Opening them in the cloud firewall is not part
- * of this.
- */
-export const PUBLISHED_PORTS: readonly number[] = Object.freeze(Object.values(INSTALLER_SPEC.ingress.ports))
-
-/**
  * Everything an installation needs from one deployment, taken from retained
  * evidence alone. The host binding is the deployment's own identity, and the
  * layout comes from its verified ZFS pool and retained Incus preseed. `subject`

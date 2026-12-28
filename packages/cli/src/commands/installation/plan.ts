@@ -6,7 +6,7 @@ import { reportApproval, stepsOf, type ApprovalScreen, type ApprovalStep } from 
 import type { ImageSource } from '../../installation/image'
 import type { Observation } from '../../installation/observe'
 import type { ImageReplacement } from '../../installation/plan'
-import type { InstallationInputs } from '../../installation/types'
+import type { InstallationInputs, Publish } from '../../installation/types'
 import type { Reporter } from '../../terminal/reporter'
 
 /**
@@ -32,8 +32,6 @@ type Details = Partial<Record<InstallAction, string>>
 const BEFORE_PIN: readonly InstallAction[] = ['materialize-checkout', 'import-image', 'delete-image', 'create-alias']
 const AUTHORITY = 'The invoking developer’s Incus socket access is root-equivalent authority on the host.'
 const IMPORT_NOTE = 'A rejected import stays in the image store without an alias, and Qiln never deletes it.'
-const PUBLISH_NOTE =
-  'Published ports are forwarded to the orchestrator through NAT proxy devices on the host address, so it sees client addresses. Qiln opens no cloud firewall port, and reachability from outside is not established.'
 const INGRESS_NOTE =
   'The ingress configuration, and for a registered name the retained TLS private key, are stored in the instance configuration beside the credentials.'
 const TRUSTED =
@@ -66,28 +64,39 @@ export function approvalLabel(plan: ConfigurePlan, held: ImageReplacement | null
  * fingerprint of a generated ingress. A name without a certificate is served
  * behind an edge that terminates TLS.
  */
-export function describeIngress({ origin, name, fingerprint }: Ingress): string {
+export function describeIngress({ origin, gateway, fingerprint }: Ingress): string {
   const tls = fingerprint === null ? 'TLS terminated at the public edge, not by Qiln' : `certificate SHA-256 ${fingerprint}`
-  return `${origin} · SSH ${name}:${INSTALLER_SPEC.ingress.ports.gateway} · ${tls}`
+  return `${origin} · SSH gateway ${gateway} · ${tls}`
+}
+
+function describePublish({ layout, publish }: InstallationInputs): string {
+  const { address, nat, ports } = publish
+  const mappings = ports.map(
+    ({ host, guest }) => `${address}:${host} → ${layout.orchestrator.ipv4Address}:${guest}`,
+  )
+  return `forwards TCP ${mappings.join(', ')} through ${nat ? 'NAT' : 'non-NAT'} proxy devices`
+}
+
+function publishNote({ nat }: Publish): string {
+  return nat
+    ? 'Published ports are forwarded to the orchestrator through NAT proxy devices on the host address, so it sees client addresses. Qiln opens no cloud firewall port, and reachability from outside is not established.'
+    : 'Administrative and capsule SSH listen on all host IPv4 interfaces. The public domain must reach this host directly or through TCP forwarding. Existing firewall rules still apply.'
 }
 
 function detailsOf(plan: ConfigurePlan, inputs: InstallationInputs, observation: Observation): Details {
-  const { layout, architecture, sourceRoot, publish } = inputs
+  const { layout, architecture, sourceRoot } = inputs
   const { checkout, image } = plan
   const { ingress, instance } = observation
   const { name, imageAlias } = INSTALLER_SPEC.orchestrator
   const { repository } = INSTALLER_SPEC.checkout
   const previous = instance === null ? null : deliveredOrigin(instance.value.config)
   const replacing = ingress !== null && previous !== null && previous !== ingress.origin ? `, replacing ${previous}` : ''
-  const published =
-    publish === null
-      ? ''
-      : ` · publishes TCP ${publish.ports.join(', ')} on ${publish.address} through NAT proxy devices`
+  const published = describePublish(inputs)
   const delivered = LIST_FORMAT.format([
     'the four credentials',
     ...(ingress === null ? [] : [`the ingress configuration (${describeIngress(ingress)}${replacing})`]),
     `the host bindings (pool ${layout.pool.name})`,
-    ...(publish === null ? [] : ['the published port devices']),
+    'the published port devices',
   ])
   return {
     ...(checkout === null
@@ -105,8 +114,8 @@ function detailsOf(plan: ConfigurePlan, inputs: InstallationInputs, observation:
     'create-network': `${layout.network.name} · ${layout.network.ipv4Subnet} · managed bridge`,
     'create-acl': `${INSTALLER_SPEC.capsules.acl} · capsule NICs accept ingress from ${layout.orchestrator.ipv4Address} only`,
     'create-volume': `${layout.postgres.volumeName} · ${layout.postgres.config.size} · in pool ${layout.pool.name}`,
-    'create-instance': `${name} · ${architecture.incus} container · created stopped with autostart disabled${published}`,
-    'update-instance': `${delivered} in one guarded complete instance update${published}`,
+    'create-instance': `${name} · ${architecture.incus} container · created stopped with autostart disabled · ${published}`,
+    'update-instance': `${delivered} in one guarded complete instance update · ${published}`,
   }
 }
 
@@ -136,14 +145,14 @@ function screenOf({ plan, held, inputs, source, observation }: PlanPreview): App
       notEstablished: TRUSTED,
     }
   }
-  const publishes = inputs.publish !== null && (plan.instance || plan.publish)
+  const publishes = plan.instance || plan.publish
   const delivers = plan.deliver && plan.ingress !== null
   return {
     title: 'Proposed installation changes',
     steps,
     covers,
     stays: 'This approval never starts the orchestrator, and persistent PostgreSQL data is kept. Startup asks for its own approval afterwards.',
-    lasting: `${AUTHORITY} The instance mounts ${inputs.sourceRoot} writable, so it can modify the host checkout.${plan.image.import ? ` ${IMPORT_NOTE}` : ''}${publishes ? ` ${PUBLISH_NOTE}` : ''}${delivers ? ` ${INGRESS_NOTE}` : ''}`,
+    lasting: `${AUTHORITY} The instance mounts ${inputs.sourceRoot} writable, so it can modify the host checkout.${plan.image.import ? ` ${IMPORT_NOTE}` : ''}${publishes ? ` ${publishNote(inputs.publish)}` : ''}${delivers ? ` ${INGRESS_NOTE}` : ''}`,
     notEstablished: delivers ? `${TRUSTED} ${DELIVERY_NOT_ESTABLISHED}` : TRUSTED,
   }
 }

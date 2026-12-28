@@ -1,8 +1,9 @@
-import { PUBLISHED_PORTS, withAwsHost, type AwsHost } from './host'
+import { withAwsHost, type AwsHost } from './host'
 import { awsRegistration } from './registration'
 import { managedCheckout } from './checkout'
 import { inspectHost } from './inspect'
 import { reportNetwork, reportStorage } from '../report'
+import { INSTALLER_SPEC } from '../../spec'
 import { requireTool } from '../../preflight/host'
 import { architectureOf } from '../../architecture'
 import { installationRetry, type Retry } from '../../retry'
@@ -11,9 +12,13 @@ import { validateIncusStorage } from '../../preflight/storage'
 import { requireCapacity, requireGit, requireSupportedRelease } from '../../host'
 import { createIncusClient, readIncusServer, validateIncusServer } from '../../preflight/incus'
 import type { DeploymentSelector } from '../../../aws/deployment/volume/alias'
+import type { PublishedPort } from '../../types'
 import type { InstallationTarget } from '../types'
 
+const { ports } = INSTALLER_SPEC.ingress
+
 const GiB = 1_073_741_824
+const PUBLISHED_PORTS: readonly PublishedPort[] = [ports.http, ports.https, ports.admin, ports.gateway]
 
 /**
  * An AWS deployment as an installation target. Every observation travels over
@@ -48,7 +53,7 @@ function awsTarget(aws: AwsHost, signal: AbortSignal, commands: Retry): Installa
         architecture,
         binding: aws.host,
         layout: aws.layout,
-        publish: { address: observation.address, ports: PUBLISHED_PORTS },
+        publish: { address: observation.address, nat: true, ports: PUBLISHED_PORTS },
         registration: awsRegistration(aws, retry),
         checkout: managedCheckout(aws.record, retry, run => aws.shell(signal, run)),
         withIncus: useIncus =>

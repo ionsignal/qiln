@@ -47,10 +47,13 @@ export function caddyConfig(name: string, certificate: boolean): string {
   const routes = [proxy(name, web), proxy(`*.${name}`, router.listen), notFound]
   const servers = certificate
     ? {
-        public: listener(`:${ports.https}`, routes, { protocols: ['h1', 'h2'], tls_connection_policies: [{}] }),
-        redirect: listener(`:${ports.http}`, [redirect(name), notFound]),
+        public: listener(`:${ports.https.guest}`, routes, {
+          protocols: ['h1', 'h2'],
+          tls_connection_policies: [{}],
+        }),
+        redirect: listener(`:${ports.http.guest}`, [redirect(name), notFound]),
       }
-    : { public: listener(`:${ports.http}`, routes) }
+    : { public: listener(`:${ports.http.guest}`, routes) }
   const config = {
     admin: { listen: admin },
     apps: {

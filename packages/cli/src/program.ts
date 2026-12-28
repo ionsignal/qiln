@@ -100,7 +100,7 @@ function addInstallOptions(command: Command): void {
     command,
     new Option(
       '--domain <name>',
-      'Select the public DNS name that the root edge forwards to the local orchestrator. Required with --local, and refused for an AWS target, which registers its own name.',
+      'Select the public DNS name for Web and SSH. Required with --local, and refused for an AWS target, which registers its own name.',
     ),
   )
   addSingleOption(

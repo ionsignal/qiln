@@ -40,7 +40,7 @@ export interface HostAccess {
   binding: HostBinding
   architecture: Architecture
   layout: Layout
-  publish: Publish | null
+  publish: Publish
   registration: RegistrationAccess | null
   sshKeygen: string
   checkout: CheckoutAccess

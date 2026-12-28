@@ -148,21 +148,19 @@ export function isStopped(instance: IncusInstance): boolean {
 }
 
 /**
- * One NAT proxy device per published port, listening on the host address and
- * connecting to the same port of the orchestrator's static address. NAT keeps
- * the client address visible to the orchestrator.
+ * One proxy device per published port, named after its host port. Each listens
+ * on the published address and connects to the mapped port of the
+ * orchestrator's static address.
  */
 export function publishedDevices({ layout, publish }: InstallationInputs): IncusDevicesMap {
+  const { address, nat, ports } = publish
   const devices: IncusDevicesMap = {}
-  if (publish === null) {
-    return devices
-  }
-  for (const port of publish.ports) {
-    devices[`${PUBLISHED_PREFIX}${port}`] = {
+  for (const { host, guest } of ports) {
+    devices[`${PUBLISHED_PREFIX}${host}`] = {
       type: 'proxy',
-      listen: `tcp:${publish.address}:${port}`,
-      connect: `tcp:${layout.orchestrator.ipv4Address}:${port}`,
-      nat: 'true',
+      listen: `tcp:${address}:${host}`,
+      connect: `tcp:${layout.orchestrator.ipv4Address}:${guest}`,
+      nat: String(nat),
     }
   }
   return devices

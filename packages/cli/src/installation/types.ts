@@ -2,13 +2,22 @@ import type { Architecture } from '../architecture'
 import type { Layout } from './layout'
 
 /**
+ * One TCP port on the host and the orchestrator port it forwards to.
+ */
+export interface PublishedPort {
+  host: number
+  guest: number
+}
+
+/**
  * The host address and the TCP ports that the orchestrator publishes through
- * NAT proxy devices, so it sees real client addresses. A target without a
- * published address supplies none.
+ * proxy devices. With `nat` the orchestrator sees real client addresses, but a
+ * loopback address cannot be forwarded that way and needs `nat` off.
  */
 export interface Publish {
   address: string
-  ports: readonly number[]
+  nat: boolean
+  ports: readonly PublishedPort[]
 }
 
 /**
@@ -20,12 +29,11 @@ export interface InstallationInputs {
   architecture: Architecture
   layout: Layout
   sourceRoot: string
-  publish: Publish | null
+  publish: Publish
 }
 
 /**
- * The one place that assembles inputs from a validated host and its checkout
- * root.
+ * The one place that assembles inputs from a validated host and its checkout root.
  */
 export function inputsOf(host: Omit<InstallationInputs, 'sourceRoot'>, sourceRoot: string): InstallationInputs {
   return {
